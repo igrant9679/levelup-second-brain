@@ -206,6 +206,62 @@ export const emailChanges = mysqlTable("email_changes", {
 }));
 
 /**
+ * A membership sold on the membership website (meyousocial.com) and the
+ * workspace it made (migration 0067, build -300). One row per workspace;
+ * (source, externalId) is the website's own key, so a signup sent twice makes
+ * one workspace. A workspace with a row here is billed by the website and never
+ * by LevelUp (it has no workspace_billing row). `status` other than active
+ * suspends it: its members are refused, its owner can read and export, nothing
+ * is deleted. See server/_core/websiteMembership.ts.
+ */
+export const websiteMemberships = mysqlTable("website_memberships", {
+  id: int("id").autoincrement().primaryKey(),
+  source: varchar("source", { length: 40 }).notNull().default("meyousocial"),
+  externalId: varchar("externalId", { length: 120 }).notNull(),
+  workspaceId: int("workspaceId").notNull(),
+  /** The login (users row with accountId NULL) the membership was made for. */
+  loginId: int("loginId").notNull(),
+  /** The website's plan slug: member | contributor | steward | founder | trial (any lowercase slug is kept). */
+  plan: varchar("plan", { length: 40 }).notNull(),
+  /** active | past_due | paused | cancelled | expired */
+  status: varchar("status", { length: 16 }).notNull().default("active"),
+  /** Most members + open invitations; NULL = no limit. */
+  seats: int("seats"),
+  /** The address the website has for the member (not the sign-in email; that stays the account's). */
+  email: varchar("email", { length: 320 }).notNull(),
+  createdAt: timestamp("createdAt").defaultNow().notNull(),
+  updatedAt: timestamp("updatedAt").defaultNow().onUpdateNow().notNull(),
+}, (t) => ({
+  uqExt: unique("uq_website_memberships_ext").on(t.source, t.externalId),
+  uqWs: unique("uq_website_memberships_ws").on(t.workspaceId),
+  idxLogin: index("idx_website_memberships_login").on(t.loginId),
+}));
+
+/**
+ * One-time sign-in links handed to the membership website (migration 0067).
+ * Token stored as a SHA-256 hash; 15 minutes; one use; a newer link cancels the
+ * older open ones of the same login. `userId` = the member row it signs in as.
+ */
+export const signinLinks = mysqlTable("signin_links", {
+  tokenHash: varchar("tokenHash", { length: 64 }).notNull().primaryKey(),
+  userId: int("userId").notNull(),
+  loginId: int("loginId").notNull(),
+  createdAt: timestamp("createdAt").defaultNow().notNull(),
+  expiresAt: timestamp("expiresAt").notNull(),
+  usedAt: timestamp("usedAt"),
+}, (t) => ({
+  idxLogin: index("idx_signin_links_login").on(t.loginId, t.createdAt),
+}));
+
+/** Signatures of provisioning calls already used (SHA-256 of the signature; migration 0067). Platform table. */
+export const provisionNonces = mysqlTable("provision_nonces", {
+  sigHash: varchar("sigHash", { length: 64 }).notNull().primaryKey(),
+  createdAt: timestamp("createdAt").defaultNow().notNull(),
+}, (t) => ({
+  idxCreated: index("idx_provision_nonces_created").on(t.createdAt),
+}));
+
+/**
  * Uploaded files (migration 0064): one row per upload — which workspace owns
  * it, who uploaded it, and where the bytes are. The app hands out
  * /api/files/x/<publicId>/<name>; server/_core/fileProxy.ts serves it only to

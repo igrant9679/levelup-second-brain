@@ -87,8 +87,10 @@ export const appRouter = router({
         // the trial banner / the "locked" screen from this.
         let billing: any = null;
         try {
-          const ent = await (await import("./_core/billing")).entitlement(u.workspaceId);
-          if (ent.status !== "none") billing = { status: ent.status, billed: ent.billed, planName: ent.planName, locked: ent.locked, lockReason: ent.lockReason, trialDaysLeft: ent.trialDaysLeft, graceEndsAt: ent.graceEndsAt, cancelAtPeriodEnd: ent.cancelAtPeriodEnd, currentPeriodEnd: ent.currentPeriodEnd };
+          // -300: a workspace made by the membership website is billed there ({source:"website", …})
+          billing = await (await import("./_core/websiteMembership")).websiteBillingView(u.workspaceId, isOwner);
+          const ent = billing ? null : await (await import("./_core/billing")).entitlement(u.workspaceId);
+          if (ent && ent.status !== "none") billing = { status: ent.status, billed: ent.billed, planName: ent.planName, locked: ent.locked, lockReason: ent.lockReason, trialDaysLeft: ent.trialDaysLeft, graceEndsAt: ent.graceEndsAt, cancelAtPeriodEnd: ent.cancelAtPeriodEnd, currentPeriodEnd: ent.currentPeriodEnd };
         } catch { billing = null; }
         return {
           ...u,

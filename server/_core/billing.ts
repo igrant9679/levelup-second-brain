@@ -143,9 +143,26 @@ export async function entitlement(wsId: number | null | undefined): Promise<Enti
   const cfg = await billingConfig();
   return entitlementOf(row, cfg.plans.find((p) => p.key === row.plan) || null, cfg.graceDays, Date.now(), { ai: cfg.trialAi, email: cfg.trialEmail });
 }
-/** Is the workspace locked for non-payment? Cheap (cached row); never throws. */
+/**
+ * Why a workspace can't be used right now (null = it can):
+ *   "billing"     locked for non-payment here (trial over, unpaid past grace, canceled)
+ *   "membership"  its membership on the website is past_due / paused / cancelled /
+ *                 expired (-300): members are refused, its owner may read and export
+ * Cheap (cached rows); never throws.
+ */
+export async function lockState(wsId: number | null | undefined): Promise<null | "billing" | "membership"> {
+  try { if ((await entitlement(wsId)).locked) return "billing"; } catch { /* not locked by billing */ }
+  try { const { websiteSuspended } = await import("./websiteMembership"); if (await websiteSuspended(wsId)) return "membership"; } catch { /* not suspended */ }
+  return null;
+}
+/** Is the workspace locked — for non-payment, or by its website membership (-300)? Never throws. */
 export async function isBillingLocked(wsId: number | null | undefined): Promise<boolean> {
-  try { return (await entitlement(wsId)).locked; } catch { return false; }
+  try { return (await lockState(wsId)) !== null; } catch { return false; }
+}
+/** A workspace billed by its membership on the website (-300): LevelUp's own billing never touches it. */
+async function assertNotWebsiteBilled(wsId: number): Promise<void> {
+  const { membershipOfWorkspace } = await import("./websiteMembership");
+  if (await membershipOfWorkspace(wsId, true)) throw new Error("This workspace comes with a membership from the website and is billed there, not by LevelUp.");
 }
 /** The plan's daily allowance for a bucket, or null when no plan limits this workspace. */
 export async function planDailyLimit(wsId: number | null | undefined, bucket: "ai" | "email"): Promise<number | null> {
@@ -174,14 +191,27 @@ async function pendingInvites(wsId: number): Promise<number> {
  * still open (used when sending one), so a plan for 5 cannot have 5 members
  * and 20 invitations out.
  */
-export async function seatCheck(wsId: number | null | undefined, opts: { countInvites?: boolean; adding?: number } = {}): Promise<{ ok: boolean; limit: number | null; used: number; planName: string | null }> {
+export async function seatCheck(wsId: number | null | undefined, opts: { countInvites?: boolean; adding?: number } = {}): Promise<{ ok: boolean; limit: number | null; used: number; planName: string | null; site?: string }> {
+  // -300: a workspace made by the membership website counts against the membership's seats
+  const n = Number(wsId);
+  if (Number.isInteger(n) && n > 0) {
+    const W = await import("./websiteMembership");
+    const m = await W.membershipOfWorkspace(n);
+    if (m) {
+      const site = (await W.membershipSite()).name;
+      if (m.seats == null) return { ok: true, limit: null, used: 0, planName: W.planLabel(m.plan), site };
+      const used = (await memberCount(n)) + (opts.countInvites ? await pendingInvites(n) : 0);
+      return { ok: used + (opts.adding ?? 1) <= m.seats, limit: m.seats, used, planName: W.planLabel(m.plan), site };
+    }
+  }
   const ent = await entitlement(wsId);
   const limit = ent.limits ? ent.limits.members : null;
   if (limit == null || !wsId) return { ok: true, limit: null, used: 0, planName: ent.planName };
   const used = (await memberCount(Number(wsId))) + (opts.countInvites ? await pendingInvites(Number(wsId)) : 0);
   return { ok: used + (opts.adding ?? 1) <= limit, limit, used, planName: ent.planName };
 }
-export function seatMessage(c: { limit: number | null; planName: string | null }): string {
+export function seatMessage(c: { limit: number | null; planName: string | null; site?: string }): string {
+  if (c.site) return `This workspace's membership has ${c.limit} ${c.limit === 1 ? "seat" : "seats"}, all taken by members and open invitations. The owner can add seats to the membership on ${c.site}, or remove someone first.`;
   return `This workspace's plan${c.planName ? ` (${c.planName})` : ""} allows ${c.limit} ${c.limit === 1 ? "person" : "people"}. The owner can change the plan in Workspace settings → Plan & billing.`;
 }
 const _storage = new Map<number, { at: number; bytes: number }>();
@@ -261,6 +291,7 @@ export async function claimTrial(email: string | null | undefined, loginId: numb
  * billing row — not billed, for ever).
  */
 export async function startTrial(wsId: number, now = Date.now(), opts: { trial?: boolean } = {}): Promise<BillingRow | null> {
+  await assertNotWebsiteBilled(wsId);
   if (!(await sellable())) throw new Error("Nothing can be bought on this LevelUp yet, so a new workspace can't be started.");
   const cfg = await billingConfig();
   const days = opts.trial === false ? 0 : cfg.trialDays;
@@ -275,6 +306,8 @@ const alreadyOver = () => new Date(Date.now() - 1000);
 export async function operatorSet(wsId: number, o: { mode: "none" | "comped" | "trial"; plan?: string; trialDays?: number }): Promise<Entitlement> {
   const db: any = await getDb();
   if (!db) throw new Error("Database unavailable");
+  // -300: billed by the membership website — "not billed" is what it already is here, anything else is refused
+  if (o.mode !== "none") await assertNotWebsiteBilled(wsId);
   const cur = await billingRow(wsId, true);
   if (cur?.stripeSubscriptionId && (cur.status === "active" || cur.status === "past_due" || (cur.status === "trialing"))) {
     throw new Error("This workspace has a Stripe subscription. Cancel it in Stripe (or from the workspace's billing page) before changing its billing by hand.");
@@ -358,6 +391,7 @@ export async function createCheckout(wsId: number, planKey: string, interval: "m
   const plan = cfg.plans.find((p) => p.key === planKey && p.public);
   const price = plan ? (interval === "year" ? plan.priceYearly : plan.priceMonthly) : "";
   if (!plan || !price) throw new Error("That plan is not available.");
+  await assertNotWebsiteBilled(wsId);
   const row0 = await billingRow(wsId, true);
   // Audit 3: a workspace that is not billed has nothing to pay for — a checkout here used to create
   // a billing row with an already-ended trial, locking the workspace if the owner then walked away.

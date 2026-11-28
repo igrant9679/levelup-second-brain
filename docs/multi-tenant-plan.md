@@ -286,6 +286,21 @@ is ticked — so nothing changes at `/` until sign-up opens. Draft Terms (`/term
 (`/privacy`) written from what LevelUp stores and sends. All three are rendered on the server,
 run no script and load nothing from another site.
 
+## Build -300 (2026-11-28): sign-up from the membership website
+
+Owner's decision: everyone signs up through meyousocial.com. The website's server calls a
+signed provisioning API (`server/_core/provisionApi.ts`, logic in `websiteMembership.ts`,
+migration 0067; the contract is `docs/integrations/meyousocial.md`): a signup makes a
+workspace, and for an email with no login a new LOGIN row with no password (an existing login
+gets a further member row instead, untouched otherwise), and hands back a one-time sign-in link.
+Such a workspace is **billed by the website**: it has no `workspace_billing` row and LevelUp's
+billing refuses it. Its membership status decides whether it is usable — anything but `active`
+pauses it (`billing.lockState` → "membership": members refused in `requireUser`, the owner may
+read and export, background jobs and invitations skip it, nothing deleted); its `seats` cap
+members + open invitations (`seatCheck`). Every public sign-up entry point (sign-in page,
+`/welcome`, `/?start=signup`) points to the membership site (`billingConfig.membershipUrl`)
+while LevelUp's own sign-up stays closed.
+
 ## Known gaps (follow-ups)
 
 - ~~Report widget presets, Help articles and a few Settings descriptions still say "CF / LSI"

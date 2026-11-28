@@ -65,7 +65,15 @@ export type BillingConfig = {
   legalLaw: string;
   /** The operator has had the built-in drafts reviewed; until then they carry a "draft" notice. */
   legalReviewed: boolean;
+  /**
+   * -300: where people sign up (owner's decision 2026-11-28: everyone joins through
+   * meyousocial.com). Every public "sign up / start a trial / get a workspace" link
+   * points here while LevelUp's own sign-up is closed. Blank or invalid = the default.
+   */
+  membershipUrl: string;
 };
+
+export const DEFAULT_MEMBERSHIP_URL = "https://www.meyousocial.com/membership/";
 
 export const DEFAULT_PLANS: Plan[] = [
   { key: "solo", name: "Solo", blurb: "One person. Everything in LevelUp, for yourself.", perSeat: false, members: 1, ai: 300, email: 100, storageMb: 2048, priceMonthly: "", priceYearly: "", public: true, order: 1 },
@@ -74,7 +82,7 @@ export const DEFAULT_PLANS: Plan[] = [
 ];
 export const DEFAULT_CONFIG: BillingConfig = {
   plans: DEFAULT_PLANS, signupOpen: false, trialDays: 14, trialPlan: "team", trialAi: 200, trialEmail: 50, graceDays: 7, termsUrl: "", privacyUrl: "", automaticTax: false,
-  frontPage: true, legalName: "", legalContact: "", legalLaw: "", legalReviewed: false,
+  frontPage: true, legalName: "", legalContact: "", legalLaw: "", legalReviewed: false, membershipUrl: DEFAULT_MEMBERSHIP_URL,
 };
 
 const KEY = "billingConfig";
@@ -134,6 +142,8 @@ export function normalizeConfig(raw: any): BillingConfig {
     legalContact: emailAddr(o.legalContact),
     legalLaw: plain(o.legalLaw, 80),
     legalReviewed: o.legalReviewed === true,
+    // https only: it is where people pay
+    membershipUrl: (() => { const u = httpUrl(o.membershipUrl); return /^https:\/\//i.test(u) ? u : DEFAULT_MEMBERSHIP_URL; })(),
   };
 }
 

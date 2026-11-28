@@ -2339,6 +2339,16 @@ body.aurora.light-mode .scr.on > .bg::before{
   /* The browser may offer "install this app" before the bundles have loaded: keep
      the event for app-shell.js (luInstall), and hold back Chrome's own bar. */
   try{window.addEventListener('beforeinstallprompt',function(e){e.preventDefault();window._luInstallEvt=e;});}catch(e){}
+  /* -300: a one-time sign-in link from the membership website (/?signin-link#<token>). The token is
+     taken out of the address bar before anything else runs, so no error report, history entry or
+     bookmark ever carries it; app-workspace.js (_wsSignInLinkPage) uses it. */
+  (function(){try{
+    if(/[?&]signin-link\b/.test(location.search)){
+      window.__luLinkPending=true;
+      window.__luSignInLink=location.hash.length>1?location.hash.slice(1):'';
+      history.replaceState(null,'',location.pathname+location.search);
+    }
+  }catch(e){}})();
   (function(){try{
     var p=JSON.parse(localStorage.getItem('lu_prefs')||'null');
     /* Nothing stored yet (a browser that has never opened LevelUp): follow the
@@ -2387,7 +2397,7 @@ body.aurora.light-mode .scr.on > .bg::before{
     <div class="login-err" id="login-err"></div>
     <button class="btn btn-p" id="login-submit-btn" style="width:100%;height:38px;font-size:13px;margin-bottom:12px" onclick="attemptLogin()">Sign In</button>
     <div style="text-align:center;font-size:11px;color:var(--t3)">
-      Don't have an account? <span style="color:var(--ach);cursor:pointer;text-decoration:underline" onclick="showLoginTab('register')">Create one</span>
+      Don't have an account? <a id="login-join-link" href="https://www.meyousocial.com/membership/" rel="noopener" style="color:var(--ach);text-decoration:underline">Join on meyousocial.com</a>
     </div>
   </div>
   <!-- Forgot Password form -->
@@ -3171,7 +3181,7 @@ body.sh-resizing{user-select:none!important}
      via ETag so the new APP_BUILD is always picked up. -->
 <script>
 (function(){
-  var APP_BUILD='2026-11-30-299';
+  var APP_BUILD='2026-11-30-300';
   window.__APP_BUILD=APP_BUILD; // surfaced in-app (e.g. Bookmarks subtitle) so we can see which build a device actually loaded
   // vendor/purify.min.js (DOMPurify 3.3.0, self-hosted) loads first: every
   // bundle renders note/mail/assistant HTML through luSanitizeHtml().

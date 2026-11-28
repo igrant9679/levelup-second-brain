@@ -198,6 +198,49 @@ export const emailAuthRouter = router({
     }),
 
   /**
+   * -300: the one-time sign-in link the membership website hands its member
+   * (server/_core/websiteMembership.ts). Once, within 15 minutes: signs this
+   * browser in to the workspace the link names. `needsPassword` = the account
+   * has no password yet (made by the website); the page then offers to choose
+   * one (setPassword, no current password needed) or "Later".
+   */
+  signInWithLink: publicProcedure
+    .input(z.object({ token: z.string().min(1).max(128) }))
+    .mutation(async ({ input, ctx }) => {
+      // the token is 256 bits; this only keeps a guesser from burning database time
+      if (!(await rlHit('silink:ip:' + clientIp(ctx.req), 30, 15 * 60_000))) {
+        throw new TRPCError({ code: 'TOO_MANY_REQUESTS', message: 'Too many attempts. Wait 15 minutes and try again.' });
+      }
+      const W = await import('../_core/websiteMembership');
+      let r: { member: any; login: any; needsPassword: boolean };
+      try { r = await W.consumeSignInLink(String(input.token || '').trim()); }
+      catch (e: any) {
+        if (e instanceof W.ProvisionError) throw new TRPCError({ code: e.status === 409 ? 'CONFLICT' : 'BAD_REQUEST', message: e.message });
+        throw e;
+      }
+      const { member, login } = r;
+      const sessionToken = await sdk.createSessionToken(member.openId, {
+        name: member.name || '',
+        expiresInMs: THIRTY_DAYS_MS,
+        tokenVersion: Number(login.tokenVersion) || 0,
+      });
+      ctx.res.cookie(COOKIE_NAME, sessionToken, { ...getSessionCookieOptions(ctx.req), maxAge: THIRTY_DAYS_MS });
+      await db.upsertUser({ openId: member.openId, lastSignedIn: new Date() });
+      try { await db.logActivity(member.id, 'login'); } catch { /* activity is best effort */ }
+      const { getWorkspace } = await import('../_core/workspace');
+      const ws = await getWorkspace(Number(member.workspaceId));
+      void (await import('../_core/audit')).audit({ ...ctx, user: member } as any, 'account.link_signin', { targetType: 'workspace', targetId: Number(member.workspaceId) });
+      return {
+        success: true as const,
+        userId: Number(member.id),
+        workspaceId: Number(member.workspaceId),
+        workspaceName: ws?.name || '',
+        email: String(login.email || member.email || ''),
+        needsPassword: r.needsPassword,
+      };
+    }),
+
+  /**
    * Register a new account with email + password.
    * Creates the user in the DB and sets the session cookie.
    */

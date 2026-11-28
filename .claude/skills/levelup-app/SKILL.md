@@ -186,6 +186,19 @@ steps. When unsure: capture as a task and let the weekly review re-file it.
 **Set-up questions** → the Setup Guide (Settings → Workspace → Run the setup
 guide, or `Ctrl/⌘ K`) walks role → detail level → pages → connections.
 
+**"How do I sign up?" / "I joined on meyousocial.com"** → New workspaces come
+with a membership on meyousocial.com (the sign-in page's **Join** link). Once
+paid, the website sends the member straight into their new workspace, signed
+in; a brand-new account has no password yet and is asked to choose one (or
+**Later** — "Forgot password?" or the website's "Open LevelUp" button work any
+time). An email that already had an account gets the workspace added to it
+(workspace switcher). **Workspace settings → Membership** shows plan, status and
+seats; payments and cancelling happen on the website. A membership that isn't
+active **pauses** the workspace: members can't open it, the owner can read and
+export, nothing is deleted, and it resumes when the membership is active again.
+Seats count members plus open invitations. (Developers: the contract is
+`docs/integrations/meyousocial.md`.)
+
 ---
 
 ## Part 5 — Power features worth teaching

@@ -4,6 +4,10 @@
  *   /welcome (and /pricing)  what LevelUp is, the plans with the prices Stripe
  *                            will charge (publicPlans), and "Start free trial".
  *                            Always viewable — the operator previews it here.
+ *                            -300: while LevelUp's own sign-up is closed (the
+ *                            default — everyone joins through meyousocial.com),
+ *                            every way in (header, hero, pricing, footer) goes to
+ *                            the membership site (billingConfig.membershipUrl).
  *   /                        the front page ONLY for a first-time visitor:
  *                            exactly "/" (no query string), no valid session
  *                            cookie, no `lu_app` cookie (set by the app on every
@@ -181,21 +185,34 @@ ${body}
 </html>`;
 }
 
-function header(signupOpen: boolean, onLanding: boolean): string {
+/**
+ * -300: where people sign up while LevelUp's own sign-up is closed (owner's decision
+ * 2026-11-28: everyone joins through meyousocial.com). Platform console → Billing &
+ * sign-up → "Membership site"; https only, default DEFAULT_MEMBERSHIP_URL.
+ */
+export function joinSite(cfg: BillingConfig): { url: string; name: string } {
+  const url = /^https:\/\//i.test(String(cfg.membershipUrl || "")) ? cfg.membershipUrl : "https://www.meyousocial.com/membership/";
+  let name = "the membership site";
+  try { name = new URL(url).hostname.replace(/^www\./i, "") || name; } catch { /* default */ }
+  return { url, name };
+}
+
+function header(signupOpen: boolean, onLanding: boolean, cfg: BillingConfig): string {
   const pricing = onLanding ? "#pricing" : "/welcome#pricing";
   const features = onLanding ? "#features" : "/welcome#features";
+  const join = joinSite(cfg);
   return `<header class="top"><div class="wrap">
 <a class="brand" href="/welcome"><img src="/levelup-logo.webp" alt="" width="34" height="34"><span>LevelUp</span></a>
 <nav class="links" aria-label="Main">
 <a class="hide-sm" href="${features}">Features</a>
 <a href="${pricing}">Pricing</a>
 <a href="/?signin">Sign in</a>
-${signupOpen ? `<a class="btn btn-p" href="/?start=signup">Start free trial</a>` : ""}
+${signupOpen ? `<a class="btn btn-p" href="/?start=signup">Start free trial</a>` : `<a class="btn btn-p" href="${esc(join.url)}">Join</a>`}
 </nav>
 </div></header>`;
 }
 
-function footer(cfg: BillingConfig): string {
+function footer(cfg: BillingConfig, signupOpen = true): string {
   const terms = cfg.termsUrl || "/terms";
   const privacy = cfg.privacyUrl || "/privacy";
   const year = new Date().getFullYear();
@@ -204,6 +221,7 @@ function footer(cfg: BillingConfig): string {
 <a href="${esc(terms)}">Terms</a>
 <a href="${esc(privacy)}">Privacy</a>
 <a href="/?signin">Sign in</a>
+${signupOpen ? "" : `<a href="${esc(joinSite(cfg).url)}">Join on ${esc(joinSite(cfg).name)}</a>`}
 ${cfg.legalContact ? `<a href="mailto:${esc(cfg.legalContact)}">Contact</a>` : ""}
 </div></footer>`;
 }
@@ -265,16 +283,27 @@ export function landingHtml(d: PageData): string {
   const trialDays = signupOpen ? cfg.trialDays : 0;
   const plans = d.plans.filter((p) => p.buyable);
   const shown = plans.length ? plans : d.plans; // before prices are set (operator preview): limits, "coming soon"
+  // -300: while LevelUp's own sign-up is closed, every way in goes to the membership site
+  const join = joinSite(cfg);
   const startBtn = signupOpen
     ? `<a class="btn btn-p" href="/?start=signup">${trialDays > 0 ? `Start your ${trialDays}-day free trial` : "Create your workspace"}</a>`
-    : `<a class="btn btn-p" href="/?signin">Sign in</a>`;
-  const trialNote = signupOpen && trialDays > 0 ? `<p class="note">${trialDays} days free. No card needed to start.</p>` : signupOpen ? "" : `<p class="note">New workspaces are by invitation for now.</p>`;
-  const body = `${header(signupOpen, true)}
+    : `<a class="btn btn-p" href="${esc(join.url)}">Join on ${esc(join.name)}</a>`;
+  const secondBtn = signupOpen ? `<a class="btn btn-s" href="#pricing">See plans and pricing</a>` : `<a class="btn btn-s" href="/?signin">Sign in</a>`;
+  const trialNote = signupOpen && trialDays > 0 ? `<p class="note">${trialDays} days free. No card needed to start.</p>` : signupOpen ? "" : `<p class="note">LevelUp comes with a membership on ${esc(join.name)}. Your workspace is ready as soon as you join.</p>`;
+  const pricingBody = signupOpen
+    ? `<p class="sub">${trialDays > 0 ? `Every plan starts with a ${trialDays}-day free trial and doesn't need a card. ` : ""}${shown.some((p) => p.monthly && p.yearly) ? "Pay monthly or yearly and cancel any time." : "Cancel any time."} The prices below are what you'll be charged${cfg.automaticTax ? ", before any sales tax or VAT added at checkout" : ""}.</p>
+${shown.length ? `<div class="plans">${shown.map((p) => planCard(p, signupOpen, trialDays)).join("")}</div>` : `<p class="sub">Plans are coming soon.</p>`}`
+    : `<p class="sub">LevelUp comes with a membership on ${esc(join.name)}. Choose a membership there: when you've joined, your LevelUp workspace is made for you and you're signed straight in. What each membership includes, and its price, is on ${esc(join.name)}.</p>
+<div class="cta" style="justify-content:flex-start"><a class="btn btn-p" href="${esc(join.url)}">See the memberships on ${esc(join.name)}</a></div>`;
+  const plansFaq = signupOpen
+    ? `<details><summary>Can I change plans or cancel?</summary><p>Yes. The workspace owner can switch plans in Workspace settings → Plan &amp; billing and sees the exact amount before confirming. If you cancel, you keep access until the end of the period you've paid for.</p></details>`
+    : `<details><summary>Can I change my membership or cancel?</summary><p>Yes, on ${esc(join.name)}, where you joined. If a membership ends or a payment is missed, the workspace is paused, not deleted: its owner can still open it and download everything, and it carries on as soon as the membership is active again.</p></details>`;
+  const body = `${header(signupOpen, true, cfg)}
 <main id="main">
 <div class="wrap hero">
 <h1>Your tasks, notes, projects and calendar in one place</h1>
 <p class="lead">LevelUp is a second brain for you and your team. Plan the day, keep your notes, run your projects and ask an assistant that knows all of it.</p>
-<div class="cta">${startBtn}<a class="btn btn-s" href="#pricing">See plans and pricing</a></div>
+<div class="cta">${startBtn}${secondBtn}</div>
 ${trialNote}
 <figure class="shot hero-shot">${shot("today", "LevelUp's Today screen: a greeting, counts of today's tasks, meetings and habits, today's plan, the day's schedule and goals.", 1920, 1200, true)}</figure>
 </div>
@@ -293,8 +322,7 @@ ${trialNote}
 
 <section id="pricing" aria-labelledby="p-h"><div class="wrap">
 <h2 id="p-h">Plans and pricing</h2>
-<p class="sub">${trialDays > 0 ? `Every plan starts with a ${trialDays}-day free trial and doesn't need a card. ` : ""}${shown.some((p) => p.monthly && p.yearly) ? "Pay monthly or yearly and cancel any time." : "Cancel any time."} The prices below are what you'll be charged${cfg.automaticTax ? ", before any sales tax or VAT added at checkout" : ""}.</p>
-${shown.length ? `<div class="plans">${shown.map((p) => planCard(p, signupOpen, trialDays)).join("")}</div>` : `<p class="sub">Plans are coming soon.</p>`}
+${pricingBody}
 </div></section>
 
 <section class="alt" aria-labelledby="d-h"><div class="wrap">
@@ -309,13 +337,13 @@ ${shown.length ? `<div class="plans">${shown.map((p) => planCard(p, signupOpen, 
 <section aria-labelledby="q-h"><div class="wrap" style="max-width:820px">
 <h2 id="q-h">Questions</h2>
 ${trialDays > 0 ? `<details><summary>How does the free trial work?</summary><p>You get ${trialDays} days with no card. Before the trial ends, the workspace owner picks a plan. If no plan is chosen, the workspace is locked, not deleted: you can still choose a plan, download your data or close it. Each person gets one free trial.</p></details>` : ""}
-<details><summary>Can I change plans or cancel?</summary><p>Yes. The workspace owner can switch plans in Workspace settings → Plan &amp; billing and sees the exact amount before confirming. If you cancel, you keep access until the end of the period you've paid for.</p></details>
+${plansFaq}
 <details><summary>What counts as an AI request?</summary><p>Each question to the assistant, and each AI action such as a summary or suggested tags, uses one request from the workspace's daily allowance. If you use your own AI provider key, those requests don't come out of the allowance.</p></details>
 <details><summary>Who can see what I put in?</summary><p>Only the people in your workspace, and only what's shared with them. Other workspaces can never see your content. When you use an AI feature, the text that request needs goes to the AI provider in use. The <a href="${esc(cfg.privacyUrl || "/privacy")}">Privacy Policy</a> lists every service involved.</p></details>
 <details><summary>Does it work on my phone?</summary><p>Yes. LevelUp works in any modern browser on a computer, tablet or phone, and you can add it to your home screen like an app.</p></details>
 </div></section>
 </main>
-${footer(cfg)}`;
+${footer(cfg, signupOpen)}`;
   return shell("LevelUp: tasks, notes, projects and calendar in one place", "A second brain for you and your team: tasks, notes, projects, calendar and an assistant that knows all of it. Plans and pricing.", body, origin, "/welcome");
 }
 
@@ -324,14 +352,14 @@ function legalShell(kind: "terms" | "privacy", d: PageData, sections: string): s
   const { cfg, origin, signupOpen } = d;
   const title = kind === "terms" ? "Terms of Service" : "Privacy Policy";
   const draft = cfg.legalReviewed ? "" : `<div class="draft" role="note"><b>Draft.</b> This ${kind === "terms" ? "agreement" : "policy"} has not been reviewed yet and may change before it is final.</div>`;
-  const body = `${header(signupOpen, false)}
+  const body = `${header(signupOpen, false, cfg)}
 <main id="main" class="wrap legal">
 <h1>${title}</h1>
 <p class="updated">Last updated ${LEGAL_UPDATED}</p>
 ${draft}
 ${sections}
 </main>
-${footer(cfg)}`;
+${footer(cfg, signupOpen)}`;
   return shell(`${title} · LevelUp`, `The ${title} for LevelUp.`, body, origin, `/${kind}`);
 }
 

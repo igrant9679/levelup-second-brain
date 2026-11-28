@@ -6,7 +6,7 @@
 import { describe, expect, it, beforeAll, afterAll, beforeEach } from "vitest";
 import express from "express";
 import type { AddressInfo } from "net";
-import { normalizeConfig } from "./_core/plans";
+import { normalizeConfig, DEFAULT_MEMBERSHIP_URL } from "./_core/plans";
 import fs from "fs";
 import path from "path";
 import { landingHtml, termsHtml, privacyHtml, money, registerPublicPages, shot, TOUR, type PageData, type PublicPlan } from "./_core/publicPages";
@@ -91,11 +91,34 @@ describe("front page", () => {
     const one = landingHtml(data({ plans: [plan({ key: "a", name: "Alpha", monthly: { amount: 500, currency: "usd", interval: "month" }, buyable: true }), plan({ key: "b", name: "Bravo" })] }));
     expect(one).toContain("Alpha");
     expect(one).not.toContain("Bravo");
-    const none = landingHtml(data({ plans: [plan({ key: "b", name: "Bravo" })], signupOpen: false }));
+    const none = landingHtml(data({ plans: [plan({ key: "b", name: "Bravo" })] }));
     expect(none).toContain("Bravo");
     expect(none).toContain("Price coming soon");
-    expect(none).not.toContain("start=signup");          // sign-up not offered: no trial buttons
-    expect(none).toContain('href="/?signin"');
+  });
+  it("-300: while LevelUp's own sign-up is closed, every way in goes to the membership site", () => {
+    const html = landingHtml(data({ plans: [plan({ key: "b", name: "Bravo" })], signupOpen: false }));
+    scriptFree(html);
+    expect(html).not.toContain("start=signup");          // LevelUp's own sign-up not offered: no trial buttons
+    expect(html).not.toContain("by invitation");          // the old "New workspaces are by invitation for now." note
+    expect(html).not.toContain("Bravo");                  // LevelUp's Stripe plans aren't how people join
+    expect(html).toContain('href="/?signin"');
+    const joins = html.match(/href="https:\/\/www\.meyousocial\.com\/membership\/"/g) || [];
+    expect(joins.length).toBe(4);                         // header "Join", hero button, pricing section, footer
+    expect(html).toContain(">Join</a>");
+    expect(html).toContain("Join on meyousocial.com");
+    expect(html).toContain("LevelUp comes with a membership on meyousocial.com");
+    expect(html).toContain("Can I change my membership or cancel?");
+    // the operator's own address (Platform console → Billing & sign-up), escaped
+    const own = landingHtml(data({ signupOpen: false, cfg: { membershipUrl: 'https://join.example.org/levelup?a=1&b="2"' } }));
+    expect(own).toContain('href="https://join.example.org/levelup?a=1&amp;b=&quot;2&quot;"');
+    expect(own).toContain("Join on join.example.org");
+    expect(own).not.toContain("meyousocial.com");
+    // the Terms / Privacy pages' header and footer too
+    expect(termsHtml(data({ signupOpen: false }))).toContain('href="https://www.meyousocial.com/membership/"');
+    // once the operator opens LevelUp's own sign-up again, the page is as before -300
+    const open = landingHtml(data());
+    expect(open).toContain('href="/?start=signup"');
+    expect(open).not.toContain("meyousocial.com");
   });
   it("links to the operator's own Terms / Privacy when set", () => {
     const html = landingHtml(data({ cfg: { termsUrl: "https://acme.test/t", privacyUrl: "https://acme.test/p" } }));
@@ -140,6 +163,14 @@ describe("config fields", () => {
     expect(c.legalLaw.length).toBe(80);
     expect(c.legalReviewed).toBe(false);                 // only the boolean true
     expect(normalizeConfig({ legalContact: "help@acme.test", legalReviewed: true })).toMatchObject({ legalContact: "help@acme.test", legalReviewed: true });
+  });
+  it("-300: the membership site defaults to meyousocial.com and must be https", () => {
+    expect(DEFAULT_MEMBERSHIP_URL).toBe("https://www.meyousocial.com/membership/");
+    expect(normalizeConfig(null).membershipUrl).toBe(DEFAULT_MEMBERSHIP_URL);
+    expect(normalizeConfig({ membershipUrl: "" }).membershipUrl).toBe(DEFAULT_MEMBERSHIP_URL);
+    expect(normalizeConfig({ membershipUrl: "http://plain.example.org/" }).membershipUrl).toBe(DEFAULT_MEMBERSHIP_URL);
+    expect(normalizeConfig({ membershipUrl: "javascript:alert(1)" }).membershipUrl).toBe(DEFAULT_MEMBERSHIP_URL);
+    expect(normalizeConfig({ membershipUrl: "https://join.example.org/x" }).membershipUrl).toBe("https://join.example.org/x");
   });
 });
 
