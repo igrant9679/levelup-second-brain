@@ -431,6 +431,7 @@ function _lufCSS(){
 'body.sidebar-collapsed .sg[data-group="fleet"] .luf-badge{position:absolute;top:2px;right:2px}',
 '.luf-today{display:flex;align-items:center;gap:12px;padding:12px 14px;margin:0 0 14px;border:1px solid var(--bd2);border-radius:12px;background:var(--s1)}',
 '.luf-today .luf-ico{font-size:22px}.luf-today .luf-t{flex:1;display:flex;flex-direction:column;gap:2px;font-size:13px;color:var(--t2)}.luf-today .luf-t b{color:var(--t1)}',
+'#luf-ov[hidden],#luf-req-ov[hidden]{display:none!important}',
 '#luf-ov,#luf-req-ov{position:fixed;inset:0;z-index:var(--z-modal,1000);background:rgba(0,0,0,.5);display:flex;align-items:center;justify-content:center;padding:16px}',
 '#luf-dlg,#luf-req{background:var(--s1);color:var(--t1);border:1px solid var(--bd2);border-radius:14px;width:min(960px,100%);height:min(860px,calc(100dvh - 32px));max-height:calc(100dvh - 32px);display:flex;flex-direction:column;box-shadow:0 24px 60px rgba(0,0,0,.45)}',
 '#luf-req{width:min(560px,100%);height:auto}',

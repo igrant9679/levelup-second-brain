@@ -33,6 +33,9 @@
 @font-face{font-family:'Plus Jakarta Sans';font-style:normal;font-weight:300 800;font-display:swap;
   src:url('/fonts/plus-jakarta-sans-latin.woff2') format('woff2')}
 *,*::before,*::after{box-sizing:border-box;margin:0;padding:0}
+/* -297: the hidden attribute always hides. A rule that sets display (a dialog's overlay: display:flex) beat it,
+   so a closed overlay stayed on screen as an invisible dark layer over everything (the Fleet's Send box). */
+[hidden]{display:none!important}
 :root{--bg:#0B0F1A;--s1:#0F1525;--s2:#161D2E;--s3:#1E2740;--s4:#252F4A;--bd1:rgba(255,255,255,.06);--bd2:rgba(255,255,255,.10);--bd3:rgba(255,255,255,.16);--t1:#F8FAFC;--t2:#A3B1C6;--t3:#909EB5;--t4:#475569;--ac:#2F6FEB;--ach:#60A5FA;--acs:rgba(59,130,246,.15);--red:#F87171;--reds:rgba(239,68,68,.15);--warn:#FBBF24;--warns:rgba(245,158,11,.15);--ok:#4ADE80;--oks:rgba(34,197,94,.15);--purp:#C084FC;--purps:rgba(168,85,247,.15);--top:56px;--side:220px;--r:8px;--brd:rgba(255,255,255,.10)}
 /* ===========================================================================
    DESIGN TOKENS (May 27 Visual Foundation arc) — additive, breaks nothing.
@@ -3168,7 +3171,7 @@ body.sh-resizing{user-select:none!important}
      via ETag so the new APP_BUILD is always picked up. -->
 <script>
 (function(){
-  var APP_BUILD='2026-11-28-296';
+  var APP_BUILD='2026-11-29-297';
   window.__APP_BUILD=APP_BUILD; // surfaced in-app (e.g. Bookmarks subtitle) so we can see which build a device actually loaded
   // vendor/purify.min.js (DOMPurify 3.3.0, self-hosted) loads first: every
   // bundle renders note/mail/assistant HTML through luSanitizeHtml().
