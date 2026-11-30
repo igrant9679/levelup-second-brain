@@ -15,20 +15,21 @@ vi.mock("./db", () => ({
 }));
 vi.mock("./routers/appData", async (orig) => ({ ...(await orig<any>()), isOwnerCtxUser: vi.fn(async (u: any) => u?.id === 1) }));
 
-import { fleetTransition, newFleetRow, makeFleetKey, parseFleetKey, keyMatches, cleanOutbox, type FleetState } from "./_core/fleet";
+import { fleetTransition, newFleetRow, makeFleetKey, parseFleetKey, keyMatches, cleanOutbox, type FleetState, cleanOverview, fleetNotice } from "./_core/fleet";
 import { _setFleetStoreForTests, type FleetStore, type Shaped } from "./_core/fleetStore";
 import { registerFleetRoutes } from "./_core/fleetApi";
 import { fleetRouter } from "./routers/fleet";
 import { _resetRateLimits } from "./_core/rateLimit";
 
 /** In-memory store with the same contract as the database one. */
-function memoryStore(): FleetStore & { rows: Map<number, any>; out: Map<number, any> } {
+function memoryStore(): FleetStore & { rows: Map<number, any>; out: Map<number, any>; view: Map<number, any> } {
   const rows = new Map<number, any>();
   const out = new Map<number, any>();
+  const view = new Map<number, any>();
   let next = 1;
   const shape = (r: any): Shaped => ({ ...JSON.parse(JSON.stringify(r)) });
   return {
-    rows, out,
+    rows, out, view,
     async list(userId) { return [...rows.values()].filter((r) => r.userId === userId).map(shape); },
     async get(userId, id) { const r = rows.get(id); return r && r.userId === userId ? shape(r) : null; },
     async insert(userId, row) { const id = next++; rows.set(id, { ...row, id, userId, updatedAt: new Date().toISOString() }); return shape(rows.get(id)); },
@@ -42,6 +43,9 @@ function memoryStore(): FleetStore & { rows: Map<number, any>; out: Map<number, 
     },
     async outbox(userId) { return out.get(userId) ?? null; },
     async setOutbox(userId, items) { out.set(userId, { items, at: new Date().toISOString() }); },
+    async overview(userId) { return view.get(userId) ?? null; },
+    async setOverview(userId, ov) { view.set(userId, { askedAt: null, ...(view.get(userId) || {}), overview: ov, at: new Date().toISOString() }); },
+    async askOverview(userId) { const at = new Date().toISOString(); view.set(userId, { overview: null, at: null, ...(view.get(userId) || {}), askedAt: at }); return at; },
     async context() { return { programs: [{ id: "1", name: "LSI Media" }], goals: [{ id: "g1", title: "Run a marathon" }] }; },
   };
 }
@@ -146,6 +150,49 @@ describe("the key", () => {
   });
 });
 
+describe("the overview and the notices (build -298)", () => {
+  it("an overview is cleaned: names and short texts only, lists capped, nothing that can become HTML", () => {
+    const o = cleanOverview({
+      at: "2026-11-29T15:00:00Z", from: "IdrisLegion7", paused: true,
+      machines: [{ label: "<b>Legion7</b>", online: true, master: true, cpu: 39.33, mem: "52", version: "977fc32", issues: ["OneDrive <stalled>"], localModel: "gpt-oss:20b", secret: "x" }, ...Array.from({ length: 30 }, () => ({ label: "m" }))],
+      accounts: [{ tool: "claude", name: "Main", status: "ok", used: 140, resetsAt: "soon", machines: 4 }, { name: "no tool" }],
+      counts: { sessionsOpen: 5, working: -2, failed24h: "3" },
+      work: { open: 150, byArea: [{ name: "LSI Media", count: 12 }] },
+      running: [{ title: "Draft", machine: "Legion7", tool: "Claude Code", minutes: 12 }],
+      schedules: [{ title: "Chief of Staff", ok: true, lastRun: "2026-11-29T13:00:00Z" }, { title: "x", ok: "yes" }],
+      backup: { lastAt: "2026-11-29T19:24:00Z", by: "IdrisLegion7", result: "Copied 3 changed files", repo: "o/r" },
+      notes: ["a".repeat(500)],
+    });
+    expect(o.machines).toHaveLength(16);
+    expect(o.machines[0]).toEqual({ label: "‹b›Legion7‹/b›", online: true, master: true, cpu: 39.3, mem: 52, version: "977fc32", notSyncing: false, localModel: "gpt-oss:20b", issues: ["OneDrive ‹stalled›"] });
+    expect(o.accounts).toEqual([{ tool: "claude", name: "Main", status: "ok", used: 100, resetsAt: null, machines: 4 }]);
+    expect([o.counts.working, o.counts.failed24h, o.paused]).toEqual([0, 3, true]);
+    expect(o.work?.byArea).toEqual([{ name: "LSI Media", count: 12 }]);
+    expect(o.schedules.map((x) => x.ok)).toEqual([true, null]);
+    expect(o.notes[0].length).toBe(240);
+    expect(JSON.stringify(cleanOverview(null))).not.toContain("undefined");
+    expect(cleanOverview({}).work).toBeNull();
+  });
+
+  it("a notice follows the owner's setting: what needs them by default, everything on all, nothing on off", () => {
+    const T = (x: any) => ({ ...x, title: "Draft the newsletter" });
+    let r: any = step(newFleetRow({ title: "Draft the newsletter" }), "fleet", "propose", { machine: "A", summary: "Claude Code on Legion7" });
+    expect(fleetNotice(T(r), "propose", "needs")).toEqual({ title: "🤖 Fleet · Needs your approval", body: "Draft the newsletter: Claude Code on Legion7", needs: true });
+    expect(fleetNotice(T(r), "propose", "off")).toBeNull();
+    r = step(step(r, "owner", "approve"), "fleet", "start", { machine: "A", text: "Started with Legion7 · Claude Code" });
+    expect(fleetNotice(T(r), "start", "needs")).toBeNull();
+    expect(fleetNotice(T(r), "start", "all")!.body).toBe("Draft the newsletter: Started with Legion7 · Claude Code");
+    r = step(r, "fleet", "note", { machine: "A", text: "Still working: 12 min so far" });
+    expect(fleetNotice(T(r), "note", "needs")).toBeNull();
+    expect(fleetNotice(T(r), "note", "all")!.title).toBe("🤖 Fleet · Update");
+    const f: any = step(r, "fleet", "fail", { machine: "A", error: "the folder is missing" });
+    expect(fleetNotice(T(f), "fail", "needs")!.body).toBe("Draft the newsletter: the folder is missing");
+    const v: any = step(r, "fleet", "finish", { machine: "A", result: "done" });
+    expect(fleetNotice(T(v), "finish", "needs")!.title).toBe("🤖 Fleet · Ready for your review");
+    expect(fleetNotice(T(v), "nonsense", "all")).toBeNull();
+  });
+});
+
 describe("Mission Control's door (real express, real port)", () => {
   const mem = memoryStore();
   const k = makeFleetKey(1, 1);
@@ -153,6 +200,8 @@ describe("Mission Control's door (real express, real port)", () => {
   let base = "";
   let server: any;
   const allowedUsers = new Set([1]);
+  const pushes: any[] = [];
+  let mode: any = "needs";
   beforeEach(async () => {
     _resetRateLimits();
     _setFleetStoreForTests(mem);
@@ -165,6 +214,8 @@ describe("Mission Control's door (real express, real port)", () => {
       loadUser: async (id) => ({ id }),
       allowed: async (u) => allowedUsers.has(u.id),
       seen: async (_w, m) => { seen.push(m); },
+      notifyMode: async () => mode,
+      push: async (_u, p) => { pushes.push(p); },
     });
     await new Promise<void>((r) => { server = app.listen(0, "127.0.0.1", () => r()); });
     base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
@@ -203,6 +254,34 @@ describe("Mission Control's door (real express, real port)", () => {
     expect((await (await call("/api/fleet/v1/context")).json()).programs[0].name).toBe("LSI Media");
   });
 
+  it("tells the owner about what needs them, takes the overview, and says when a fresh one was asked for", async () => {
+    pushes.length = 0;
+    const row = await mem.insert(1, newFleetRow({ title: "Notice me" }));
+    const post = (body: any) => call(`/api/fleet/v1/items/${row.id}`, { method: "POST", body: JSON.stringify({ machine: "Raider18", ...body }) });
+    await post({ action: "propose", summary: "Legion7 does it" });
+    await new Promise((r) => setTimeout(r, 50));
+    expect(pushes).toEqual([{ title: "🤖 Fleet · Needs your approval", body: "Notice me: Legion7 does it", url: `/?fleet=${row.id}`, tag: `fleet-${row.id}` }]);
+    await mem.mutate(1, row.id!, (cur) => fleetTransition(cur, "owner", "approve"));
+    await post({ action: "start" });
+    await post({ action: "note", text: "Still working: 10 min so far" });
+    await new Promise((r) => setTimeout(r, 50));
+    expect(pushes).toHaveLength(1); // "needs": a start and a progress note don't ring
+    mode = "all";
+    await post({ action: "note", text: "Still working: 40 min so far" });
+    await new Promise((r) => setTimeout(r, 50));
+    expect(pushes.at(-1).body).toBe("Notice me: Still working: 40 min so far");
+    mode = "needs";
+    expect((await (await call("/api/fleet/v1/items")).json()).overviewAskedAt).toBeNull();
+    const put = await call("/api/fleet/v1/overview", { method: "PUT", body: JSON.stringify({ overview: { from: "IdrisLegion7", machines: [{ label: "Legion7", online: true }] } }) });
+    expect(await put.json()).toEqual({ ok: true, machines: 1 });
+    expect((await mem.overview(1))!.overview!.from).toBe("IdrisLegion7");
+    const asked = await mem.askOverview(1);
+    const items = await (await call("/api/fleet/v1/items")).json();
+    expect(items.overviewAskedAt).toBe(asked);
+    expect(items.overviewAt).toBeTruthy();
+    expect((await call("/api/fleet/v1/overview", { method: "PUT", body: "{}" }, "")).status).toBe(401);
+  });
+
   it("stops at once when the account may no longer use the Fleet", async () => {
     allowedUsers.delete(1);
     expect((await call("/api/fleet/v1/items")).status).toBe(403);
@@ -238,6 +317,14 @@ describe("the app's procedures", () => {
     expect((await as(OWNER).act({ id: r.id!, action: "approve" }))!.status).toBe("approved");
     const l = await as(OWNER).list();
     expect(l.items).toHaveLength(1);
+    expect(l.overview).toBeNull();
+    const ask = await as(OWNER).refreshOverview();
+    expect((await as(OWNER).list()).overviewAskedAt).toBe(ask.askedAt);
+    await expect(as(MEMBER).refreshOverview()).rejects.toThrow(/owner only/);
+    expect((await as(OWNER).status())).toMatchObject({ notify: "needs" });
+    expect(await as(OWNER).setNotify({ notify: "all" })).toEqual({ notify: "all" });
+    expect((await as(OWNER).status())).toMatchObject({ notify: "all" });
+    await expect(as(MEMBER).setNotify({ notify: "off" })).rejects.toThrow(/owner only/);
     await as(OWNER).disconnect();
     expect((await as(OWNER).status())).toMatchObject({ connected: false });
   });

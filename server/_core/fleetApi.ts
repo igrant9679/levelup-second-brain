@@ -7,12 +7,17 @@
  *   POST /api/fleet/v1/items/:id         {action, machine, …} — one step of fleet.ts's state machine
  *   PUT  /api/fleet/v1/outbox            {items} — what Mission Control says the owner should do
  *   GET  /api/fleet/v1/context           the owner's client programs and goals (names), for areas
+ *   PUT  /api/fleet/v1/overview          {overview} — Mission Control's picture of the fleet (build -298)
+ *
+ * After a change Mission Control makes, the owner gets a push notice when their setting says so
+ * (`fleetNotify`: needs | all | off; fleet.ts `fleetNotice`). `items` also says when the owner last asked
+ * for a fresh overview (`overviewAskedAt`).
  *
  * Every answer is no-store. A wrong or missing key counts against the caller's address: 20 a quarter hour.
  * The key must still belong to the workspace's owner, and the Fleet must still be allowed there.
  */
 import type { Express } from "express";
-import { fleetTransition, keyMatches, parseFleetKey, cleanOutbox, plain } from "./fleet";
+import { fleetTransition, keyMatches, parseFleetKey, cleanOutbox, cleanOverview, fleetNotice, FLEET_NOTIFY, plain, type FleetNotify } from "./fleet";
 import { fleetStore, fleetAllowed } from "./fleetStore";
 import { blocked, hit, clientIp } from "./rateLimit";
 
@@ -21,6 +26,10 @@ export interface FleetDeps {
   loadUser(userId: number): Promise<any | null>;
   allowed(user: any): Promise<boolean>;
   seen(wsId: number, machine: string): Promise<void>;
+  /** the owner's notice setting (default "needs") */
+  notifyMode(wsId: number): Promise<FleetNotify>;
+  /** a push notice to the owner's devices */
+  push(userId: number, p: { title: string; body: string; url: string; tag: string }): Promise<void>;
 }
 const defaultDeps: FleetDeps = {
   async readKey(wsId) {
@@ -35,6 +44,15 @@ const defaultDeps: FleetDeps = {
   async seen(wsId, machine) {
     const { setWorkspaceSetting } = await import("./workspace");
     await setWorkspaceSetting(wsId, "fleetSeen", JSON.stringify({ at: new Date().toISOString(), machine }));
+  },
+  async notifyMode(wsId) {
+    const { getWorkspaceSetting } = await import("./workspace");
+    const v = await getWorkspaceSetting(wsId, "fleetNotify");
+    return (FLEET_NOTIFY as string[]).includes(String(v)) ? (v as FleetNotify) : "needs";
+  },
+  async push(userId, p) {
+    const { sendPushToUser } = await import("./coachPush");
+    await sendPushToUser(userId, p);
   },
 };
 const FAIL_LIMIT = 20, FAIL_WINDOW = 15 * 60_000;
@@ -74,7 +92,8 @@ export function registerFleetRoutes(app: Express, deps: Partial<FleetDeps> = {})
     try {
       const a = await auth(req, res); if (!a) return;
       const days = Math.min(30, Math.max(1, Number(req.query?.days) || 7));
-      res.json({ items: await fleetStore().list(a.userId, days), at: new Date().toISOString() });
+      const [items, view] = await Promise.all([fleetStore().list(a.userId, days), fleetStore().overview(a.userId).catch(() => null)]);
+      res.json({ items, at: new Date().toISOString(), overviewAskedAt: view?.askedAt ?? null, overviewAt: view?.at ?? null });
     } catch (e) { fail(res, e); }
   });
 
@@ -88,6 +107,12 @@ export function registerFleetRoutes(app: Express, deps: Partial<FleetDeps> = {})
       const r = await fleetStore().mutate(a.userId, id, (cur) => fleetTransition(cur, "fleet", action as any, body));
       if (r.error) { res.status(r.error === "No such hand-off" ? 404 : 409).json({ error: r.error }); return; }
       res.json({ item: r.row });
+      // tell the owner, if their setting says so (never holds up Mission Control, never fails its call)
+      const row = r.row;
+      if (row) void D.notifyMode(a.wsId).then((mode) => {
+        const n = fleetNotice(row, action, mode);
+        return n ? D.push(a.userId, { title: n.title, body: n.body, url: `/?fleet=${row.id}`, tag: `fleet-${row.id}` }) : undefined;
+      }).catch((e) => console.warn("[fleet] notice:", (e as Error)?.message || e));
     } catch (e) { fail(res, e); }
   });
 
@@ -97,6 +122,15 @@ export function registerFleetRoutes(app: Express, deps: Partial<FleetDeps> = {})
       const items = cleanOutbox(req.body?.items);
       await fleetStore().setOutbox(a.userId, items);
       res.json({ ok: true, count: items.length });
+    } catch (e) { fail(res, e); }
+  });
+
+  app.put("/api/fleet/v1/overview", async (req, res) => {
+    try {
+      const a = await auth(req, res); if (!a) return;
+      const ov = cleanOverview(req.body?.overview);
+      await fleetStore().setOverview(a.userId, ov);
+      res.json({ ok: true, machines: ov.machines.length });
     } catch (e) { fail(res, e); }
   });
 

@@ -6,7 +6,7 @@
 import { and, desc, eq, gte, isNull, or } from "drizzle-orm";
 import { getDb } from "../db";
 import { pmRecords, userAppData } from "../../drizzle/schema";
-import { shapeFleet, type FleetRow, type FleetState, type FleetData, type OutboxItem } from "./fleet";
+import { shapeFleet, type FleetRow, type FleetState, type FleetData, type OutboxItem, type FleetOverview } from "./fleet";
 
 export type Shaped = ReturnType<typeof shapeFleet>;
 export interface FleetStore {
@@ -18,6 +18,11 @@ export interface FleetStore {
   mutate(userId: number, id: number, fn: (cur: Shaped) => { status: FleetState; data: FleetData } | { error: string }): Promise<{ row?: Shaped; error?: string }>;
   outbox(userId: number): Promise<{ items: OutboxItem[]; at: string } | null>;
   setOutbox(userId: number, items: OutboxItem[]): Promise<void>;
+  /** Mission Control's picture of the fleet (build -298), when it last sent one, and when the owner last asked for a fresh one */
+  overview(userId: number): Promise<{ overview: FleetOverview | null; at: string | null; askedAt: string | null } | null>;
+  setOverview(userId: number, ov: FleetOverview): Promise<void>;
+  /** the owner pressed Refresh: Mission Control sends a fresh picture on its next call */
+  askOverview(userId: number): Promise<string>;
   /** the owner's client programs (areas) and goals, names only */
   context(userId: number): Promise<{ programs: { id: string; name: string }[]; goals: { id: string; title: string }[] }>;
 }
@@ -85,6 +90,25 @@ const drizzleStore: FleetStore = {
       else await tx.insert(pmRecords).values({ userId, projectKey: "", kind: "fleetout", title: "Mission Control: for you", status: "open", data });
     });
   },
+  async overview(userId) {
+    const d = await db();
+    const [r] = await d.select().from(pmRecords).where(and(eq(pmRecords.userId, userId), eq(pmRecords.kind, "fleetview"), isNull(pmRecords.deletedAt))).limit(1);
+    if (!r) return null;
+    try {
+      const v = JSON.parse(r.data || "{}");
+      return { overview: v.overview && typeof v.overview === "object" ? v.overview : null, at: v.at ? String(v.at) : null, askedAt: v.askedAt ? String(v.askedAt) : null };
+    } catch {
+      return null;
+    }
+  },
+  async setOverview(userId, ov) {
+    await viewWrite(userId, (cur) => ({ ...cur, overview: ov, at: new Date().toISOString() }));
+  },
+  async askOverview(userId) {
+    const at = new Date().toISOString();
+    await viewWrite(userId, (cur) => ({ ...cur, askedAt: at }));
+    return at;
+  },
   async context(userId) {
     const d = await db();
     const [r] = await d.select({ programs: userAppData.programs, goals: userAppData.goals }).from(userAppData).where(eq(userAppData.userId, userId)).limit(1);
@@ -95,6 +119,19 @@ const drizzleStore: FleetStore = {
     };
   },
 };
+
+/** Read-change-write the one "fleetview" row (locked), creating it the first time. */
+async function viewWrite(userId: number, fn: (cur: any) => any): Promise<void> {
+  const d = await db();
+  await inTx(d, async (tx: any) => {
+    const [r] = await locked(tx.select({ id: pmRecords.id, data: pmRecords.data }).from(pmRecords).where(and(eq(pmRecords.userId, userId), eq(pmRecords.kind, "fleetview"), isNull(pmRecords.deletedAt))).limit(1));
+    let cur: any = {};
+    try { cur = r?.data ? JSON.parse(r.data) : {}; } catch { cur = {}; }
+    const data = JSON.stringify(fn(cur));
+    if (r) await tx.update(pmRecords).set({ data, updatedAt: new Date() }).where(and(eq(pmRecords.id, r.id), eq(pmRecords.userId, userId)));
+    else await tx.insert(pmRecords).values({ userId, projectKey: "", kind: "fleetview", title: "Mission Control: the fleet", status: "open", data });
+  });
+}
 
 let store: FleetStore = drizzleStore;
 export const fleetStore = (): FleetStore => store;

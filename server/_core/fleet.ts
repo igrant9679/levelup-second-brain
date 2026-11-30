@@ -269,6 +269,89 @@ export function cleanOutbox(items: unknown): OutboxItem[] {
   return out;
 }
 
+// ─── the overview and the notices (build -298) ───────────────────────────────
+
+/**
+ * Mission Control's picture of the whole fleet for the Overview tab: machines, usage per login, what is
+ * running, what failed, Work, hand-offs, schedules, the vault backup. Sent every few hours (and when the
+ * owner presses Refresh), replaced whole, one row of kind "fleetview". Everything is cleaned here: names
+ * and short texts only, every list capped, angle brackets stripped (`plain`).
+ */
+export interface FleetOverview {
+  v: 1;
+  at: string;
+  from: string;
+  paused: boolean;
+  machines: { label: string; online: boolean; master: boolean; cpu: number | null; mem: number | null; version: string; issues: string[]; notSyncing: boolean; localModel: string }[];
+  accounts: { tool: string; name: string; status: string; used: number | null; resetsAt: string | null; machines: number }[];
+  counts: { sessionsOpen: number; working: number; waiting: number; jobsActive: number; failed24h: number; approvals: number; permissionPrompts: number };
+  work: { open: number; inbox: number; todo: number; doing: number; review: number; yours: number; byArea: { name: string; count: number }[] } | null;
+  handoffs: { waitingApproval: number; running: number; review: number };
+  running: { title: string; machine: string; tool: string; minutes: number | null }[];
+  failed: { title: string; machine: string; error: string }[];
+  schedules: { title: string; ok: boolean | null; lastStatus: string; lastRun: string | null; nextRun: string | null }[];
+  backup: { lastAt: string | null; by: string; result: string; repo: string } | null;
+  notes: string[];
+}
+const n0 = (x: unknown, hi = 1e6) => { const v = Math.round(Number(x)); return Number.isFinite(v) && v >= 0 ? Math.min(hi, v) : 0; };
+const nn = (x: unknown, hi = 100): number | null => { if (x === null || x === undefined || x === "") return null; const v = Number(x); return Number.isFinite(v) && v >= 0 ? Math.min(hi, Math.round(v * 10) / 10) : null; };
+const iso = (x: unknown): string | null => { if (typeof x !== "string") return null; const t = Date.parse(x); return Number.isFinite(t) ? new Date(t).toISOString() : null; };
+const list = (x: unknown, max: number): any[] => (Array.isArray(x) ? x.slice(0, max).filter((v) => v && typeof v === "object") : []);
+
+export function cleanOverview(o: any, now = new Date().toISOString()): FleetOverview {
+  const c = o?.counts || {}, w = o?.work, h = o?.handoffs || {}, b = o?.backup;
+  return {
+    v: 1,
+    at: iso(o?.at) || now,
+    from: plain(o?.from, 80),
+    paused: o?.paused === true,
+    machines: list(o?.machines, 16).map((m) => ({
+      label: plain(m.label, 60) || "Machine", online: m.online === true, master: m.master === true,
+      cpu: nn(m.cpu), mem: nn(m.mem), version: plain(m.version, 20), notSyncing: m.notSyncing === true, localModel: plain(m.localModel, 60),
+      issues: (Array.isArray(m.issues) ? m.issues : []).slice(0, 6).map((x: unknown) => plain(x, 200)).filter(Boolean),
+    })),
+    accounts: list(o?.accounts, 24).map((a) => ({ tool: plain(a.tool, 30), name: plain(a.name, 60), status: plain(a.status, 40), used: nn(a.used), resetsAt: iso(a.resetsAt), machines: n0(a.machines, 50) })).filter((a) => a.tool),
+    counts: { sessionsOpen: n0(c.sessionsOpen), working: n0(c.working), waiting: n0(c.waiting), jobsActive: n0(c.jobsActive), failed24h: n0(c.failed24h), approvals: n0(c.approvals), permissionPrompts: n0(c.permissionPrompts) },
+    work: w && typeof w === "object" ? {
+      open: n0(w.open), inbox: n0(w.inbox), todo: n0(w.todo), doing: n0(w.doing), review: n0(w.review), yours: n0(w.yours),
+      byArea: list(w.byArea, 20).map((x) => ({ name: plain(x.name, 60) || "No area", count: n0(x.count) })),
+    } : null,
+    handoffs: { waitingApproval: n0(h.waitingApproval), running: n0(h.running), review: n0(h.review) },
+    running: list(o?.running, 20).map((r) => ({ title: plain(r.title, 160), machine: plain(r.machine, 60), tool: plain(r.tool, 30), minutes: r.minutes == null ? null : n0(r.minutes, 100000) })),
+    failed: list(o?.failed, 12).map((r) => ({ title: plain(r.title, 160), machine: plain(r.machine, 60), error: plain(r.error, 240) })),
+    schedules: list(o?.schedules, 24).map((s) => ({ title: plain(s.title, 120), ok: s.ok === true ? true : s.ok === false ? false : null, lastStatus: plain(s.lastStatus, 160), lastRun: iso(s.lastRun), nextRun: iso(s.nextRun) })),
+    backup: b && typeof b === "object" ? { lastAt: iso(b.lastAt), by: plain(b.by, 60), result: plain(b.result, 240), repo: plain(b.repo, 120) } : null,
+    notes: (Array.isArray(o?.notes) ? o.notes : []).slice(0, 10).map((x: unknown) => plain(x, 240)).filter(Boolean),
+  };
+}
+
+/** When the owner hears about a change Mission Control made: "needs" (approval, review, didn't finish: the default), "all" (every update), "off". */
+export type FleetNotify = "needs" | "all" | "off";
+export const FLEET_NOTIFY: FleetNotify[] = ["needs", "all", "off"];
+
+/**
+ * The notice for one change Mission Control just made (or null: nothing to say in this mode). Pure, so the
+ * push the server sends and the message the open app shows follow the same rule.
+ */
+export function fleetNotice(row: { id?: number; title: string; status: FleetState; data: FleetData }, action: string, mode: FleetNotify): { title: string; body: string; needs: boolean } | null {
+  if (mode === "off") return null;
+  const d = row.data || ({} as FleetData);
+  const last = (d.updates || []).slice(-1)[0];
+  const t = plain(row.title, 120);
+  let label = "", detail = "", needs = false;
+  if (action === "propose") { label = "Needs your approval"; detail = d.proposal?.summary || ""; needs = true; }
+  else if (action === "finish") { label = "Ready for your review"; detail = last?.text || ""; needs = true; }
+  else if (action === "fail") { label = "Didn't finish"; detail = d.error || ""; needs = true; }
+  else if (action === "start") { label = "Started"; detail = last?.text || ""; }
+  else if (action === "note") { label = "Update"; detail = last?.text || ""; }
+  else if (action === "ackCancel") { label = "Stopped"; detail = last?.text || ""; }
+  else if (action === "done") { label = "Accepted in Mission Control"; }
+  else if (action === "approve") { label = "Approved in Mission Control"; }
+  else return null;
+  if (!needs && mode !== "all") return null;
+  return { title: `🤖 Fleet · ${label}`, body: plain(detail ? `${t}: ${detail}` : t, 240), needs };
+}
+
 // ─── the key ─────────────────────────────────────────────────────────────────
 
 /** `luf_<workspace>_<member>_<secret>`: names where to look, so checking it needs no search. */

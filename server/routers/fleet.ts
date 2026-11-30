@@ -6,7 +6,7 @@
 import { z } from "zod";
 import { TRPCError } from "@trpc/server";
 import { protectedProcedure, router } from "../_core/trpc";
-import { newFleetRow, fleetTransition, makeFleetKey } from "../_core/fleet";
+import { newFleetRow, fleetTransition, makeFleetKey, FLEET_NOTIFY, type FleetNotify } from "../_core/fleet";
 import { fleetStore, fleetAllowed } from "../_core/fleetStore";
 
 async function need(user: any) {
@@ -23,7 +23,11 @@ export const fleetRouter = router({
     const { getSettingFor } = await import("../_core/workspace");
     const key = parse(await getSettingFor(ctx.user as any, "fleetKey"));
     const seen = parse(await getSettingFor(ctx.user as any, "fleetSeen"));
-    return { allowed: true as const, connected: !!key, hint: key?.hint ?? null, createdAt: key?.createdAt ?? null, seenAt: seen?.at ?? null, seenMachine: seen?.machine ?? null };
+    const nv = await getSettingFor(ctx.user as any, "fleetNotify");
+    const notify: FleetNotify = (FLEET_NOTIFY as string[]).includes(String(nv)) ? (nv as FleetNotify) : "needs";
+    let pushDevices = 0;
+    try { pushDevices = await (await import("../_core/coachPush")).countPushSubscriptions(ctx.user.id); } catch { /* no database in tests */ }
+    return { allowed: true as const, connected: !!key, hint: key?.hint ?? null, createdAt: key?.createdAt ?? null, seenAt: seen?.at ?? null, seenMachine: seen?.machine ?? null, notify, pushDevices };
   }),
 
   /** A new key for Mission Control. Shown ONCE; the old key stops working. */
@@ -50,8 +54,22 @@ export const fleetRouter = router({
   list: protectedProcedure.query(async ({ ctx }) => {
     await need(ctx.user);
     const s = fleetStore();
-    const [items, outbox] = await Promise.all([s.list(ctx.user.id, 30), s.outbox(ctx.user.id)]);
-    return { items, outbox, at: new Date().toISOString() };
+    const [items, outbox, view] = await Promise.all([s.list(ctx.user.id, 30), s.outbox(ctx.user.id), s.overview(ctx.user.id).catch(() => null)]);
+    return { items, outbox, overview: view?.overview ?? null, overviewAt: view?.at ?? null, overviewAskedAt: view?.askedAt ?? null, at: new Date().toISOString() };
+  }),
+
+  /** Ask Mission Control for a fresh overview: it sends one on its next call (within about a minute). */
+  refreshOverview: protectedProcedure.mutation(async ({ ctx }) => {
+    await need(ctx.user);
+    return { askedAt: await fleetStore().askOverview(ctx.user.id) };
+  }),
+
+  /** When to send a push notice about a change Mission Control made. */
+  setNotify: protectedProcedure.input(z.object({ notify: z.enum(["needs", "all", "off"]) })).mutation(async ({ ctx, input }) => {
+    await need(ctx.user);
+    const { setSettingFor } = await import("../_core/workspace");
+    await setSettingFor(ctx.user as any, "fleetNotify", input.notify);
+    return { notify: input.notify };
   }),
 
   /** Hand a task, a project or a piece of text to the Fleet. */

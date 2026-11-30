@@ -17,7 +17,7 @@
    CSS is injected (#lu-fleet-css); handlers use _act().
 ============================================================================= */
 
-var LUF={allowed:null,status:null,items:[],outbox:null,area:'all',showDone:false,tab:null,kind:'all',q:'',closed:{},more:{},open:false,key:null,loading:false,lastList:0,lastStatus:0,sendBack:null,err:null};
+var LUF={allowed:null,status:null,items:[],outbox:null,overview:null,overviewAt:null,overviewAskedAt:null,area:'all',showDone:false,tab:null,kind:'all',q:'',closed:{},more:{},open:false,key:null,loading:false,lastList:0,lastStatus:0,sendBack:null,err:null};
 var LUF_CLIENTS=['LSI Media','CommunityForce','MeYouSocial'];
 var LUF_STATE={requested:['Waiting for a plan','#64748b'],proposed:['Needs your approval','#d97706'],approved:['Approved','#2563eb'],running:['Running','#7c3aed'],review:['Ready for review','#0891b2'],done:['Done','#16a34a'],failed:["Didn't finish",'#dc2626'],cancelled:['Cancelled','#64748b']};
 
@@ -47,6 +47,8 @@ async function luFleetRefresh(force){
     }
     var l=await _trpc('fleet.list',undefined,'query');
     LUF.items=Array.isArray(l&&l.items)?l.items:[];LUF.outbox=(l&&l.outbox)||null;LUF.lastList=Date.now();LUF.err=null;
+    LUF.overview=(l&&l.overview)||null;LUF.overviewAt=(l&&l.overviewAt)||null;LUF.overviewAskedAt=(l&&l.overviewAskedAt)||null;
+    try{_lufNoticeNew();}catch(e){console.warn('[fleet] notices',e);}
   }catch(e){LUF.err=String(e&&e.message||e).slice(0,200);}
   finally{LUF.loading=false;}
   _lufPaintAll();
@@ -179,7 +181,7 @@ function _lufPanelPaint(){
   var obAll=((LUF.outbox&&LUF.outbox.items)||[]);
   var active=LUF.items.filter(function(r){return r.status!=='done'&&r.status!=='cancelled';});
   var fin=LUF.items.filter(function(r){return r.status==='done'||r.status==='cancelled';});
-  if(!LUF.tab)LUF.tab=(active.length||!obAll.length)?'handoffs':'yours';
+  if(!LUF.tab)LUF.tab=(c.approve||c.review||c.failed)?'handoffs':LUF.overview?'overview':(active.length||!obAll.length)?'handoffs':'yours';
   var fresh=st.connected&&st.seenAt&&(Date.now()-Date.parse(st.seenAt)<15*60e3);
   var html='<div id="luf-dlg" role="dialog" aria-modal="true" aria-labelledby="luf-h"><div class="luf-head">'+
     '<span class="luf-mark" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="4" y="7" width="16" height="12" rx="3"/><path d="M12 3v4M9 12h.01M15 12h.01M9 16h6"/></svg></span>'+
@@ -192,7 +194,7 @@ function _lufPanelPaint(){
   var stat=function(n,label,tab,hot){return '<button class="luf-stat'+(hot&&n?' hot':'')+'"'+_lufA('luFleetTab',[tab])+'><span class="luf-n">'+n+'</span><span class="luf-sl">'+label+'</span></button>';};
   html+='<div class="luf-stats">'+stat(c.approve,'Need your approval','handoffs',true)+stat(c.running+c.waiting,'In progress','handoffs',false)+stat(c.review+c.failed,'Ready for review','handoffs',true)+stat(obAll.length,'Waiting on you','yours',false)+'</div>';
   var tab=function(id,label,n){return '<button role="tab" aria-selected="'+(LUF.tab===id)+'" class="'+(LUF.tab===id?'on':'')+'"'+_lufA('luFleetTab',[id])+'>'+label+(n?' <span>'+n+'</span>':'')+'</button>';};
-  html+='<div class="luf-tabs" role="tablist" aria-label="Fleet">'+tab('handoffs','Hand-offs',active.length)+tab('yours','Waiting on you',obAll.length)+tab('done','Finished',fin.length)+'</div>';
+  html+='<div class="luf-tabs" role="tablist" aria-label="Fleet">'+tab('overview','Overview',0)+tab('handoffs','Hand-offs',active.length)+tab('yours','Waiting on you',obAll.length)+tab('done','Finished',fin.length)+'</div>';
   // area filter
   var areas={};LUF.items.forEach(function(r){var a=r.data&&r.data.area;areas[_lufAreaName(a)]=a||{type:'client',name:'No area'};});
   obAll.forEach(function(x){if(x.area&&!areas[x.area])areas[x.area]={type:/^personal/i.test(x.area)?'personal':'client',name:x.area};});
@@ -200,7 +202,9 @@ function _lufPanelPaint(){
   var areaChips=names.length>1?'<div class="luf-chips" role="group" aria-label="Area">'+['all'].concat(names).map(function(n){return '<button class="luf-chip'+(LUF.area===n?' on':'')+'" aria-pressed="'+(LUF.area===n)+'"'+_lufA('luFleetArea',[n])+'>'+(n==='all'?'All areas':_lufE(n))+'</button>';}).join('')+'</div>':'';
   var inArea=function(r){return LUF.area==='all'||_lufAreaName(r.data&&r.data.area)===LUF.area;};
   var sec=function(title,rows){return rows.length?'<h3 class="luf-sec">'+title+' <span>'+rows.length+'</span></h3>'+rows.map(_lufCard).join(''):'';};
-  if(LUF.tab==='handoffs'){
+  if(LUF.tab==='overview'){
+    html+=_lufOverviewHtml();
+  }else if(LUF.tab==='handoffs'){
     var list=active.filter(inArea);
     html+=areaChips;
     if(!list.length)html+='<div class="luf-empty"><b>'+(active.length?'Nothing in this area.':'Nothing handed off right now.')+'</b><span>Hand a task or a project to your fleet of AI machines. Nothing runs until you approve the plan.</span>'+
@@ -282,6 +286,96 @@ async function luFleetAct(id,action,completeTask,note){
     _lufToast({approve:'Approved — Mission Control will start it',cancel:'Cancelled',accept:completeTask?'Accepted and the task is done':'Accepted',sendBack:'Sent back',retry:'It will be tried again'}[action]||'Done');
   }catch(e){_lufToast(String(e&&e.message||e).slice(0,160),'error');}
   _lufPaintAll();
+}
+
+/* ── the Overview tab and the notices (build -298) ──────────────────────── */
+/* Mission Control sends its picture of the fleet every few hours (fleet.ts cleanOverview); Refresh asks for a
+   fresh one, which it sends on its next call (about a minute). */
+async function luFleetRefreshOverview(){
+  try{var r=await _trpc('fleet.refreshOverview',undefined,'mutation');LUF.overviewAskedAt=r&&r.askedAt;_lufToast('Asked Mission Control for a fresh picture. It usually arrives within a minute or two.');}
+  catch(e){_lufToast(String(e&&e.message||e).slice(0,160),'error');}
+  _lufPanelPaint();
+  // look again while it is on its way
+  [70e3,140e3].forEach(function(ms){setTimeout(function(){if(LUF.open)luFleetRefresh(false);},ms);});
+}
+async function luFleetSetNotify(v){
+  try{var r=await _trpc('fleet.setNotify',{notify:v},'mutation');if(LUF.status)LUF.status.notify=r&&r.notify||v;_lufToast({needs:'You’ll hear when something needs you',all:'You’ll hear about every update',off:'Fleet notices are off'}[v]||'Saved');}
+  catch(e){_lufToast(String(e&&e.message||e).slice(0,160),'error');}
+  _lufPanelPaint();
+}
+/* New updates from Mission Control since this device last looked: one message per hand-off, following the
+   same setting as the push notices. The first look on a device only remembers where things stand. */
+function _lufNoticeNew(){
+  var mode=(LUF.status&&LUF.status.notify)||'needs';
+  var seen=null;try{seen=JSON.parse(localStorage.getItem('lu_fleet_seen')||'null');}catch(_){}
+  var first=!seen||typeof seen!=='object';seen=first?{}:seen;
+  var next={},shown=0;
+  LUF.items.forEach(function(r){
+    var ups=(r.data&&r.data.updates)||[],n=ups.length;next[r.id]=n;
+    if(first||mode==='off'||seen[r.id]===undefined&&r.status==='requested')return;
+    var from=seen[r.id]===undefined?0:seen[r.id];if(n<=from)return;
+    var fresh=ups.slice(from).filter(function(u){return u.by==='fleet';});if(!fresh.length)return;
+    var needs=fresh.filter(function(u){return u.state==='proposed'||u.state==='review'||u.state==='failed';});
+    var u=(needs.length?needs:fresh).slice(-1)[0];
+    if(mode==='needs'&&!needs.length)return;
+    if(shown++>=3)return;
+    var label=u.state==='proposed'?'Needs your approval':u.state==='review'?'Ready for your review':u.state==='failed'?'Didn’t finish':'Update';
+    try{
+      if(typeof _showRichToast==='function')_showRichToast({type:u.state==='failed'?'error':needs.length?'warn':'info',icon:'🤖',title:'Fleet · '+label,msg:String(r.title||'').slice(0,90)+': '+String(u.text||'').slice(0,140),duration:9000,actions:[{label:'Open',primary:true,onClick:function(){LUF.tab='handoffs';luFleetOpen();}}]});
+      else _lufToast('🤖 '+label+': '+r.title);
+    }catch(_){}
+  });
+  try{localStorage.setItem('lu_fleet_seen',JSON.stringify(next));}catch(_){}
+}
+function _lufBar(v){
+  if(v==null)return '<span class="luf-m">—</span>';
+  var c=v>=90?'var(--red)':v>=75?'var(--warn)':'var(--ok)';
+  return '<span class="luf-bar" role="img" aria-label="'+Math.round(v)+'%"><i style="width:'+Math.min(100,v)+'%;background:'+c+'"></i></span><span class="luf-bn">'+Math.round(v)+'%</span>';
+}
+function _lufWhen(iso){var t=Date.parse(iso||'');if(isNaN(t))return '';var d=new Date(t);return d.toLocaleString(undefined,{weekday:'short',hour:'numeric',minute:'2-digit'});}
+function _lufOverviewHtml(){
+  var o=LUF.overview,st=LUF.status||{};
+  var asked=LUF.overviewAskedAt&&(!LUF.overviewAt||Date.parse(LUF.overviewAskedAt)>Date.parse(LUF.overviewAt));
+  var head='<div class="luf-ovh"><div class="luf-m" style="margin:0">'+(o?'As of <b>'+_lufE(_lufAgo(LUF.overviewAt||o.at))+'</b>'+(o.from?' from '+_lufE(o.from):'')+'. Mission Control sends a fresh picture every few hours.':'No picture from Mission Control yet.')+
+    (asked?' <span class="luf-state opt">Fresh picture asked for '+_lufE(_lufAgo(LUF.overviewAskedAt))+'</span>':'')+'</div>'+
+    '<button class="btn btn-s"'+_lufA('luFleetRefreshOverview',[])+(st.connected?'':' disabled')+'>Refresh</button></div>';
+  var n=st.notify||'needs';
+  var notify='<div class="luf-notify"><span class="luf-lab">Tell me about hand-offs</span><div class="luf-chips" role="radiogroup" aria-label="Tell me about hand-offs">'+
+    [['needs','When it needs me'],['all','Every update'],['off','Off']].map(function(x){return '<button class="luf-chip'+(n===x[0]?' on':'')+'" role="radio" aria-checked="'+(n===x[0])+'"'+_lufA('luFleetSetNotify',[x[0]])+'>'+x[1]+'</button>';}).join('')+'</div>'+
+    '<span class="luf-m">'+(n==='off'?'No notices.':(st.pushDevices?'A notice goes to your '+st.pushDevices+' device'+(st.pushDevices===1?'':'s')+' with notifications on, and a message shows here while LevelUp is open.':'A message shows here while LevelUp is open. For notices on your phone or computer, turn on notifications in Settings → Notifications.'))+'</span></div>';
+  if(!o)return head+'<div class="luf-empty"><b>No overview yet.</b><span>'+(st.connected?'Mission Control sends one within a few minutes of its next update, or press Refresh.':'Connect Mission Control first (below).')+'</span></div>'+notify;
+  var on=o.machines.filter(function(m){return m.online;}).length,c=o.counts||{};
+  var tile=function(v,l,hot){return '<div class="luf-stat'+(hot?' hot':'')+'" style="cursor:default"><span class="luf-n">'+v+'</span><span class="luf-sl">'+l+'</span></div>';};
+  var h=head;
+  if(o.paused)h+='<div class="luf-note luf-warn">The fleet is paused: nothing new starts until it is resumed in Mission Control.</div>';
+  h+='<div class="luf-stats">'+tile(on+' / '+o.machines.length,'Machines on',on<o.machines.length&&false)+tile(c.working+' <small>of '+c.sessionsOpen+'</small>','Sessions working')+tile(c.jobsActive,'Jobs running')+tile(c.failed24h,'Didn’t finish (24 h)',c.failed24h>0)+'</div>';
+  if(c.approvals||c.permissionPrompts)h+='<div class="luf-note">'+[c.approvals?c.approvals+' approval'+(c.approvals===1?'':'s')+' waiting in Mission Control':'',c.permissionPrompts?c.permissionPrompts+' AI permission question'+(c.permissionPrompts===1?'':'s')+' waiting':''].filter(Boolean).join(' · ')+'</div>';
+  // machines
+  h+='<h3 class="luf-sec">Machines <span>'+o.machines.length+'</span></h3><div class="luf-mgrid">'+o.machines.map(function(m){
+    return '<div class="luf-mc'+(m.online?'':' off')+'"><div class="luf-row"><i class="luf-live'+(m.online?' on':'')+'" aria-hidden="true"></i><b>'+_lufE(m.label)+'</b>'+(m.master?'<span class="luf-tag">master</span>':'')+'<span class="luf-m" style="margin:0 0 0 auto">'+(m.online?(m.notSyncing?'OneDrive not syncing':'on'):'off')+'</span></div>'+
+      (m.online?'<div class="luf-kv"><span>CPU</span>'+_lufBar(m.cpu)+'</div><div class="luf-kv"><span>Memory</span>'+_lufBar(m.mem)+'</div>':'')+
+      '<div class="luf-m">'+[m.version?'Build '+_lufE(m.version):'',m.localModel?'Local model '+_lufE(m.localModel):''].filter(Boolean).join(' · ')+'</div>'+
+      (m.issues.length?'<ul class="luf-iss">'+m.issues.map(function(x){return '<li>'+_lufE(x)+'</li>';}).join('')+'</ul>':'')+'</div>';
+  }).join('')+'</div>';
+  // usage per login
+  if(o.accounts.length)h+='<h3 class="luf-sec">Usage by login <span>'+o.accounts.length+'</span></h3><div class="luf-tbl">'+o.accounts.map(function(a){
+    var lim=/limit/i.test(a.status);
+    return '<div class="luf-tr"><b>'+_lufE(a.tool)+'</b><span>'+_lufE(a.name||'')+(a.machines?' <span class="luf-m">· '+a.machines+' machine'+(a.machines===1?'':'s')+'</span>':'')+'</span><span class="'+(lim?'luf-warn':'')+'">'+(a.used!=null?_lufBar(a.used):'')+(lim?' limit hit':(a.used==null?_lufE(a.status||''):''))+'</span><span class="luf-m">'+(a.resetsAt?'resets '+_lufE(_lufWhen(a.resetsAt)):'')+'</span></div>';
+  }).join('')+'</div>';
+  // running and failed
+  h+='<h3 class="luf-sec">Running now <span>'+o.running.length+'</span></h3>'+(o.running.length?'<div class="luf-tbl">'+o.running.map(function(r){return '<div class="luf-tr"><b>'+_lufE(r.title)+'</b><span>'+_lufE(r.machine)+'</span><span class="luf-m">'+_lufE(r.tool)+'</span><span class="luf-m">'+(r.minutes!=null?r.minutes+' min':'')+'</span></div>';}).join('')+'</div>':'<div class="luf-note">Nothing running.</div>');
+  if(o.failed.length)h+='<h3 class="luf-sec">Didn’t finish in the last day <span>'+o.failed.length+'</span></h3><div class="luf-tbl">'+o.failed.map(function(r){return '<div class="luf-tr"><b>'+_lufE(r.title||'A job')+'</b><span>'+_lufE(r.machine)+'</span><span class="luf-warn" style="grid-column:span 2">'+_lufE(r.error)+'</span></div>';}).join('')+'</div>';
+  // work and hand-offs
+  var w=o.work,ho=o.handoffs||{};
+  h+='<h3 class="luf-sec">Work</h3><div class="luf-stats luf-small">'+(w?tile(w.open,'Open tasks')+tile(w.yours,'Yours')+tile(w.doing,'In progress')+tile(w.review,'To review',w.review>0):'')+tile(ho.waitingApproval+ho.running+ho.review,'LevelUp hand-offs open')+'</div>';
+  if(w&&w.byArea.length)h+='<div class="luf-chips">'+w.byArea.map(function(a){return '<span class="luf-chip" style="cursor:default">'+_lufE(a.name)+' <span>'+a.count+'</span></span>';}).join('')+'</div>';
+  // schedules and backup
+  if(o.schedules.length)h+='<h3 class="luf-sec">Scheduled reports <span>'+o.schedules.length+'</span></h3><div class="luf-tbl">'+o.schedules.map(function(s){
+    return '<div class="luf-tr"><b>'+_lufE(s.title)+'</b><span class="'+(s.ok===false?'luf-warn':'')+'">'+_lufE(s.lastStatus||'not run yet')+'</span><span class="luf-m">'+(s.lastRun?'last '+_lufE(_lufAgo(s.lastRun)):'')+'</span><span class="luf-m">'+(s.nextRun?'next '+_lufE(_lufWhen(s.nextRun)):'')+'</span></div>';
+  }).join('')+'</div>';
+  if(o.backup)h+='<h3 class="luf-sec">Vault backup</h3><div class="luf-note'+(/^Didn/.test(o.backup.result)?' luf-warn':'')+'">'+(o.backup.lastAt?'Last copy '+_lufE(_lufAgo(o.backup.lastAt))+(o.backup.by?' by '+_lufE(o.backup.by):'')+'. ':'')+_lufE(o.backup.result||'')+'</div>';
+  if(o.notes.length)h+='<div class="luf-note">'+o.notes.map(_lufE).join(' · ')+'</div>';
+  return h+notify;
 }
 
 /* connecting Mission Control */
@@ -416,7 +510,15 @@ function _lufHelp(){
           '- **Mission Control: waiting on you** lists what Mission Control says only you can do, such as decisions, sign-ins and reviews.',
           '',
           '## Connect Mission Control',
-          'In the Fleet panel, choose **Make a key for Mission Control**, then paste the address and the key into Mission Control under **Work → LevelUp**. Mission Control checks LevelUp for work every minute. LevelUp never connects to your computers. A new key replaces the old one, and **Disconnect** stops it at once.'
+          'In the Fleet panel, choose **Make a key for Mission Control**, then paste the address and the key into Mission Control under **Work → LevelUp**. Mission Control checks LevelUp for work every minute. LevelUp never connects to your computers. A new key replaces the old one, and **Disconnect** stops it at once.',
+          '',
+          '## Updates while it works',
+          'While a hand-off is with the Fleet, Mission Control adds updates to it: when it starts and on which machine, how long it has been working, when it is held (the fleet is paused, or it waits for its start day), and where its files were saved in Fleet Outputs. Each hand-off shows its latest update.',
+          '- **Overview → Tell me about hand-offs** chooses when you hear about them: **When it needs me** (a plan to approve, a result to review, or it didn’t finish), **Every update**, or **Off**.',
+          '- While LevelUp is open, a message pops up with an **Open** button. For notices on your phone or computer when LevelUp is closed, turn on notifications in **Settings → Notifications**; a notice opens the Fleet panel.',
+          '',
+          '## The Overview',
+          'The **Overview** tab is Mission Control’s picture of your whole fleet: which machines are on and how busy they are, usage on each AI login, what is running, what didn’t finish in the last day, your Work tasks by area, the scheduled reports and the vault backup. Mission Control sends a fresh picture every few hours; **Refresh** asks for one now, and it arrives within a minute or two.'
         ].join('\n')});
     }
   }catch(_){}
@@ -488,6 +590,20 @@ function _lufCSS(){
 '.luf-f{display:flex;flex-direction:column;gap:4px;margin:0 0 12px}.luf-f .inp{width:100%}.luf-lab{font-size:12px;font-weight:600;color:var(--t2)}',
 '.luf-seg{display:flex;gap:14px;flex-wrap:wrap;font-size:13px}.luf-seg label{display:flex;gap:6px;align-items:center}',
 '.luf-handoff{display:flex;gap:10px;align-items:center;padding:10px 12px;margin:0 0 12px;border-radius:10px;border:1px dashed var(--bd2);font-size:12.5px;color:var(--t2)}.luf-handoff span{flex:1}',
+'.luf-ovh{display:flex;gap:10px;align-items:center;justify-content:space-between;flex-wrap:wrap;margin:0 0 10px}',
+'.luf-stat small{font-size:13px;font-weight:600;color:var(--t2)}.luf-small .luf-n{font-size:20px}.luf-stats.luf-small{grid-template-columns:repeat(auto-fill,minmax(130px,1fr))}',
+'.luf-mgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:10px}',
+'.luf-mc{border:1px solid var(--bd2);border-radius:12px;padding:10px 12px;background:var(--s2)}.luf-mc.off{opacity:.75}.luf-mc .luf-row b{font-size:13.5px}',
+'.luf-kv{display:grid;grid-template-columns:60px 1fr 38px;gap:8px;align-items:center;font-size:12px;color:var(--t2);margin-top:6px}',
+'.luf-bar{display:block;height:6px;border-radius:3px;background:var(--s3);overflow:hidden}.luf-bar i{display:block;height:100%;border-radius:3px}',
+'.luf-bn{font-size:11.5px;color:var(--t2);font-variant-numeric:tabular-nums;text-align:right}',
+'.luf-tr .luf-bar{display:inline-block;width:80px;vertical-align:middle;margin-right:6px}',
+'.luf-iss{margin:6px 0 0;padding-left:16px;font-size:12px;color:var(--warn)}',
+'.luf-tbl{border:1px solid var(--bd2);border-radius:12px;background:var(--s2);overflow:hidden}',
+'.luf-tr{display:grid;grid-template-columns:minmax(0,2fr) minmax(0,1.3fr) minmax(0,1fr) minmax(0,1fr);gap:10px;align-items:center;padding:8px 12px;font-size:12.5px;border-top:1px solid var(--bd1,var(--bd2))}.luf-tr:first-child{border-top:0}',
+'.luf-tr b{font-weight:600;overflow:hidden;text-overflow:ellipsis}',
+'.luf-notify{margin-top:18px;padding:12px;border:1px solid var(--bd2);border-radius:12px;background:var(--s2);display:flex;flex-direction:column;gap:6px}',
+'@media (max-width:600px){.luf-tr{grid-template-columns:1fr 1fr}.luf-kv{grid-template-columns:56px 1fr 38px}}',
 '@media (max-width:600px){#luf-ov,#luf-req-ov{padding:0;align-items:stretch}#luf-dlg,#luf-req{border-radius:0;max-height:100dvh;height:100dvh}.luf-stats{grid-template-columns:repeat(2,minmax(0,1fr))}.luf-steps{grid-template-columns:1fr}}'
   ].join('\n');
   document.head.appendChild(st);
@@ -534,7 +650,11 @@ function _lufCSS(){
   // start once the account has loaded; then every minute while the page is visible
   var tries=0;
   var boot=function(){
-    if(typeof _serverSyncReady!=='undefined'&&_serverSyncReady){luFleetRefresh(true);return;}
+    if(typeof _serverSyncReady!=='undefined'&&_serverSyncReady){
+      var fid=null;try{fid=new URLSearchParams(location.search).get('fleet');}catch(_){}
+      if(fid){try{var u=new URL(location.href);u.searchParams.delete('fleet');history.replaceState(history.state,'',u.pathname+(u.search||'')+u.hash);}catch(_){}
+        luFleetRefresh(true).then(function(){if(LUF.allowed){LUF.tab='handoffs';luFleetOpen();}});return;}
+      luFleetRefresh(true);return;}
     if(++tries<60)setTimeout(boot,3000);
   };
   setTimeout(boot,2500);
