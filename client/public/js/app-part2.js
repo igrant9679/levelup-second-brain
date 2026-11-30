@@ -4690,6 +4690,10 @@ function initLoginScreen(){
     showLoginTab('reset');
     return;
   }
+  // -300: a one-time sign-in link from the membership website (index.html set the flag). app-workspace.js
+  // signs this browser in to THAT account; a session this browser already had must not start underneath
+  // (its syncs would go out with the new account's cookie). The page reloads once the link is used.
+  if(window.__luLinkPending)return;
   // Try to restore session from JWT cookie (handles OAuth callback redirects and page refreshes)
   // If the cookie is valid, auth.me returns the user and we skip the login screen entirely
   const _sessionCheck=document.getElementById('login-session-check');

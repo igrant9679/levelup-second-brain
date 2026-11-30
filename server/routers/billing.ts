@@ -49,11 +49,14 @@ export const billingRouter = router({
     // Audit 3: the sign-in page offers sign-up only when it can actually be used
     const open = (await signupReady()).ok;
     const sellable = await billing.sellable();
+    const { siteNameOf } = await import("../_core/websiteMembership");
     return {
       signupOpen: open,
       billingOn: sellable,
       trialDays: sellable ? cfg.trialDays : 0,
       termsUrl: cfg.termsUrl, privacyUrl: cfg.privacyUrl,
+      // -300: where people sign up while LevelUp's own sign-up is closed (the sign-in page's "Join" link)
+      membershipUrl: cfg.membershipUrl, membershipSite: siteNameOf(cfg.membershipUrl),
       plans: sellable || open ? await billing.publicPlans() : [],
     };
   }),
@@ -102,9 +105,20 @@ export const billingRouter = router({
   /** This workspace's plan, state and usage. Members see enough to understand a limit; money details are the owner's. */
   status: protectedProcedure.query(async ({ ctx }) => {
     const w = await myWs(ctx);
-    const ent = await billing.entitlement(w);
     const { isOwner } = await import("../_core/ownerGuard");
     const owner = await isOwner(ctx.user as any);
+    // -300: billed by its membership on the website — its plan, status and seats, and where to change them
+    const site = await (await import("../_core/websiteMembership")).websiteBillingView(w, owner);
+    if (site) {
+      const usage = await workspaceUsage(w);
+      const members = await billing.memberCount(w);
+      const seat = await billing.seatCheck(w, { countInvites: true, adding: 0 });
+      return {
+        ...site, isOwner: owner, suspended: site.locked || site.readOnly, limits: null,
+        usage: { members, seatsUsed: seat.used, ai: usage.ai, email: usage.email, storageBytes: null },
+      };
+    }
+    const ent = await billing.entitlement(w);
     const usage = await workspaceUsage(w);
     const members = await billing.memberCount(w);
     const storageBytes = ent.limits && ent.limits.storageMb != null ? await billing.storageUsedBytes(w) : null;

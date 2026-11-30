@@ -48,6 +48,18 @@ export const publicProcedure = base;
 export const BILLING_LOCKED_MSG = "This workspace is locked until its plan is sorted out (BILLING_LOCKED)";
 const BILLING_OPEN_PATHS = /^(auth\.|billing\.|emailAuth\.|workspace\.(list|switch|current|export|requestDelete)$|ops\.reportClientError$)/;
 export function billingOpenPath(path: string): boolean { return BILLING_OPEN_PATHS.test(String(path || "")); }
+/**
+ * Website membership suspended (-300: past_due / paused / cancelled / expired on
+ * meyousocial.com). Its MEMBERS are refused like a billing lock; its OWNER may
+ * still READ — every query, plus the mutations below that only fetch — and use
+ * the open paths above (export, switch, sign out). Nothing is deleted; `active`
+ * again restores it at once (server/_core/websiteMembership.ts).
+ */
+export const MEMBERSHIP_SUSPENDED_MSG = "This workspace's membership is not active, so the workspace is paused: its owner can read and export, nothing else (MEMBERSHIP_SUSPENDED)";
+const OWNER_READ_MUTATIONS = /^appData\.pullChanges$/;
+export function suspendedOwnerMayCall(path: string, type: string): boolean {
+  return type === "query" || OWNER_READ_MUTATIONS.test(String(path || ""));
+}
 
 const requireUser = t.middleware(async opts => {
   const { ctx, next } = opts;
@@ -58,8 +70,17 @@ const requireUser = t.middleware(async opts => {
 
   const wsOfUser = Number((ctx.user as any).workspaceId);
   if (Number.isInteger(wsOfUser) && wsOfUser > 0 && !billingOpenPath(opts.path)) {
-    const { isBillingLocked } = await import("./billing");
-    if (await isBillingLocked(wsOfUser)) throw new TRPCError({ code: "FORBIDDEN", message: BILLING_LOCKED_MSG });
+    const { lockState } = await import("./billing");
+    const lock = await lockState(wsOfUser);
+    if (lock === "billing") throw new TRPCError({ code: "FORBIDDEN", message: BILLING_LOCKED_MSG });
+    if (lock === "membership") {
+      let owner = false;
+      if (suspendedOwnerMayCall(opts.path, opts.type)) {
+        const { workspaceOwnerVerdict } = await import("./workspace");
+        owner = (await workspaceOwnerVerdict(ctx.user as any)) === true;
+      }
+      if (!owner) throw new TRPCError({ code: "FORBIDDEN", message: MEMBERSHIP_SUSPENDED_MSG });
+    }
   }
 
   // Helper code deep below (which AI key, whose daily limits) reads the member

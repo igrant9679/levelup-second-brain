@@ -259,6 +259,7 @@ export const workspaceRouter = router({
     const rows: any[] = await conn.select().from(workspaces);
     const counts = await memberCounts();
     const bills = await (await import("../_core/billing")).billingSummaries().catch(() => new Map());
+    const W = await import("../_core/websiteMembership");
     const out = [];
     for (const r of rows) {
       let owner: { name: string | null; email: string | null } | null = null;
@@ -277,6 +278,8 @@ export const workspaceRouter = router({
         storageMode: (() => { try { const st = JSON.parse(String(r.storage || "{}")); const cur = String(st.current || "platform"); if (cur === "platform") return "platform"; const one = (Array.isArray(st.stores) ? st.stores : []).find((x: any) => x && x.id === cur); return String(one?.mode || st.mode || "platform"); } catch { return "platform"; } })(),
         usage: await workspaceUsage(Number(r.id)),
         billing: bills.get(Number(r.id)) || null,
+        // -300: made and billed by the membership website
+        membership: await W.membershipOfWorkspace(Number(r.id)).then((m) => (m ? { source: m.source, plan: m.plan, status: m.status, seats: m.seats } : null)).catch(() => null),
         createdAt: r.createdAt, deletedAt: r.deletedAt || null,
       });
     }

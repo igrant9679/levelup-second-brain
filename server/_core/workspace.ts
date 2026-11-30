@@ -240,6 +240,12 @@ export async function activeMemberIds(): Promise<Set<number> | null> {
       const sums = await billingSummaries();
       if (sums.size) okWs = okWs.filter(id => !sums.get(id)?.locked);
     } catch { /* billing tables unreadable: nobody is locked */ }
+    // …and those whose website membership is suspended (-300)
+    try {
+      const { suspendedWorkspaceIds } = await import("./websiteMembership");
+      const off = await suspendedWorkspaceIds();
+      if (off.size) okWs = okWs.filter(id => !off.has(id));
+    } catch { /* membership table unreadable: nobody is suspended */ }
     if (!(wsRows || []).some(w => w && w.id != null)) {
       // no workspace rows at all: the tests' fake databases
       ids = LEGACY_OK ? null : new Set<number>();
@@ -268,6 +274,12 @@ export async function activeWorkspaceIds(): Promise<number[] | null> {
       const sums = await billingSummaries();
       if (sums.size) ids = ids.filter(id => !sums.get(id)?.locked);
     } catch { /* billing tables unreadable: nobody is locked */ }
+    // …and those whose website membership is suspended (-300)
+    try {
+      const { suspendedWorkspaceIds } = await import("./websiteMembership");
+      const off = await suspendedWorkspaceIds();
+      if (off.size) ids = ids.filter(id => !off.has(id));
+    } catch { /* membership table unreadable: nobody is suspended */ }
     return ids;
   } catch (e) {
     if (LEGACY_OK) return null;

@@ -21,6 +21,8 @@ export type AuditTarget = {
   targetType?: string | null;
   targetId?: string | number | null;
   detail?: Record<string, unknown> | null;
+  /** The workspace, when there is no signed-in person to take it from (the membership website's calls, -300). */
+  workspaceId?: number | null;
 };
 
 function clientIp(req: any): string | null {
@@ -36,8 +38,8 @@ export async function audit(ctx: Ctx, action: string, t: AuditTarget = {}): Prom
     if (!db) return;
     let detail: string | null = null;
     if (t.detail) { try { detail = JSON.stringify(t.detail).slice(0, 4000); } catch { detail = null; } }
-    let workspaceId: number | null = null;
-    try { const { wsIdOf } = await import("./workspace"); workspaceId = (ctx?.user ? await wsIdOf(ctx.user as any) : null) || null; } catch { workspaceId = null; }
+    let workspaceId: number | null = t.workspaceId != null && Number(t.workspaceId) > 0 ? Number(t.workspaceId) : null;
+    if (workspaceId == null) try { const { wsIdOf } = await import("./workspace"); workspaceId = (ctx?.user ? await wsIdOf(ctx.user as any) : null) || null; } catch { workspaceId = null; }
     await db.insert(auditLog).values({
       workspaceId,
       actorUserId: ctx?.user?.id ?? null,

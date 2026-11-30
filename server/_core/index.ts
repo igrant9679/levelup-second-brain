@@ -93,6 +93,9 @@ async function startServer() {
   // Stripe signs the raw bytes of its webhooks: this route reads them itself and
   // must come BEFORE the JSON parsers (-279). 404 until Stripe is configured.
   (await import("./stripeWebhook")).registerStripeWebhook(app);
+  // The membership website's signed provisioning calls read their raw bytes too (-300).
+  // 404 until MEMBERSHIP_API_SECRET (32+ characters) is set. docs/integrations/meyousocial.md
+  (await import("./provisionApi")).registerProvisionRoutes(app);
   installBodyParsers(app, (req) => sdk.hasValidSessionCookie(req));
   registerStorageProxy(app);
   // Private uploads, signed-in only (audit F35).

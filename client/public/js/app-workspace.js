@@ -72,6 +72,9 @@ function _wsCSS(){
     '.ws-mi small{display:block;color:var(--t3);font-size:11px}',
     '@media(max-width:700px){#ws-switch-btn{max-width:120px}.ws-dlg{padding:14px}}',
     '#ws-inactive{position:fixed;inset:0;background:var(--bg);z-index:10000;display:flex;align-items:center;justify-content:center;padding:16px}',
+    // -300: the page a sign-in link from the membership website opens (above everything else)
+    '#ws-link-page{position:fixed;inset:0;background:var(--bg);z-index:10001;display:flex;align-items:center;justify-content:center;padding:16px;overflow:auto}',
+    '#ws-link-page .ws-f{margin-bottom:10px}#ws-link-page .ws-f input{width:100%;box-sizing:border-box}',
     // features a workspace does not have are hidden everywhere they have a nav entry
     'body[data-ws-atlas="0"] .si[data-n="atlas"]{display:none!important}',
   ].join('\n');
@@ -270,7 +273,7 @@ async function wsOpenSettings(tab){
 }
 function _wsRenderSettings(body){
   var tabs=[['general','General']];
-  if(_wsMe&&_wsMe.billing)tabs.push(['billing','Plan & billing']);
+  if(_wsMe&&_wsMe.billing)tabs.push(['billing',_wsMe.billing.source==='website'?'Membership':'Plan & billing']);
   if(_wsCanAdmin())tabs.push(['storage','File storage']);
   if(_wsRole()==='owner')tabs.push(['data','Export & close']);
   var name=(_wsMe&&_wsMe.workspace&&_wsMe.workspace.name)||'Workspace';
@@ -741,6 +744,8 @@ async function wsPaiTest(p){
 // ─── Plans, billing and sign-up (build -279) ────────────────────────────────
 // A workspace that is not billed has me.billing === null and none of this shows.
 var _wsPub=null,_wsBill=null,_wsBillCfg=null;
+// -300: where people sign up (Platform console → Billing & sign-up → Membership site; the server's default is the same)
+var _WS_JOIN_DEFAULT='https://www.meyousocial.com/membership/';
 function _wsBillCSS(){
   if(document.getElementById('ws-bill-css'))return;
   var s=document.createElement('style');s.id='ws-bill-css';
@@ -842,9 +847,28 @@ function _wsMeter(label,used,cap,fmt){
   return '<div style="margin:8px 0;font-size:12.5px"><div style="display:flex;justify-content:space-between;gap:8px"><span>'+label+'</span><span style="color:var(--t2)">'+_wsEsc(f(used))+(cap==null?'':' of '+_wsEsc(f(cap)))+'</span></div>'
     +(cap==null?'':'<div class="ws-meter" role="img" aria-label="'+pct+'% used"><i class="'+(pct>=90?'hot':'')+'" style="width:'+pct+'%"></i></div>')+'</div>';
 }
+// -300: a membership status in words
+function _wsMembershipWord(s){return ({active:'active',past_due:'waiting for a payment',paused:'paused',cancelled:'cancelled',expired:'expired'})[s]||String(s||'');}
+// -300: a workspace made by the membership website is billed there — its membership, and where to change it
+function _wsMembershipHtml(st){
+  var site=_wsEsc(st.siteName||'the membership site'),u=st.usage||{};
+  var h='<div class="ws-card"><h3>Membership</h3><p style="font-size:13px;color:var(--t1)">This workspace comes with a <b>'+_wsEsc(st.planName||'')+'</b> membership on '+site+'. Status: <b'+(st.suspended?' style="color:var(--red)"':'')+'>'+_wsEsc(_wsMembershipWord(st.status))+'</b>.</p>';
+  if(st.suspended)h+='<p>While the membership isn’t active the workspace is paused: '+(st.isOwner?'you can open and download everything, but nothing can be changed, and its members can’t open it.':'its members can’t open it until the owner renews the membership.')+' Nothing is deleted.</p>';
+  h+=st.isOwner
+    ?'<div class="ws-row"><a class="btn btn-p" href="'+_wsEsc(st.membershipUrl||_WS_JOIN_DEFAULT)+'" target="_blank" rel="noopener">Manage the membership on '+site+'</a></div><p>Payments, plan changes and cancelling happen on '+site+', not in LevelUp. LevelUp never charges this workspace.</p>'
+    :'<p>Only the workspace’s owner can change the membership.</p>';
+  h+='<div id="ws-bill-msg" class="ws-msg" role="status"></div></div>';
+  h+='<div class="ws-card"><h3>What this workspace uses</h3>'
+    +_wsMeter('People and open invitations',u.seatsUsed||0,st.seats==null?null:st.seats)
+    +_wsMeter('AI requests today',(u.ai&&u.ai.used)||0,u.ai?u.ai.cap:null)
+    +_wsMeter('Emails today',(u.email&&u.email.used)||0,u.email?u.email.cap:null)
+    +'<p>'+(st.seats==null?'The membership has no limit on the number of people.':'The membership’s seats count the workspace’s members and the invitations that are still open.')+' AI requests count only when LevelUp’s keys are used.</p></div>';
+  return h;
+}
 function _wsBillingHtml(st){
   _wsBillCSS();
   if(!st||st.error)return '<p style="color:var(--red);font-size:13px">'+_wsEsc((st&&st.error)||'Could not load')+'</p>';
+  if(st.source==='website')return _wsMembershipHtml(st);
   var h='<div class="ws-card"><h3>Plan</h3><p style="font-size:13px;color:var(--t1)">'+_wsBillLine(st)+'</p>';
   if(st.isOwner){
     if(st.hasSubscription){
@@ -1005,6 +1029,17 @@ function _wsBillBar(){
   var old=document.getElementById('ws-bill-bar');if(old)old.remove();
   var b=_wsMe&&_wsMe.billing;
   if(!b||b.locked||_wsRole()!=='owner')return;
+  // -300: billed by its membership on the website. Only a paused one needs saying (the owner can read and export).
+  if(b.source==='website'){
+    if(!b.readOnly)return;
+    _wsBillCSS();
+    var site=b.siteName||'the membership site';
+    var dw=document.createElement('div');dw.id='ws-bill-bar';dw.className='bad';dw.setAttribute('role','status');
+    dw.innerHTML='<span>'+_wsEsc('Read-only: the membership is '+_wsMembershipWord(b.status)+'. Renew it on '+site+' to carry on.')+'</span>'
+      +'<a class="btn btn-p btn-s" href="'+_wsEsc(b.membershipUrl||_WS_JOIN_DEFAULT)+'" target="_blank" rel="noopener">Renew</a>';
+    document.body.appendChild(dw);
+    return;
+  }
   var text='',bad=false,hold=1;
   if(b.status==='trialing'&&b.trialDaysLeft!=null){
     // a trial that already has a subscription needs no nagging
@@ -1031,16 +1066,17 @@ async function _wsShowLocked(me){
   var b=me.billing||{};
   var owner=!!me.isOwner;
   var name=(me.workspace&&me.workspace.name)||'This workspace';
-  var why=b.lockReason==='trial_ended'?'The free trial of “'+name+'” has ended':b.lockReason==='unpaid'?'“'+name+'” is locked: a payment is outstanding':'The subscription of “'+name+'” has ended';
+  var site=b.source==='website';   // -300: paused by its membership on the website
+  var why=site?'“'+name+'” is paused':b.lockReason==='trial_ended'?'The free trial of “'+name+'” has ended':b.lockReason==='unpaid'?'“'+name+'” is locked: a payment is outstanding':'The subscription of “'+name+'” has ended';
   var others=(me.workspaces||[]).filter(function(w){return !w.current&&w.status==='active';});
   var d=document.createElement('div');d.id='ws-inactive';
-  d.innerHTML='<div class="ws-dlg" style="max-width:'+(owner?'760px':'460px')+';max-height:calc(100vh - 32px);overflow:auto"><h2 style="font-size:18px;margin:0 0 8px">'+_wsEsc(why)+'</h2>'
-    +'<p style="font-size:13px;color:var(--t2);line-height:1.55;margin:0 0 12px">'+(owner?'Nothing has been deleted. Everything is exactly as you left it and opens again as soon as a plan is in place. You can also download your data or close the workspace.':'Nothing has been deleted. It opens again as soon as the workspace’s owner sorts out the plan — please ask them.')+'</p>'
+  d.innerHTML='<div class="ws-dlg" style="max-width:'+(owner&&!site?'760px':'460px')+';max-height:calc(100vh - 32px);overflow:auto"><h2 style="font-size:18px;margin:0 0 8px">'+_wsEsc(why)+'</h2>'
+    +'<p style="font-size:13px;color:var(--t2);line-height:1.55;margin:0 0 12px">'+(site?_wsEsc('Its membership on '+(b.siteName||'the membership site')+' is '+_wsMembershipWord(b.status)+'. Nothing has been deleted: it opens again as soon as the workspace’s owner renews the membership — please ask them.'):owner?'Nothing has been deleted. Everything is exactly as you left it and opens again as soon as a plan is in place. You can also download your data or close the workspace.':'Nothing has been deleted. It opens again as soon as the workspace’s owner sorts out the plan — please ask them.')+'</p>'
     +'<div id="ws-lock-body">'+(owner?'<p style="font-size:12.5px;color:var(--t2)"><span class="lu-skel" role="status" aria-label="Loading"><i></i><i></i><i></i></span></p>':'')+'</div><div id="ws-lock-msg" class="ws-msg" role="status"></div>'
     +(others.length?'<p style="font-size:12.5px;font-weight:650;margin:12px 0 6px">Your other workspaces</p>'+others.map(function(w){return '<button class="ws-mi" style="border:1px solid var(--bd1);margin-bottom:6px"'+_wsAct('wsSwitch',[w.id])+'><span style="flex:1">'+_wsEsc(w.name)+'<small>'+_wsEsc(w.role)+'</small></span>Open →</button>';}).join(''):'')
     +'<div class="ws-row" style="margin-top:10px">'+(owner?'<button class="btn btn-s"'+_wsAct('wsLockedExport')+'>Download my data</button><button class="btn btn-s" style="color:var(--red)"'+_wsAct('wsLockedClose')+'>Close workspace…</button>':'')+'<button class="btn btn-s"'+_wsAct('wsSignOutInactive')+'>Sign out</button></div><div id="ws-export-msg" class="ws-msg" role="status"></div></div>';
   document.body.appendChild(d);
-  if(!owner)return;
+  if(!owner||site)return;
   var st=null;try{st=await _trpc('billing.status',undefined,'query');}catch(e){st={error:(e&&e.message)||'Could not load the plans'};}
   var box=document.getElementById('ws-lock-body');if(!box)return;
   if(st.error){box.innerHTML='<p style="color:var(--red);font-size:13px">'+_wsEsc(st.error)+'</p>';return;}
@@ -1233,6 +1269,78 @@ async function wsSignupConfirm(){
   }
 }
 
+// ── joining through the membership website (build -300) ──
+// Owner's decision 2026-11-28: everyone signs up on the membership site. While LevelUp's own sign-up is
+// closed (the default), every "create an account" way in on the sign-in page goes there.
+function _wsJoinTarget(pub){
+  pub=pub||{};
+  if(pub.signupOpen)return {mode:'signup'};
+  var url=/^https:\/\//i.test(String(pub.membershipUrl||''))?String(pub.membershipUrl):_WS_JOIN_DEFAULT;
+  var name=String(pub.membershipSite||'');
+  if(!name){try{name=new URL(url).hostname.replace(/^www\./i,'');}catch(_){name='';}}
+  return {mode:'site',url:url,name:name||'the membership site'};
+}
+function _wsJoinLink(){
+  var a=document.getElementById('login-join-link');if(!a)return;
+  var t=_wsJoinTarget(_wsPub);
+  if(t.mode==='signup'){
+    // LevelUp's own sign-up was opened in the Platform console: the register box, as before -300
+    a.textContent='Create one';a.setAttribute('href','#');a.removeAttribute('rel');
+    a.onclick=function(e){if(e)e.preventDefault();if(typeof showLoginTab==='function')showLoginTab('register');};
+  }else{
+    a.textContent='Join on '+t.name;a.setAttribute('href',t.url);a.setAttribute('rel','noopener');a.onclick=null;
+  }
+}
+/** The one-time sign-in link a membership website hands its member: /?signin-link#<token> (index.html took the token out of the address bar). */
+function _wsLinkTokenFromPage(){
+  var t='';
+  try{t=String(window.__luSignInLink||'');}catch(_){t='';}
+  if(!t){try{if(/[?&]signin-link\b/.test(location.search)&&location.hash.length>1)t=location.hash.slice(1);}catch(_){}}
+  try{window.__luSignInLink='';}catch(_){}
+  return /^[a-f0-9]{64}$/.test(t)?t:'';
+}
+async function _wsSignInLinkPage(token){
+  _wsCSS();
+  try{history.replaceState(null,'','/');}catch(_){}
+  var d=document.createElement('div');d.id='ws-link-page';d.setAttribute('role','dialog');d.setAttribute('aria-modal','true');d.setAttribute('aria-labelledby','ws-link-h');
+  var paint=function(html){d.innerHTML='<div class="ws-dlg" style="max-width:460px">'+html+'</div>';var h=document.getElementById('ws-link-h');if(h){h.setAttribute('tabindex','-1');try{h.focus();}catch(_){}}};
+  document.body.appendChild(d);
+  paint('<h2 id="ws-link-h" style="font-size:18px;margin:0 0 8px">Signing you in…</h2>');
+  var r=null,err='';
+  if(token){try{r=await _trpc('emailAuth.signInWithLink',{token:token},'mutation');}catch(e){err=(e&&e.message)||'';}}
+  if(!r||!r.success){
+    paint('<h2 id="ws-link-h" style="font-size:18px;margin:0 0 8px">This sign-in link can’t be used</h2>'
+      +'<p style="font-size:13px;color:var(--t2);line-height:1.55;margin:0 0 14px">'+_wsEsc(err||'A sign-in link works once, for 15 minutes. Open LevelUp again from the membership website, or sign in with your password.')+'</p>'
+      +'<button class="btn btn-p"'+_wsAct('wsLinkContinue')+'>Go to sign in</button>');
+    return;
+  }
+  // whoever used this browser before: none of their cached data may show in this account
+  try{if(typeof _luWipeLocalCache==='function')_luWipeLocalCache();}catch(_){}
+  try{if(r.userId)localStorage.setItem('lu_last_uid',String(r.userId));}catch(_){}
+  if(!r.needsPassword){location.replace('/');return;}
+  paint('<h2 id="ws-link-h" style="font-size:18px;margin:0 0 8px">Welcome to LevelUp</h2>'
+    +'<p style="font-size:13px;color:var(--t2);line-height:1.55;margin:0 0 12px">You’re signed in to <b>'+_wsEsc(r.workspaceName||'your workspace')+'</b>. Choose a password so you can also sign in here directly, as <b>'+_wsEsc(r.email||'')+'</b>.</p>'
+    +'<input type="email" autocomplete="username" value="'+_wsEsc(r.email||'')+'" style="display:none" aria-hidden="true" tabindex="-1">'
+    +'<div class="ws-f"><label for="ws-link-pw">New password (at least 8 characters)</label><input class="inp" id="ws-link-pw" type="password" autocomplete="new-password" maxlength="500"></div>'
+    +'<div class="ws-f"><label for="ws-link-pw2">The same password again</label><input class="inp" id="ws-link-pw2" type="password" autocomplete="new-password" maxlength="500"></div>'
+    +'<div class="ws-row"><button class="btn btn-p" id="ws-link-save"'+_wsAct('wsLinkSavePassword')+'>Save and open LevelUp</button><button class="btn btn-s"'+_wsAct('wsLinkLater')+'>Later</button></div>'
+    +'<div id="ws-link-msg" class="ws-msg" role="status"></div>'
+    +'<p style="font-size:12px;color:var(--t3);line-height:1.5">Later is fine: you can open LevelUp from the membership website any time, or choose a password with “Forgot password?” on the sign-in page.</p>');
+}
+async function wsLinkSavePassword(){
+  var g=function(id){return (document.getElementById(id)||{}).value||'';};
+  var p=g('ws-link-pw'),p2=g('ws-link-pw2'),msg=document.getElementById('ws-link-msg'),btn=document.getElementById('ws-link-save');
+  var say=function(t,bad){if(msg){msg.textContent=t;msg.style.color=bad?'var(--red)':'var(--t2)';}};
+  if(p.length<8)return say('The password needs at least 8 characters.',true);
+  if(p!==p2)return say('The two passwords are not the same.',true);
+  if(btn)btn.disabled=true;
+  say('Saving…');
+  try{await _trpc('emailAuth.setPassword',{newPassword:p,confirmPassword:p2},'mutation');location.replace('/');}
+  catch(e){say((e&&e.message)||'The password could not be saved.',true);if(btn)btn.disabled=false;}
+}
+function wsLinkLater(){location.replace('/');}
+function wsLinkContinue(){location.replace('/');}
+
 // ── operator: plans, prices and the sign-up switch ──
 async function wsOpenBillingAdmin(){
   _wsBillCSS();
@@ -1253,7 +1361,9 @@ function _wsBillAdminHtml(r){
   h+='<div class="ws-card"><h3>Sign-up and trial</h3>'
     +(c.signupOpen&&r.signupBlocked==='nothing_to_buy'?'<p style="color:var(--red)"><b>Sign-up is switched on but not offered yet:</b> nothing is on sale (Stripe is not connected, or no plan has a price). Nobody can create a workspace until a plan can be bought.</p>':'')
     +(c.signupOpen&&r.signupBlocked==='no_platform_mail'?'<p style="color:var(--red)"><b>Sign-up is switched on but not offered yet:</b> set up the platform mail service on Railway first (<code>MAIL_PROVIDER</code> and its settings). Without it, confirmation, password-reset and invitation emails for other companies’ workspaces would go out from your own mailbox.</p>':'')
-    +'<label style="display:flex;gap:8px;align-items:center;font-size:12.5px;margin:6px 0"><input type="checkbox" id="wsb-open"'+(c.signupOpen?' checked':'')+'> Anyone can create a workspace from the sign-in page (email confirmation required)</label>'
+    +'<div class="ws-row"><div class="ws-f"><label for="wsb-join">Membership site: where people sign up</label><input class="inp" id="wsb-join" type="url" value="'+_wsEsc(c.membershipUrl||'')+'" placeholder="'+_wsEsc(_WS_JOIN_DEFAULT)+'"></div></div>'
+    +'<p style="font-size:12px;color:var(--t3)">Everyone joins through the membership site: while the box below is unticked, the sign-in page’s “Join” link and the front page send people there. A membership bought there makes the workspace and its owner’s account through LevelUp’s provisioning API (<code>MEMBERSHIP_API_SECRET</code> on Railway; the contract is <code>docs/integrations/meyousocial.md</code>). https only; blank = '+_wsEsc(_WS_JOIN_DEFAULT)+'.</p>'
+    +'<label style="display:flex;gap:8px;align-items:center;font-size:12.5px;margin:6px 0"><input type="checkbox" id="wsb-open"'+(c.signupOpen?' checked':'')+'> LevelUp’s own sign-up: anyone can create a workspace from the sign-in page (email confirmation required). Leave this off while people join through the membership site.</label>'
     +'<div class="ws-row"><div class="ws-f" style="max-width:150px"><label for="wsb-trial">Free trial, days</label><input class="inp" id="wsb-trial" type="number" min="0" max="90" value="'+_wsEsc(c.trialDays)+'"></div>'
     +'<div class="ws-f" style="max-width:190px"><label for="wsb-trialplan">Limits during the trial</label><select class="inp" id="wsb-trialplan">'+c.plans.map(function(p){return '<option value="'+_wsEsc(p.key)+'"'+(p.key===c.trialPlan?' selected':'')+'>'+_wsEsc(p.name)+'</option>';}).join('')+'</select></div>'
     +'<div class="ws-f" style="max-width:210px"><label for="wsb-grace">Days allowed after a failed payment</label><input class="inp" id="wsb-grace" type="number" min="0" max="60" value="'+_wsEsc(c.graceDays)+'"></div></div>'
@@ -1309,7 +1419,8 @@ async function wsBillAdminSave(){
     var chk=function(id){return !!(document.getElementById(id)||{}).checked;};
     // settings this form doesn't show (trial allowances…) are sent back unchanged (-290)
     var cfg=Object.assign({},cur,{plans:plans,signupOpen:open,trialDays:Number(v('wsb-trial')||0),trialPlan:v('wsb-trialplan'),graceDays:Number(v('wsb-grace')||0),termsUrl:v('wsb-terms'),privacyUrl:v('wsb-privacy'),automaticTax:chk('wsb-tax'),
-      legalName:v('wsb-lname'),legalContact:v('wsb-lcontact'),legalLaw:v('wsb-llaw'),legalReviewed:chk('wsb-lrev'),frontPage:chk('wsb-front')});
+      legalName:v('wsb-lname'),legalContact:v('wsb-lcontact'),legalLaw:v('wsb-llaw'),legalReviewed:chk('wsb-lrev'),frontPage:chk('wsb-front'),membershipUrl:v('wsb-join')});
+    if(cfg.membershipUrl&&!/^https:\/\/[^\s]+\.[^\s]+/i.test(cfg.membershipUrl)){if(msg){msg.textContent='The membership site must be an https:// address.';msg.style.color='var(--red)';}return;}
     if(cfg.legalContact&&!/^[^\s@<>"]+@[^\s@<>"]+\.[a-z]{2,}$/i.test(cfg.legalContact)){if(msg){msg.textContent='The contact email doesn’t look like an email address.';msg.style.color='var(--red)';}return;}
     await _trpc('billing.opConfigSet',{config:cfg},'mutation');
     _wsPub=null;
@@ -1318,6 +1429,9 @@ async function wsBillAdminSave(){
   }catch(e){if(msg){msg.textContent=(e&&e.message)||'Could not save';msg.style.color='var(--red)';}}
 }
 function _wsConsoleBillCell(w){
+  // -300: made and billed by the membership website
+  var m=w.membership;
+  if(m)return '<span class="ws-pill '+(m.status==='active'?'ok':'bad')+'">website · '+_wsEsc(_wsMembershipWord(m.status))+'</span><br><span style="color:var(--t3);font-size:11px">'+_wsEsc(m.plan)+(m.seats!=null?' · '+_wsEsc(m.seats)+' seats':'')+'</span>';
   var b=w.billing;if(!b)return '<span style="color:var(--t3)">not billed</span>';
   var cls=b.locked?'bad':(b.status==='active'||b.status==='comped')?'ok':'warn';
   var label=b.status==='trialing'?'trial · '+b.trialDaysLeft+'d':b.status==='trial_ended'?'trial ended':b.status==='past_due'?'payment failed':b.status;
@@ -1325,6 +1439,10 @@ function _wsConsoleBillCell(w){
 }
 function _wsConsoleBillCard(w){
   var b=w.billing,plans=((_wsBillCfg&&_wsBillCfg.config&&_wsBillCfg.config.plans)||[]);
+  if(w.membership){
+    var m=w.membership;
+    return '<div class="ws-card"><h3>Billing</h3><p>Made by the membership website and <b>billed there</b> (plan '+_wsEsc(m.plan)+', '+_wsEsc(_wsMembershipWord(m.status))+(m.seats!=null?', '+_wsEsc(m.seats)+' seats':', no seat limit')+'). LevelUp never charges it, and its billing can’t be set here: the website changes it.'+(m.status!=='active'?' While the membership isn’t active the workspace is paused (members refused, the owner can read and export).':'')+'</p></div>';
+  }
   var opts=plans.map(function(p){return '<option value="'+_wsEsc(p.key)+'">'+_wsEsc(p.name)+'</option>';}).join('');
   return '<div class="ws-card"><h3>Billing</h3><p>'+(b?_wsConsoleBillCell(w).replace('<br>',' '):'This workspace is <b>not billed</b>: no trial, no plan limits, never locked.')
     +(b&&b.hasSubscription?' It has a Stripe subscription — changes are made in Stripe or by its owner.':'')+'</p>'
@@ -1350,6 +1468,8 @@ function _wsBillInit(){
   // (server/_core/publicPages.ts). Not a secret, not HttpOnly; ~400 days.
   try{document.cookie='lu_app=1; Max-Age=34560000; Path=/; SameSite=Lax'+(location.protocol==='https:'?'; Secure':'');}catch(_){}
   try{
+    // -300: a one-time sign-in link from the membership website
+    if(window.__luLinkPending){_wsSignInLinkPage(_wsLinkTokenFromPage());return;}
     var tok='';try{tok=new URLSearchParams(location.search).get('signup')||'';}catch(_){}
     if(/^[a-f0-9]{64}$/.test(tok)){_wsSignupConfirmPage(tok);return;}
     // Audit 3: the link that confirms a new sign-in email (/?confirmEmail=<token>)
@@ -1363,9 +1483,13 @@ function _wsBillInit(){
     if(!document.getElementById('login-box-register')){if(tries<10)setTimeout(up,400);return;}
     _wsLoadPub().then(function(){
       _wsSignupUi();
+      _wsJoinLink();   // -300: "Don't have an account?" → the membership site
       // -290: the front page's "Start free trial" (/?start=signup) and "Sign in" (/?signin) links
       try{
         var q=new URLSearchParams(location.search);
+        // -300: an old "Start free trial" link while LevelUp's own sign-up is closed goes to the membership site
+        var jt=_wsJoinTarget(_wsPub);
+        if(q.get('start')==='signup'&&jt.mode==='site'){location.assign(jt.url);return;}
         if(q.has('start')||q.has('signin')){
           if(q.get('start')==='signup'&&_wsPub&&_wsPub.signupOpen&&typeof showLoginTab==='function')showLoginTab('register');
           ['start','signin','plan'].forEach(function(k){q.delete(k);});
@@ -1380,11 +1504,18 @@ function _wsBillInit(){
   try{
     if(typeof HC_ARTICLES!=='undefined'&&Array.isArray(HC_ARTICLES)&&!HC_ARTICLES.some(function(a){return a.slug==='plans-billing';})){
       HC_ARTICLES.push({id:75,slug:'plans-billing',catId:6,title:'Plans, the free trial and billing',
-        summary:'The free trial, choosing or changing a plan, what a plan limits, what happens when a payment fails, and creating another workspace.',
-        tags:['plan','billing','trial','subscription','payment','invoice','card','stripe','upgrade','cancel','locked','seats','sign up'],
+        summary:'Joining through the membership website, a workspace that comes with a membership, the free trial, choosing or changing a plan, what a plan limits, what happens when a payment fails, and creating another workspace.',
+        tags:['plan','billing','trial','subscription','payment','invoice','card','stripe','upgrade','cancel','locked','seats','sign up','membership','meyousocial','join','paused','sign-in link'],
         body:[
           '## Plans, the free trial and billing',
           '',
+          '### Joining through the membership website',
+          'New LevelUp workspaces come with a **membership on meyousocial.com** — the sign-in page’s **Join** link goes there. Choose a membership on the website; once it is paid, your workspace is made for you and the website sends you straight into it, signed in (the link it uses works once, for 15 minutes). If your email had no LevelUp account yet, you have one now without a password: LevelUp asks you to choose one, or press **Later** — you can open LevelUp from the website again at any time, or choose a password with “Forgot password?” on the sign-in page. If your email already had an account, the new workspace is added to it (use the workspace switcher); your password and your other workspaces don’t change.',
+          '',
+          '### A workspace that comes with a membership',
+          '**Workspace settings → Membership** shows its plan, its status and its seats. Payments, plan changes and cancelling happen on the website, never in LevelUp: LevelUp doesn’t charge it. **Seats** count the members and the invitations that are still open; an invitation past them is refused. If the membership is waiting for a payment, paused, cancelled or expired, the workspace is **paused**: its members can’t open it, its owner can still open and download everything but can’t change anything, and **nothing is deleted**. It carries on as soon as the membership is active again.',
+          '',
+          '### LevelUp’s own plans',
           'A workspace that was created from the sign-up page starts with a **free trial** — no card needed. There is **one free trial per person**: a further workspace, or a new sign-up with the same address (or the same address with a +tag), starts without one and needs a plan from the start. To keep using it after the trial its **owner** chooses a plan. Workspaces set up for you by LevelUp may not be billed at all: then **Workspace settings** has no *Plan & billing* tab and nothing here applies.',
           '',
           '### Where it is',
