@@ -5334,12 +5334,14 @@ function faLinkerInput(field,val){
   const src=sources[field]||[];
   const q=(val||'').toLowerCase();
   // When val is empty, show the most recent unlinked items so the user can browse without typing.
-  const available=src.filter(x=>!_faLinked[field].includes(x.id)&&!(field==='journal'&&_faEditId!=null&&x.id===_faEditId));
+  // Newest first (build -301): stored order is mixed (the New Note form appends,
+  // templates prepend), so "the last 10 in the list" missed some new items.
+  const available=_luNewestFirst(src.filter(x=>!_faLinked[field].includes(x.id)&&!(field==='journal'&&_faEditId!=null&&x.id===_faEditId)));
   const matches=q
     ? available.filter(x=>(x.title||x.name||'').toLowerCase().includes(q)).slice(0,10)
-    : available.slice(-10).reverse(); // most recent first when no query
+    : available.slice(0,10);
   if(!matches.length){drop.classList.remove('show');return;}
-  drop.innerHTML=matches.map(x=>`<div class="fa-typeahead-item" onclick="faLinkItem('${_jsAttr(field)}',${x.id},'${_jsAttr(x.title||x.name||'')}')">${esc(x.title||x.name||'')}</div>`).join('');
+  drop.innerHTML=matches.map(x=>`<div class="fa-typeahead-item" onclick="faLinkItem('${_jsAttr(field)}',${_tidLit(x.id)},'${_jsAttr(x.title||x.name||'')}')">${esc(x.title||x.name||'(untitled)')}</div>`).join('');
   drop.classList.add('show');
 }
 // Show the dropdown when the input gets focus (even if empty) so users can see available items.
@@ -5368,7 +5370,7 @@ function renderFALinked(field){
   wrap.innerHTML=(_faLinked[field]||[]).map(id=>{
     const item=src.find(x=>x.id===id);
     const label=item?(item.title||item.name||'#'+id):'#'+id;
-    return`<span class="fa-chip">${esc(label)}<span class="fa-chip-x" onclick="faUnlinkItem('${_jsAttr(field)}',${id})">✕</span></span>`;
+    return`<span class="fa-chip">${esc(label)}<span class="fa-chip-x" onclick="faUnlinkItem('${_jsAttr(field)}',${_tidLit(id)})">✕</span></span>`;
   }).join('');
 }
 function faLinkerHtml(field,placeholder){

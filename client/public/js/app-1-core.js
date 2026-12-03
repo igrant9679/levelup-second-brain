@@ -5392,6 +5392,24 @@ function fmtNoteDate(raw){
 let _drLinks={projects:[],goals:[],tasks:[],notes:[],bookmarks:[],journal:[]};
 let _drLinksHostId=null;
 let _drLinksHostType=null; // 'task' | 'note' | 'journal' (null = legacy: id match only)
+// Link pickers list the newest items first (build -301). Items are stored in
+// mixed order: the New Note form appends a note, templates and some imports put
+// it first. The drawer picker showed the first 200 in stored order, so with 200+
+// notes a note just created was never offered.
+function _luItemTime(x){
+  const v=x&&(x.createdAt||x.created);
+  if(v){const t=Date.parse(v);if(!isNaN(t))return t;}
+  return (x&&typeof x.id==='number'&&x.id>1e12)?x.id:0;
+}
+function _luNewestFirst(arr){
+  return (arr||[]).map((x,i)=>[x,_luItemTime(x),i]).sort((a,b)=>(b[1]-a[1])||(a[2]-b[2])).map(r=>r[0]);
+}
+// An option value back to the item's id: whole and decimal numbers (some imported
+// notes have decimal ids, which parseInt cut short) or text ids.
+function _drLinkId(v){
+  if(v==null||v==='')return null;
+  return /^-?\d+(\.\d+)?$/.test(String(v))?Number(v):String(v);
+}
 function _drInitLinks(initial,hostId,hostType){
   _drLinks={
     projects:Array.isArray(initial?.projects)?[...initial.projects]:[],
@@ -5407,7 +5425,7 @@ function _drInitLinks(initial,hostId,hostType){
 // Is x the item the picker is open on? (Never offer an item as a link to itself.)
 function _drIsHost(kind,x){return x.id===_drLinksHostId&&(!_drLinksHostType||_drLinksHostType===kind);}
 function _drAddLink(category,idStr){
-  const id=parseInt(idStr);if(isNaN(id))return;
+  const id=_drLinkId(idStr);if(id==null)return;
   if(!_drLinks[category])_drLinks[category]=[];
   if(!_drLinks[category].includes(id))_drLinks[category].push(id);
   _drAutoSaveLinks();
@@ -5464,9 +5482,9 @@ function _drRenderTaskLinks(containerId){
     const linkedIds=_drLinks[c.key]||[];
     const all=c.source().filter(c.filter);
     const linkedItems=linkedIds.map(id=>all.find(x=>x.id===id)).filter(Boolean);
-    const available=all.filter(x=>!linkedIds.includes(x.id)).slice(0,200);
+    const available=(['tasks','notes','bookmarks','journal'].includes(c.key)?_luNewestFirst(all):all).filter(x=>!linkedIds.includes(x.id)).slice(0,1000);
     const chips=linkedItems.length
-      ?linkedItems.map(x=>`<span style="display:inline-flex;align-items:center;gap:4px;background:var(--acs);color:var(--ach);border:1px solid color-mix(in srgb,var(--ac) 35%,var(--bd2));border-radius:12px;padding:2px 4px 2px 8px;font-size:11px;margin:2px 3px 2px 0;max-width:100%"><span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:140px">${esc(c.labelOf(x))}</span><span style="cursor:pointer;padding:0 4px;border-radius:8px;line-height:1;font-weight:600" title="Unlink" onclick="_drRemoveLink('${_jsAttr(c.key)}',${x.id})">✕</span></span>`).join('')
+      ?linkedItems.map(x=>`<span style="display:inline-flex;align-items:center;gap:4px;background:var(--acs);color:var(--ach);border:1px solid color-mix(in srgb,var(--ac) 35%,var(--bd2));border-radius:12px;padding:2px 4px 2px 8px;font-size:11px;margin:2px 3px 2px 0;max-width:100%"><span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:140px">${esc(c.labelOf(x))}</span><span style="cursor:pointer;padding:0 4px;border-radius:8px;line-height:1;font-weight:600" title="Unlink" onclick="_drRemoveLink('${_jsAttr(c.key)}',${_tidLit(x.id)})">✕</span></span>`).join('')
       :`<span style="font-size:11px;color:var(--t3);font-style:italic">None linked</span>`;
     const dropdown=available.length
       ?`<select class="inp" style="height:26px;font-size:11px;padding:0 6px;margin-top:6px;width:100%" onchange="_drAddLink('${_jsAttr(c.key)}',this.value);this.value=''"><option value="">+ Add ${esc(c.label.toLowerCase())}…</option>${available.map(x=>{const full=String(c.labelOf(x)||'');return `<option value="${x.id}" title="${esc(full)}">${esc(full.length>48?full.slice(0,47).trimEnd()+'\u2026':full)}</option>`;}).join('')}</select>`
