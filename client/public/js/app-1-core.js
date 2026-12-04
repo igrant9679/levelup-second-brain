@@ -2715,6 +2715,7 @@ var nextId=(arr)=>{let m=0;for(const x of (arr||[])){const v=Number(x&&x.id);if(
 const SM={home:'s-home',tasks:'s-tasks',notes:'s-notes',mail:'s-mail',calendar:'s-calendar',projects:'s-projects',programs:'s-pm',clusters:'s-clusters',goals:'s-goals',journal:'s-journal',archive:'s-archive',settings:'s-settings',myday:'s-myday',myweek:'s-myweek',myyear:'s-myyear',process:'s-process',habits:'s-habits',coach:'s-coach',team:'s-team',capture:'s-home',ideas:'s-ideas',mindmaps:'s-mindmaps',focus:'s-focus',contacts:'s-contacts',help:'s-help',bookmarks:'s-bookmarks',reports:'s-reports',graph:'s-graph',command:'s-command',standup:'s-standup',pipeline:'s-pipeline',atlas:'s-atlas',money:'s-money'};
 var curScreen='home';
 function nav(s){
+  _heroTilePopHide();
   // -268: Programs is a tab of the Portfolio now. Old links land there.
   if(s==='programs'){if(typeof openPM==='function'){openPM('all','programs');return;}s='projects';}
   // A hidden page can still be reached by a deep link, the command palette or
@@ -4200,6 +4201,8 @@ function _heroTilePopShow(e){
     document.body.appendChild(pop);
   }
   pop.innerHTML=html;
+  window._heroPopAnchor=el;
+  _heroTilePopWire();
   // Position below the tile, clamped horizontally to viewport.
   const r=el.getBoundingClientRect();
   pop.style.left='0px';pop.style.top='-9999px';pop.classList.add('show');
@@ -4208,8 +4211,33 @@ function _heroTilePopShow(e){
   pop.style.top=(r.bottom+8)+'px';
 }
 function _heroTilePopHide(){
+  window._heroPopAnchor=null;
   const pop=document.getElementById('hero-tile-popover');
   if(pop)pop.classList.remove('show');
+}
+// Build -302: the pop-up closed only on mouseleave. Clicking a tile changes
+// the page, the tile is hidden, mouseleave never fires and the pop-up stayed
+// on screen until a reload (always on a touch screen, where the tap's
+// mouseenter comes after the press). It now also closes on any press, page
+// change, scroll, resize, Esc, leaving the tab, and when the pointer is no
+// longer over a visible tile.
+function _heroTilePopStale(){
+  const a=window._heroPopAnchor;
+  if(!a)return false;
+  if(!a.isConnected||!a.getClientRects().length)return true;
+  try{return !a.matches(':hover');}catch(e){return false;}
+}
+function _heroTilePopWire(){
+  if(window._heroPopWired)return;
+  window._heroPopWired=true;
+  const hide=()=>{if(window._heroPopAnchor)_heroTilePopHide();};
+  document.addEventListener('pointerdown',hide,true);
+  document.addEventListener('scroll',hide,true);
+  window.addEventListener('resize',hide);
+  window.addEventListener('blur',hide);
+  document.addEventListener('visibilitychange',hide);
+  document.addEventListener('keydown',e=>{if(e.key==='Escape')hide();},true);
+  document.addEventListener('mousemove',()=>{if(_heroTilePopStale())_heroTilePopHide();},{passive:true});
 }
 // Hook into the existing focus timer so we accumulate per-hour totals.
 // This piggybacks on the focusLog write path so we don't change the timer code.
