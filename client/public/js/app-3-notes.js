@@ -716,7 +716,25 @@ const _NOTE_STATUSES=[
   {id:'evergreen', label:'Evergreen', icon:'🌳', color:'#34d399', hint:'Refined, self-contained, linked'},
   {id:'archived',  label:'Archived',  icon:'🗄', color:'#64748b', hint:'Kept for reference, out of flow'},
 ];
-const _NOTE_TYPES=['Permanent','Literature','Reference','Index / MOC','Meeting','Journal','Idea','Project'];
+// One list of note types (build -303). The New Note form (Note, Decision,
+// Meeting Notes, Reading Highlight, Web Clip) and the note's own Type menu
+// (Permanent, Literature, …) used different words; both use this list now.
+// Older notes may say 'Meeting Notes' (the form, OneNote sync, meeting notes
+// made from a calendar event): it means Meeting and is shown as Meeting.
+const _NOTE_TYPES=['Note','Meeting','Decision','Idea','Project','Reference','Literature','Reading Highlight','Web Clip','Permanent','Index / MOC','Journal'];
+function _noteTypeCanon(t){
+  t=String(t==null?'':t).trim();if(!t)return '';
+  if(t.toLowerCase()==='meeting notes')return 'Meeting';
+  const hit=_NOTE_TYPES.find(x=>x.toLowerCase()===t.toLowerCase());
+  return hit||t;
+}
+// <option>s for a Type <select>: the shared list, plus a value the note
+// carries that is not in it, so opening the menu never loses it.
+function _noteTypeOptions(cur){
+  cur=_noteTypeCanon(cur);
+  const list=_NOTE_TYPES.slice();if(cur&&!list.includes(cur))list.push(cur);
+  return list.map(t=>`<option value="${esc(t)}" ${t===cur?'selected':''}>${esc(t)}</option>`).join('');
+}
 // ── Voice dictation for Notes (Web Speech API) ────────────────────────────
 // The 🎤 Voice quick-capture button opens a New Note and live-dictates speech
 // into the free-form RTE body (#fa-note-rte → saved as n.bodyHtml). Uses the
@@ -859,7 +877,7 @@ function setNoteStatus(id,status){
 }
 function setNoteType(id,t){
   const n=D.notes.find(x=>x.id===id);if(!n)return;
-  n.noteType=t||'';n.updated=new Date().toISOString();save('notes');
+  n.noteType=_noteTypeCanon(t);n.updated=new Date().toISOString();save('notes');
   // Type drives the Meeting Notes / Journal folders  refresh the list so the note moves immediately.
   if(typeof applyNotesFilters==='function')applyNotesFilters();
   _noteRefreshOpen(id);
@@ -3906,7 +3924,7 @@ function renderNoteEditor(n){
       <div id="nsp-${n.id}" data-pop-menu="1" class="nsp" style="display:none;top:30px;left:0">${_noteStatusPickerHTML(n.id,_noteStatus(n))}</div>
     </div></div>
     <div class="k">⬡ Type</div>
-    <div class="v"><select class="chip" aria-label="Note type" style="border:1px solid var(--bd2);background:var(--s2);color:var(--t2);height:24px;padding:0 6px" onchange="setNoteType(${_tidLit(n.id)},this.value)"><option value="">— none —</option>${_NOTE_TYPES.map(t=>`<option ${n.noteType===t?'selected':''}>${t}</option>`).join('')}</select></div>
+    <div class="v"><select class="chip" aria-label="Note type" style="border:1px solid var(--bd2);background:var(--s2);color:var(--t2);height:24px;padding:0 6px" onchange="setNoteType(${_tidLit(n.id)},this.value)"><option value="">— none —</option>${_noteTypeOptions(n.noteType)}</select></div>
     <div class="k">⛓ Source</div>
     <div class="v" style="color:var(--t2)">${esc(n.source||'Manual')}</div>
     <div class="k">🏷 Tags</div>

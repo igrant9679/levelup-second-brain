@@ -39,6 +39,8 @@ const FAIL_SERIOUS = args.includes('--serious') && !args.includes('--critical-on
 const argW = args.indexOf('--width');
 const WIDTHS = argW >= 0 ? [Number(args[argW + 1])] : [1440, 390];
 const MODES = args.includes('--dark-only') ? ['dark'] : ['dark', 'light'];
+// --studio: scan with the opt-in Studio look switched on (build -303).
+const STUDIO = args.includes('--studio');
 const SKIP = new Set(['capture']);
 const AXE = readFileSync(join(ROOT, 'node_modules', 'axe-core', 'axe.min.js'), 'utf8');
 
@@ -103,12 +105,12 @@ try {
     await send('Emulation.setDeviceMetricsOverride', { width, height: mobile ? 812 : 900, deviceScaleFactor: 1, mobile });
     await loadApp(srv.origin + '/');
     await new Promise(r => setTimeout(r, 1500));
-    await evaluate(`document.querySelectorAll('#login-overlay').forEach(e=>e.style.display='none');D.prefs.darkMode=${mode === 'light' ? 'false' : 'true'};applyPrefs();applyTheme();try{renderScreen(curScreen);}catch(e){};true`);
+    await evaluate(`document.querySelectorAll('#login-overlay').forEach(e=>e.style.display='none');D.prefs.darkMode=${mode === 'light' ? 'false' : 'true'};D.prefs.studioLook=${STUDIO ? 'true' : 'false'};applyPrefs();applyTheme();try{renderScreen(curScreen);}catch(e){};true`);
     // Colours fade when the mode changes; measuring mid-fade reports false failures.
     await new Promise(r => setTimeout(r, 3000));
     await evaluate(AXE + ';window.__a11yAll=' + (process.env.A11Y_ALL ? 'true' : 'false') + ';true');
     const routes = (await evaluate('Object.keys(SM)')).filter(r => !SKIP.has(r)).concat(['drawer:task', 'form:task', 'modal:capture']);
-    console.log(`\n── ${mode} · ${width}px · ${routes.length} screens ──`);
+    console.log(`\n── ${STUDIO ? 'studio · ' : ''}${mode} · ${width}px · ${routes.length} screens ──`);
     let clean = 0;
     for (const route of routes) {
       const r = await evaluate(`(${SCAN})(${JSON.stringify(route)})`);

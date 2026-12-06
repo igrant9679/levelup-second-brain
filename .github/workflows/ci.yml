@@ -94,3 +94,6 @@ jobs:
 
       - name: Accessibility (axe on every screen + the task forms; no critical violations)
         run: pnpm check:a11y
+
+      - name: The Studio look (every screen + contrast with the opt-in look on)
+        run: pnpm check:studio

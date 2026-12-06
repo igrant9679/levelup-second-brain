@@ -34,6 +34,8 @@ const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const DIST = join(ROOT, 'dist', 'public');
 const argW = process.argv.indexOf('--width');
 const WIDTHS = argW > 0 ? [Number(process.argv[argW + 1])] : [375, 390, 1440];
+// --studio: every screen with the opt-in Studio look on, in light and dark (build -303).
+const STUDIO = process.argv.includes('--studio');
 const SKIP = new Set(['capture']); // opens a modal over Home, not a screen
 
 // Runs in the page before any app script: collect uncaught errors per route.
@@ -130,6 +132,7 @@ try {
     const build = await evaluate(`(document.documentElement.outerHTML.match(/APP_BUILD\\s*=\\s*'([^']+)'/)||[])[1]||'?'`);
     // Signed-out sample-data session: put the login screen away.
     await evaluate(`document.querySelectorAll('#login-overlay').forEach(e=>e.style.display='none');true`);
+    if (STUDIO) await evaluate(`D.prefs.studioLook=true;D.prefs.darkMode=${width === 390 ? 'false' : 'true'};applyPrefs();applyTheme();true`);
     const routes = (await evaluate(`Object.keys(SM)`)).filter(r => !SKIP.has(r));
     const bootErrs = await evaluate(`window.__swErrs.map(x=>x.m)`);
     console.log(`\n── ${width}px · ${routes.length} screens · build ${build} ──`);

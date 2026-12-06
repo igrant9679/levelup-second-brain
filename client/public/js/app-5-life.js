@@ -1880,7 +1880,7 @@ function openMeetingNote(evId,dateStr){
     id:nextId(D.notes),
     title:ref.title+' — '+ref.date,
     body:'',bodyHtml:'',
-    noteType:'Meeting Notes',
+    noteType:'Meeting',
     para:'Resource',source:'Meeting',
     tags:['meeting'],
     updated:new Date().toISOString(),

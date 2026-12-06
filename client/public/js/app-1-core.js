@@ -1938,6 +1938,9 @@ function _luApplyStudioCSS(){
       `${S} .scr.on .mn>.ph-r:first-child::before,${S} .scr.on .mn>.pg-h:first-child::before,${S} .scr.on .mn>div:first-child>.ph-r:first-child::before,${S} .scr.on .mn>div:first-child>.pg-h:first-child::before,${S} .scr.on#s-notes>.bg>.ph-r::before{display:none}`,
       // Sub-navigation strips read as one segmented control.
       `${S} .subnav{background:var(--s2);border:1px solid var(--bd1);border-radius:10px;box-shadow:none}`,
+      // Count pills in sub-menus (Notes): flat, so the number keeps its contrast (-303).
+      `${S} .nn span:last-child{background:var(--s3);border-color:var(--bd1);color:var(--t2)}`,
+      `${S} .nn.on span:last-child{background:var(--s1);color:var(--t1)}`,
     ].join('\n');
   }catch(e){if(window.__DEV__)console.warn('[studio] css inject failed',e);}
 }
@@ -3104,7 +3107,7 @@ function renderKnowledgeGraph(){
     </div>
     <div style="padding:12px;line-height:1.6">
       <div style="margin-bottom:8px"><strong style="color:var(--t1)">What it shows</strong><br>Every <strong>circle is a note</strong>. Bigger circles have more connections; a <span style="color:var(--warn)">gold ring</span> means starred. Lines connect related notes — six ways:</div>
-      ${KG_TYPE_ORDER.map(t=>{const s=KG_EDGE_STYLE[t];const on=cfg.edges[t];return `<div style="display:flex;align-items:center;gap:8px;margin-bottom:4px;${on?'':'opacity:.75'}"><svg width="32" height="8" style="flex-shrink:0"><line x1="0" y1="4" x2="32" y2="4" stroke="rgba(${s.c},.85)" stroke-width="${s.w}" ${s.dash?`stroke-dasharray="${s.dash}"`:''}/></svg> <span>${esc(s.label)}${typeof typeCounts!=='undefined'&&typeCounts[t]?` <span style="color:var(--t3)">· ${typeCounts[t]}</span>`:''}</span></div>`;}).join('')}
+      ${KG_TYPE_ORDER.map(t=>{const s=KG_EDGE_STYLE[t];const on=cfg.edges[t];return `<div style="display:flex;align-items:center;gap:8px;margin-bottom:4px"><svg width="32" height="8" style="flex-shrink:0;${on?'':'opacity:.45'}"><line x1="0" y1="4" x2="32" y2="4" stroke="rgba(${s.c},.85)" stroke-width="${s.w}" ${s.dash?`stroke-dasharray="${s.dash}"`:''}/></svg> <span>${esc(s.label)}${typeof typeCounts!=='undefined'&&typeCounts[t]?` <span style="color:var(--t3)">· ${typeCounts[t]}</span>`:''}</span></div>`;}).join('')}
       <div style="margin:8px 0 6px"><strong style="color:var(--t1)">How to use it</strong></div>
       <div style="margin-bottom:3px">• <strong>Click</strong> a note → highlight it + its neighbours</div>
       <div style="margin-bottom:3px">• <strong>Double-click</strong> (or “Open”) → edit the note</div>

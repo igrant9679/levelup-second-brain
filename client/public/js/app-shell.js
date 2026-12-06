@@ -1084,3 +1084,442 @@ function _luInstallInit(){
   }catch(_){}
   try{if(typeof curScreen!=='undefined'&&curScreen==='settings')_luSetMount();}catch(_){}
 })();
+
+
+/* =============================================================================
+   Build -303 — six UI improvements
+   -----------------------------------------------------------------------------
+   1. TASK PANEL    On the Tasks page, on a window wide enough to keep the list
+                    at least LU_TP_PAGE_MIN wide, a task opens in a panel BESIDE
+                    the list instead of a drawer over it (body.lu-tp-on). The
+                    list stays clickable; J/K moves through the list and the
+                    panel follows. ⇤/⇥ in the panel header floats it again
+                    (per device: localStorage lu_task_pane='0'). A task with
+                    unsaved edits asks before another one replaces it.
+   2. ASK FROM ⌘K   The command palette offers "Ask the assistant: …" for any
+                    text. A question ("how…", "what…", ends with ?) or a
+                    leading "?" puts it first, so Enter asks.
+   3. BULK BAR      The Tasks bulk-action bar floats at the bottom of the page
+                    while select mode is on, so it never scrolls away.
+   4. STUDIO        A "Pick a look" choice in the setup wizard's last step.
+   5. HOLD PREVIEW  Press and hold a Home stat tile on a touch screen to see
+                    its preview; a tap still opens the page. Keyboard focus on
+                    a tile shows it too.
+   6. (Notes Type list and the faster task list live in their own bundles.)
+============================================================================= */
+
+/* ── 1. task panel ─────────────────────────────────────────────────────── */
+var LU_TP_PAGE_MIN=760, LU_TP_MIN=400, LU_TP_MAX=520;
+function _luTpPref(){try{return localStorage.getItem('lu_task_pane')!=='0';}catch(_){return true;}}
+function _luTpAiW(){
+  if(!document.body||!document.body.classList.contains('ai-dock-on'))return 0;
+  return parseInt(getComputedStyle(document.documentElement).getPropertyValue('--ai-dock-w'),10)||0;
+}
+// Panel width for a window: up to LU_TP_MAX, never leaving the page under LU_TP_PAGE_MIN.
+function _luTpWidthFor(viewW,aiW){return Math.min(LU_TP_MAX,viewW-(aiW||0)-LU_TP_PAGE_MIN);}
+function _luTpFits(){return _luTpWidthFor(window.innerWidth,_luTpAiW())>=LU_TP_MIN;}
+function _luTpIsTask(){
+  var ov=document.getElementById('drawer-ov'),d=document.getElementById('drawer-content');
+  return !!(ov&&ov.classList.contains('show')&&d&&window._luTpEl&&d.firstElementChild===window._luTpEl);
+}
+function _luTpWanted(){
+  return _luTpPref()&&typeof curScreen!=='undefined'&&curScreen==='tasks'&&_luTpIsTask();
+}
+function _luTpApply(){
+  if(!document.body)return;
+  var on=_luTpWanted()&&_luTpFits();
+  if(on){
+    var aw=_luTpAiW(),w=_luTpWidthFor(window.innerWidth,aw);
+    document.documentElement.style.setProperty('--lu-tp-w',w+'px');
+    document.documentElement.style.setProperty('--lu-tp-r',(w+aw)+'px');
+  }
+  var was=document.body.classList.contains('lu-tp-on');
+  document.body.classList.toggle('lu-tp-on',on);
+  var ov=document.getElementById('drawer-ov');
+  if(ov){if(on){ov.setAttribute('role','complementary');ov.setAttribute('aria-label','Task details');}else{ov.removeAttribute('role');ov.removeAttribute('aria-label');}}
+  _luTpMarkRow();_luTpButton();
+  if(was!==on&&!window._luTpResizing){window._luTpResizing=true;try{window.dispatchEvent(new Event('resize'));}catch(_){}finally{window._luTpResizing=false;}}
+  if(typeof _luBulkPlace==='function')_luBulkPlace();
+}
+function _luTpMarkRow(){
+  var open=document.body.classList.contains('lu-tp-on')?String(window._luTpId):null;
+  document.querySelectorAll('#tasks-list [data-task-id]').forEach(function(r){
+    r.classList.toggle('lu-tp-cur',open!==null&&String(r.getAttribute('data-task-id'))===open);
+  });
+}
+// ⇤ / ⇥ in the panel header: only where the panel is possible at all.
+function _luTpButton(){
+  var d=document.getElementById('drawer-content');if(!d)return;
+  var b=document.getElementById('lu-tp-btn');
+  var show=_luTpIsTask()&&typeof curScreen!=='undefined'&&curScreen==='tasks'&&_luTpFits();
+  if(!show){if(b)b.remove();return;}
+  if(!b){
+    var close=d.querySelector('.close');if(!close)return;
+    b=document.createElement('button');b.id='lu-tp-btn';b.type='button';b.className='lu-tp-btn';
+    b.addEventListener('click',function(e){e.stopPropagation();luTpToggle();});
+    close.parentNode.insertBefore(b,close);
+  }
+  var pinned=_luTpPref();
+  b.textContent=pinned?'⇤':'⇥';
+  b.title=pinned?'Float over the list instead':'Keep beside the list';
+  b.setAttribute('aria-label',b.title);b.setAttribute('aria-pressed',pinned?'true':'false');
+}
+function luTpToggle(){
+  var on=!_luTpPref();
+  try{if(on)localStorage.removeItem('lu_task_pane');else localStorage.setItem('lu_task_pane','0');}catch(_){}
+  _luTpApply();
+  if(typeof toast==='function')toast(on?'Tasks open beside the list':'Tasks open over the list');
+}
+(function(){
+  if(typeof window==='undefined'||window._luTpWired||typeof window.openDrawer!=='function')return;
+  window._luTpWired=true;
+  var origOpen=window.openDrawer;
+  window.openDrawer=function(type,item){
+    // Panel mode: the list stays clickable, so another task could replace edits.
+    if(document.body.classList.contains('lu-tp-on')&&_luTpIsTask()&&typeof _drIsDirty==='function'&&_drIsDirty()){
+      if(type==='task'&&item&&String(item.id)===String(window._luTpId))return;
+      if(!confirm('You have unsaved changes in this task. Discard them?'))return;
+    }
+    var r=origOpen.apply(this,arguments);
+    var d=document.getElementById('drawer-content');
+    if(type==='task'&&item&&d){
+      window._luTpEl=d.firstElementChild;window._luTpId=item.id;
+      try{if(typeof curScreen!=='undefined'&&curScreen==='tasks')_taskKbSelectedId=item.id;}catch(_){}
+    }else{window._luTpEl=null;window._luTpId=null;}
+    _luTpApply();
+    return r;
+  };
+  var origNav=window.nav;
+  if(typeof origNav==='function'){
+    window.nav=function(s){
+      var wasPanel=document.body&&document.body.classList.contains('lu-tp-on');
+      var r=origNav.apply(this,arguments);
+      try{
+        // Leaving Tasks: the panel goes with it, unless it holds unsaved edits
+        // (then it stays, over the new page, so nothing typed is lost).
+        if(wasPanel&&s!=='tasks'&&!(typeof _drIsDirty==='function'&&_drIsDirty())&&typeof closeDrawer==='function')closeDrawer();
+        _luTpApply();
+      }catch(_){}
+      return r;
+    };
+  }
+  var origRender=window.renderCurrentTaskView;
+  if(typeof origRender==='function'){
+    window.renderCurrentTaskView=function(){
+      var r=origRender.apply(this,arguments);
+      try{_luTpMarkRow();_luBulkSync();_luTaskListBig();}catch(_){}
+      return r;
+    };
+  }
+  var ov=document.getElementById('drawer-ov');
+  if(ov&&typeof MutationObserver!=='undefined'){
+    new MutationObserver(function(){_luTpApply();}).observe(ov,{attributes:true,attributeFilter:['class']});
+  }
+  window.addEventListener('resize',function(){if(!window._luTpResizing)_luTpApply();});
+  // J/K (and ↑/↓) move through the list; the panel follows the selection.
+  document.addEventListener('keydown',function(e){
+    if(!document.body.classList.contains('lu-tp-on'))return;
+    if(!/^(j|k|ArrowDown|ArrowUp)$/.test(e.key)||e.metaKey||e.ctrlKey||e.altKey)return;
+    var t=e.target;
+    if(t&&(t.tagName==='INPUT'||t.tagName==='TEXTAREA'||t.tagName==='SELECT'||t.isContentEditable))return;
+    if(t&&t.closest&&t.closest('#drawer-ov'))return;
+    clearTimeout(window._luTpKT);
+    window._luTpKT=setTimeout(function(){
+      var id;try{id=_taskKbSelectedId;}catch(_){return;}
+      if(id==null||String(id)===String(window._luTpId))return;
+      var task=(D.tasks||[]).find(function(x){return String(x.id)===String(id);});
+      if(task)window.openDrawer('task',task);
+    },140);
+  });
+})();
+
+/* ── 2. ask from the command palette ───────────────────────────────────── */
+// A question, a request to the assistant, or anything ending in "?".
+function _luAskLike(q){
+  q=String(q||'').trim();if(!q)return false;
+  if(/\?\s*$/.test(q))return true;
+  var w=q.toLowerCase().split(/\s+/);
+  return w.length>=3&&/^(what|whats|what's|how|why|when|where|who|which|can|could|should|would|will|is|are|am|do|does|did|was|were|explain|summarize|summarise|tell|suggest|recommend|draft|write|plan|prioritize|prioritise|help)$/.test(w[0]);
+}
+function _luPaletteAsk(q){
+  var p=document.getElementById('ai-panel'),opening=p&&!p.classList.contains('show');
+  if(opening&&typeof toggleAIPanel==='function')toggleAIPanel();
+  setTimeout(function(){
+    var inp=document.getElementById('ai-input');if(!inp)return;
+    inp.value=String(q);
+    if(typeof window.sendAIMsg==='function')window.sendAIMsg();
+  },opening?320:0);
+}
+(function(){
+  if(typeof window==='undefined'||window._luAskWired||typeof window.renderCommandPalette!=='function')return;
+  window._luAskWired=true;
+  var orig=window.renderCommandPalette;
+  window.renderCommandPalette=function(q){
+    var raw=String(q==null?'':q),trimmed=raw.trim(),forced=/^\?/.test(trimmed);
+    var query=forced?trimmed.replace(/^\?+\s*/,''):trimmed;
+    var r=orig.call(this,forced?'':raw);
+    try{
+      var list=document.getElementById('cmdp-list');if(!list)return r;
+      if(forced){_cmdpRows=[];list.innerHTML='';}
+      if(!query){
+        if(forced)list.innerHTML='<div class="cmdp-empty">Type your question after the ? and press Enter. The assistant answers in its panel.</div>';
+        return r;
+      }
+      var row={kind:'action',data:{id:'ask-assistant',group:'Assistant',icon:'✨',title:'Ask the assistant: '+query,run:function(){_luPaletteAsk(query);}}};
+      var empty=list.querySelector('.cmdp-empty');if(empty)empty.remove();
+      var top=forced||_luAskLike(query)||!_cmdpRows.length;
+      var html=function(i){
+        return '<div class="cmdp-sec">Ask</div><div class="cmdp-row cmdp-ask" data-i="'+i+'" onclick="_cmdpRun('+i+')">'
+          +'<div class="cmdp-row-icon">✨</div><div class="cmdp-row-body"><div class="cmdp-row-title">Ask the assistant: “'+_shEsc(query)+'”</div>'
+          +'<div class="cmdp-row-meta">Answers in the assistant panel, using your workspace</div></div>'
+          +(top?'<span class="cmdp-row-shortcut">Enter</span>':'')+'</div>';
+      };
+      if(top){
+        _cmdpRows.unshift(row);
+        list.querySelectorAll('.cmdp-row').forEach(function(el){
+          var i=Number(el.getAttribute('data-i'))+1;el.setAttribute('data-i',String(i));el.setAttribute('onclick','_cmdpRun('+i+')');
+        });
+        list.insertAdjacentHTML('afterbegin',html(0));
+      }else{
+        var i=_cmdpRows.length;_cmdpRows.push(row);
+        list.insertAdjacentHTML('beforeend',html(i));
+      }
+      _cmdpIdx=0;if(typeof _cmdpHighlight==='function')_cmdpHighlight();
+    }catch(_){}
+    return r;
+  };
+})();
+
+/* ── 3. floating bulk bar ──────────────────────────────────────────────── */
+function _luBulkOn(){try{return !!_bulkMode;}catch(_){return false;}}
+// Centred under the list, but always inside the page: from the list's left
+// edge to the page's right edge (which is where the task panel starts).
+function _luBulkPlace(){
+  var mn=document.querySelector('#s-tasks .mn');if(!mn||!mn.getClientRects().length)return;
+  var r=mn.getBoundingClientRect(),app=document.querySelector('.app');
+  var right=app?app.getBoundingClientRect().right:window.innerWidth;
+  var room=Math.max(160,Math.round(right-r.left-16));
+  var root=document.documentElement;
+  root.style.setProperty('--lu-bb-max',room+'px');
+  var bar=document.getElementById('bulk-action-bar');
+  var w=bar&&bar.offsetWidth?Math.min(bar.offsetWidth,room):0;
+  var x=r.left+r.width/2;
+  if(w)x=Math.min(Math.max(x,r.left+8+w/2),right-8-w/2);
+  root.style.setProperty('--lu-bb-x',Math.round(x)+'px');
+}
+function _luBulkSync(){
+  if(!document.body)return;
+  var on=_luBulkOn()&&typeof curScreen!=='undefined'&&curScreen==='tasks';
+  document.body.classList.toggle('lu-bulk-on',on);
+  if(on)_luBulkPlace();
+}
+(function(){
+  if(typeof window==='undefined'||window._luBulkWired||typeof window.toggleBulkMode!=='function')return;
+  window._luBulkWired=true;
+  var orig=window.toggleBulkMode;
+  window.toggleBulkMode=function(){var r=orig.apply(this,arguments);try{_luBulkSync();}catch(_){}return r;};
+  window.addEventListener('resize',function(){if(document.body.classList.contains('lu-bulk-on'))_luBulkPlace();});
+})();
+
+/* ── 5. hold a Home tile to preview it (touch) ─────────────────────────── */
+var LU_HOLD_MS=450;
+(function(){
+  if(typeof window==='undefined'||window._luHoldWired||typeof window._heroTilePopShow!=='function')return;
+  window._luHoldWired=true;
+  var origShow=window._heroTilePopShow;
+  // A tap sends mouseenter after the touch; that is not a hover, so no flash
+  // of the preview just before the page changes.
+  window._heroTilePopShow=function(e){
+    if(!(e&&e.__luForce)&&window._luTouchAt&&Date.now()-window._luTouchAt<900)return;
+    return origShow.apply(this,arguments);
+  };
+  // After a touch the browser sends a pretend mousemove, which the -302
+  // "pointer left the tile" check reads as leaving. Ignore it for a moment.
+  var origStale=window._heroTilePopStale;
+  // Home also re-draws its tiles while data arrives: the same tile, a new
+  // element. Follow it instead of treating the tile as gone.
+  if(typeof origStale==='function')window._heroTilePopStale=function(){
+    var a=window._heroPopAnchor;
+    if(a&&!a.isConnected&&typeof curScreen!=='undefined'&&curScreen==='home'){
+      var n=document.querySelector('#s-home .home-hero-tile[data-tile-idx="'+String(a.getAttribute('data-tile-idx')).replace(/[^0-9]/g,'')+'"]');
+      if(n&&n.getClientRects().length){window._heroPopAnchor=a=n;}
+    }
+    if(window._luTouchAt&&Date.now()-window._luTouchAt<1500&&a&&a.isConnected&&a.getClientRects().length)return false;
+    return origStale.apply(this,arguments);
+  };
+  var hold=null;
+  var cancel=function(){if(hold){clearTimeout(hold.timer);hold=null;}};
+  document.addEventListener('touchstart',function(e){
+    window._luTouchAt=Date.now();window._luHoldFired=0;
+    var tile=e.target&&e.target.closest&&e.target.closest('.home-hero-tile');
+    if(!tile||e.touches.length!==1){cancel();return;}
+    var t=e.touches[0],st={tile:tile,x:t.clientX,y:t.clientY,fired:false};
+    cancel();hold=st;
+    st.timer=setTimeout(function(){
+      if(hold!==st)return;
+      st.fired=true;
+      // The lift that follows must not open the page. Chrome may send that
+      // click without a touchend (a long press can end the touch sequence
+      // early), so the click itself is checked against the hold.
+      window._luHoldFired=Date.now();
+      try{origShow.call(tile,{currentTarget:tile,__luForce:true});}catch(_){}
+      try{if(navigator.vibrate)navigator.vibrate(8);}catch(_){}
+    },LU_HOLD_MS);
+  },{capture:true,passive:true});
+  document.addEventListener('touchmove',function(e){
+    if(!hold||!e.touches[0])return;
+    var t=e.touches[0];
+    if(Math.abs(t.clientX-hold.x)>10||Math.abs(t.clientY-hold.y)>10)cancel();
+  },{capture:true,passive:true});
+  document.addEventListener('touchend',function(e){
+    window._luTouchAt=Date.now();
+    if(!hold)return;
+    var fired=hold.fired;cancel();
+    // After a hold the preview stays up; the lift must not also open the page.
+    if(fired&&e.cancelable)e.preventDefault();
+  },{capture:true,passive:false});
+  document.addEventListener('touchcancel',function(){cancel();},true);
+  document.addEventListener('pointerdown',function(e){if(e.pointerType==='mouse')window._luHoldFired=0;},true);
+  document.addEventListener('click',function(e){
+    if(window._luHoldFired&&Date.now()-window._luHoldFired<10000&&e.target&&e.target.closest&&e.target.closest('.home-hero-tile')){
+      window._luHoldFired=0;e.preventDefault();e.stopPropagation();
+    }
+  },true);
+  document.addEventListener('contextmenu',function(e){
+    if(e.target&&e.target.closest&&e.target.closest('.home-hero-tile')&&window._luTouchAt&&Date.now()-window._luTouchAt<1500)e.preventDefault();
+  },true);
+  // Keyboard: a tile reached with Tab shows its preview; leaving it hides it.
+  document.addEventListener('focusin',function(e){
+    var tile=e.target&&e.target.closest&&e.target.closest('.home-hero-tile');
+    if(!tile)return;
+    var kb=true;try{kb=tile.matches(':focus-visible');}catch(_){}
+    if(kb){window._luKbTile=tile;try{origShow.call(tile,{currentTarget:tile,__luForce:true});}catch(_){}}
+  });
+  // Only a tile focused from the keyboard closes its preview on leaving; a tap
+  // also focuses the tile, and Home re-drawing removes it (which blurs it).
+  document.addEventListener('focusout',function(e){
+    var tile=e.target&&e.target.closest&&e.target.closest('.home-hero-tile');
+    if(!tile||window._luKbTile!==tile)return;
+    window._luKbTile=null;
+    if(tile.isConnected&&typeof _heroTilePopHide==='function')_heroTilePopHide();
+  });
+})();
+
+/* ── 6b. long task lists: let the browser skip rows that are off screen ── */
+var LU_TL_BIG=150;
+function _luTaskListBig(){
+  var list=document.getElementById('tasks-list');if(!list)return;
+  var n=list.querySelectorAll('[data-task-id]').length;
+  list.classList.toggle('lu-tl-big',n>LU_TL_BIG);
+}
+
+/* ── 4. pick a look in the setup wizard ────────────────────────────────── */
+function _luWizSetLook(studio){
+  D.prefs=D.prefs||{};D.prefs.studioLook=!!studio;
+  if(typeof save==='function')save('prefs');
+  if(typeof applyPrefs==='function')applyPrefs();
+  if(typeof applyTheme==='function')applyTheme();
+  if(typeof _wizRender==='function')_wizRender();
+}
+function _luWizLookHtml(){
+  var studio=!!(D.prefs&&D.prefs.studioLook===true);
+  var opt=function(on,val,title,blurb){
+    return '<button class="btn '+(on?'btn-p':'btn-s')+'" aria-pressed="'+(on?'true':'false')+'" style="height:auto;flex:1;min-width:150px;padding:10px 12px;text-align:left;display:block;white-space:normal;line-height:1.35"'
+      +_shAct('_luWizSetLook',[val])+'><span style="display:block;font-size:12px;font-weight:600">'+title+'</span><span style="display:block;font-size:11px;opacity:.85;font-weight:400;margin-top:1px">'+blurb+'</span></button>';
+  };
+  return '<div style="margin:0 0 14px"><div style="font-size:12px;font-weight:600;margin-bottom:6px">Pick a look</div>'
+    +'<div style="display:flex;gap:8px;flex-wrap:wrap">'
+    +opt(!studio,false,'Classic','Colour per page and a bright banner on Today.')
+    +opt(studio,true,'Studio','Calm and flat: one accent colour and a quiet menu.')
+    +'</div><div style="font-size:11px;color:var(--t3);margin-top:5px">Change it any time in Settings → Appearance.</div></div>';
+}
+(function(){
+  if(typeof window==='undefined'||window._luWizLookWired||typeof window._wizStepHTML!=='function')return;
+  window._luWizLookWired=true;
+  var orig=window._wizStepHTML;
+  window._wizStepHTML=function(step){
+    var html=orig.apply(this,arguments);
+    try{
+      if(typeof _WIZ_STEPS!=='undefined'&&step===_WIZ_STEPS.length-1){
+        // The ✨ menu is gone (-271): ⌘K now asks questions too (-303).
+        html=html.replace(/<b>Ctrl\/⌘ K<\/b> searches everything; the ✨ menu asks AI about your own notes and tasks, with citations\./,
+          '<b>Ctrl/⌘ K</b> searches everything and answers questions; the ✨ button opens the assistant, which can also act for you.');
+        var at=html.indexOf('<div style="display:flex;gap:8px;flex-wrap:wrap">');
+        if(at>0)html=html.slice(0,at)+_luWizLookHtml()+html.slice(at);
+      }
+    }catch(_){}
+    return html;
+  };
+})();
+
+/* ── CSS ───────────────────────────────────────────────────────────────── */
+(function(){
+  if(typeof document==='undefined'||typeof document.createElement!=='function'||document.getElementById('lu-shell3-css'))return;
+  var st=document.createElement('style');st.id='lu-shell3-css';
+  st.textContent=[
+    // 1. the panel: the page gives up its width, the drawer sits in it
+    'body.lu-tp-on .app{margin-right:var(--lu-tp-w)}',
+    'body.lu-tp-on.ai-dock-on .app{margin-right:var(--lu-tp-r)!important}',
+    'body.lu-tp-on .drawer-overlay.show{left:auto!important;width:var(--lu-tp-w);background:transparent!important}',
+    'body.lu-tp-on .drawer-overlay.show .drawer{width:100%;max-width:none;transition:none;box-shadow:none}',
+    // the panel takes the place of the Tasks page's own right sidebar, so the list keeps its width
+    'body.lu-tp-on #s-tasks>.bg.wr{grid-template-columns:var(--side) minmax(0,1fr)!important}',
+    'body.lu-tp-on #s-tasks>.bg>.rr,body.lu-tp-on #s-tasks>.bg>.notes-resize{display:none!important}',
+    'body.lu-tp-on #help-fab,body.lu-tp-on .ai-bubble,body.lu-tp-on .toast-stack{right:calc(var(--lu-tp-r) + 20px)!important}',
+    '#tasks-list .lu-tp-cur{box-shadow:inset 3px 0 0 var(--ac);background:color-mix(in srgb,var(--ac) 9%,var(--s1))}',
+    '.lu-tp-btn{margin-left:auto;width:28px;height:28px;border-radius:6px;background:var(--s3);border:none;color:var(--t2);cursor:pointer;display:flex;align-items:center;justify-content:center;font-size:14px;flex:none}',
+    '.lu-tp-btn:hover{background:var(--s4);color:var(--t1)}',
+    '.lu-tp-btn+.close{margin-left:6px}',
+    // 2. the ask row
+    '#cmdp-list .cmdp-ask .cmdp-row-icon{color:var(--ach)}',
+    // 3. the bulk bar floats while select mode is on
+    'body.lu-bulk-on #s-tasks #bulk-action-bar{position:fixed!important;left:var(--lu-bb-x,50%)!important;bottom:calc(18px + var(--lu-tab-h,0px))!important;transform:translateX(-50%);z-index:95;margin:0!important;width:max-content;max-width:min(calc(100vw - 24px),var(--lu-bb-max,100vw));overflow-x:auto;flex-wrap:nowrap;border-radius:14px!important;padding:8px 10px!important;gap:6px!important;background:var(--s1)!important;border:1px solid var(--ac)!important;box-shadow:0 12px 34px rgba(0,0,0,.32)}',
+    'body.lu-bulk-on #s-tasks #bulk-action-bar #bulk-count{flex:none!important;margin-right:6px;white-space:nowrap}',
+    'body.lu-bulk-on #s-tasks #bulk-action-bar .btn{height:30px!important;flex:none;white-space:nowrap}',
+    'body.lu-bulk-on #s-tasks #tasks-list{padding-bottom:84px}',
+    'body.lu-kb #s-tasks #bulk-action-bar{display:none!important}',
+    // 5. no callout / text selection while holding a tile
+    '@media (pointer:coarse){.home-hero-tile{-webkit-touch-callout:none;-webkit-user-select:none;user-select:none}}',
+    // 6b. rows off screen are not laid out or painted until scrolled near
+    '#tasks-list.lu-tl-big .tlc,#tasks-list.lu-tl-big .tl-row,#tasks-list.lu-tl-big .cl-task-row{content-visibility:auto;contain-intrinsic-size:auto 60px}',
+  ].join('\n');
+  document.head.appendChild(st);
+})();
+
+/* ── Help ──────────────────────────────────────────────────────────────── */
+(function(){
+  try{
+    if(typeof HC_ARTICLES==='undefined'||!Array.isArray(HC_ARTICLES)||HC_ARTICLES.some(function(a){return a.slug==='task-panel-and-ask';}))return;
+    HC_ARTICLES.push({id:79,slug:'task-panel-and-ask',catId:13,title:'Task panel, asking from ⌘K, and other shortcuts',
+      summary:'Open tasks beside the list, ask questions from the command palette, keep selection actions in reach, and preview Home tiles on a phone.',
+      tags:['task','panel','side','drawer','beside','j','k','keyboard','command palette','ctrl k','ask','question','assistant','bulk','select','studio','look','preview','hold','tile'],
+      body:[
+        '## Tasks open beside the list',
+        '',
+        'On a wide window, opening a task on the Tasks page shows it in a panel on the right. The list stays where it is and you can still click it.',
+        '',
+        '- Click another task to show it in the panel.',
+        '- Press **J** or **K** (or the arrow keys) to move through the list; the panel follows.',
+        '- If you have typed something you have not saved, LevelUp asks before showing another task.',
+        '- **⇤** in the panel header switches back to the drawer that floats over the list (**⇥** brings the panel back). This is remembered on each device.',
+        '',
+        'On a narrower window, or with the assistant docked and too little room left, tasks open over the list as before.',
+        '',
+        '## Ask from the command palette',
+        '',
+        'Press **Ctrl/⌘ K** and type a question, such as “what is overdue this week?”. The first row is **Ask the assistant**: press Enter and the answer appears in the assistant panel. Start with **?** to ask anything, even if it looks like a page name. For any other text, the ask row is at the bottom of the list.',
+        '',
+        '## Selection actions stay in reach',
+        '',
+        'When you turn on **Select** on the Tasks page, the actions (Done, Someday, Move, Cluster, Delete) float at the bottom of the page, so they are there however far you scroll.',
+        '',
+        '## Previews on a phone or tablet',
+        '',
+        'On Today, press and hold one of the number tiles to see what is behind it. A normal tap still opens the page. With a keyboard, moving to a tile with Tab shows its preview.',
+        '',
+        '## Classic or Studio',
+        '',
+        'The first-time setup now lets you pick a look. **Studio** is calmer: one accent colour, flat panels and a quiet menu. Switch any time in **Settings → Appearance**.'
+      ].join('\n')});
+  }catch(_){}
+})();

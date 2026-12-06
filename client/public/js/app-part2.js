@@ -5493,7 +5493,7 @@ function faUpdateNoteType(val){
   const dec=document.getElementById('fa-note-decision');
   const meet=document.getElementById('fa-note-meeting');
   if(dec)dec.style.display=val==='Decision'?'':'none';
-  if(meet)meet.style.display=val==='Meeting Notes'?'':'none';
+  if(meet)meet.style.display=_noteTypeCanon(val)==='Meeting'?'':'none';
 }
 
 // Habit cadence conditional
@@ -5668,7 +5668,7 @@ function renderFANote(){
       <span class="err" id="fa-title-err">Title is required</span>
     </div>
     <div class="fa-row c2">
-      <div class="fa-field"><label>Note Type</label><select class="fa-inp" id="fa-notetype" onchange="faUpdateNoteType(this.value)"><option>Note</option><option>Decision</option><option>Meeting Notes</option><option>Reading Highlight</option><option>Web Clip</option></select></div>
+      <div class="fa-field"><label>Note Type</label><select class="fa-inp" id="fa-notetype" onchange="faUpdateNoteType(this.value)">${_noteTypeOptions('Note')}</select></div>
       <div class="fa-field"><label>PARA</label><select class="fa-inp" id="fa-para"><option>Project</option><option>Area</option><option>Resource</option><option>Archive</option></select></div>
     </div>
     <div class="fa-row c2">
@@ -6122,7 +6122,7 @@ function doFASave(addAnother){
         toast('📬 Task assigned to '+assignee);
       }
     } else if(_faType==='note'){
-      const noteType=document.getElementById('fa-notetype')?.value||'Note';
+      const noteType=_noteTypeCanon(document.getElementById('fa-notetype')?.value)||'Note';
       const n={
         id:nextId(D.notes),title,
         noteType,para:document.getElementById('fa-para')?.value||'Resource',
@@ -6142,7 +6142,7 @@ function doFASave(addAnother){
       if(noteType==='Decision'){
         n.decision={context:document.getElementById('fa-dec-context')?.value||'',choice:document.getElementById('fa-dec-choice')?.value||'',rationale:document.getElementById('fa-dec-rationale')?.value||'',expectedOutcome:document.getElementById('fa-dec-outcome')?.value||'',reviewDate:document.getElementById('fa-dec-review')?.value||'',actualOutcome:document.getElementById('fa-dec-actual')?.value||'',alternatives:_faDecisionAlts};
       }
-      if(noteType==='Meeting Notes'){
+      if(noteType==='Meeting'){
         n.meeting={datetime:document.getElementById('fa-meet-dt')?.value||'',attendees:document.getElementById('fa-meet-attendees')?.value||'',actionItems:_faMeetingActions};
         // Save action items as tasks
         _faMeetingActions.filter(a=>a.title.trim()).forEach(a=>{
@@ -7253,7 +7253,7 @@ function renderContacts(){
       <button class="btn btn-s" style="height:30px;font-size:11px" onclick="exportContactsCSV()">📤 Export CSV</button>
       <button class="btn btn-s" style="height:30px;font-size:11px;color:var(--ach)" onclick="aiContactHealth()" title="AI: Relationship health scores">❤ Health</button>
       <button class="btn btn-s" style="height:30px;font-size:11px;color:var(--purp)" onclick="aiContactDuplicates()" title="AI: Detect duplicate contacts">🔍 Dupes</button>
-      <button class="btn btn-p" style="height:30px;font-size:11px;${!hasKey?'opacity:.5;cursor:not-allowed':''}"
+      <button class="btn btn-p" style="height:30px;font-size:11px;${!hasKey?'opacity:.5;cursor:not-allowed':''}"${!hasKey?' aria-disabled="true" title="Add your Clodura API key in Settings → Integrations first"':''}
         onclick="${hasKey?'enrichAllContacts()':"toast('⚠️ Add your Clodura API key in Settings → Integrations first')"}">
         🔍 Enrich All via Clodura
       </button>
@@ -8131,7 +8131,7 @@ function _onenoteMergePage(p,markdown){
     body:markdown,bodyHtml:'',
     tags:['onenote'].concat(secTag?[secTag.toLowerCase().replace(/\s+/g,'-')]:[]).concat(isMeeting?['meeting']:[]),
     source:'OneNote',
-    noteType:isMeeting?'Meeting Notes':'',
+    noteType:isMeeting?'Meeting':'',
     para:'Resource',
     updated:new Date().toISOString(),starred:false,
     onenotePageId:p.id,

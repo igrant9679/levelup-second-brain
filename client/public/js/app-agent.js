@@ -555,13 +555,13 @@ var LU_AGENT_TOOLS=[
       return {ok:true,summary:'Updated program "'+pg.name+'" ('+pg.projectIds.length+' projects)',ref:{type:'program',id:pg.id},undo:undo};}},
 
   // ── notes ───────────────────────────────────────────────────────────────
-  {name:'create_note',kind:'write',sig:'create_note{title,body(markdown),tags?[],noteType?(Note|Meeting Notes|Decision|Reference),projects?[],tasks?[]}',desc:'Create a note. Body is Markdown; [[Title]] makes wiki-links.',
+  {name:'create_note',kind:'write',sig:'create_note{title,body(markdown),tags?[],noteType?(Note|Meeting|Decision|Idea|Project|Reference),projects?[],tasks?[]}',desc:'Create a note. Body is Markdown; [[Title]] makes wiki-links.',
     describe:function(a){return 'Create note "'+_agentStr(a.title,60)+'"'+(a.body?' ('+String(a.body).length+' chars)':'');},
     run:function(a){if(!a.title)return {ok:false,error:'A note needs a title.'};var body=String(a.body||'');var html='';try{html=typeof renderMd==='function'?renderMd(body):'';}catch(_){}
       var projIds=[],taskIds=[];
       for(var i=0;i<_agentArr(a.projects).length;i++){var pr=_agentFind(D.projects||[],_agentArr(a.projects)[i],'name');if(pr.item)projIds.push(pr.item.id);}
       for(var j=0;j<_agentArr(a.tasks).length;j++){var tr=_agentFind(D.tasks||[],_agentArr(a.tasks)[j],'title');if(tr.item)taskIds.push(tr.item.id);}
-      var n={id:nextId(D.notes),title:_agentStr(a.title,300),body:body,bodyHtml:html,noteType:a.noteType||'Note',para:'Resource',source:'AI Assistant',sourceUrl:'',readingStatus:'Inbox',favorite:false,tags:_agentArr(a.tags),scope:{personal:false,business:false},updated:new Date().toISOString(),starred:false,linkedTaskIds:taskIds,linkedProjectIds:projIds,createdBy:_agentUser(),createdAt:new Date().toISOString()};
+      var n={id:nextId(D.notes),title:_agentStr(a.title,300),body:body,bodyHtml:html,noteType:(typeof _noteTypeCanon==='function'?_noteTypeCanon(a.noteType):a.noteType)||'Note',para:'Resource',source:'AI Assistant',sourceUrl:'',readingStatus:'Inbox',favorite:false,tags:_agentArr(a.tags),scope:{personal:false,business:false},updated:new Date().toISOString(),starred:false,linkedTaskIds:taskIds,linkedProjectIds:projIds,createdBy:_agentUser(),createdAt:new Date().toISOString()};
       if(html&&typeof _noteSetHtml==='function')_noteSetHtml(n,html); // one body (-240): body follows bodyHtml
       D.notes.push(n);save('notes');try{applyBidirectionalLinks('note',n.id);}catch(_){}
       var undo=_agentPushUndo('create note "'+n.title+'"',function(){_agentRemoveById(D.notes,n.id);save('notes');});
