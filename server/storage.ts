@@ -553,6 +553,79 @@ export async function storagePutPrivate(
   throw new Error("Private storage needs S3 or Google Drive to be configured.");
 }
 
+/**
+ * The nightly backups in private storage (build -304), for the retention
+ * cleanup. Lists the SAME store storagePutPrivate writes to (S3 first, else
+ * Drive), only files whose name starts with "levelup-" and ends in ".lubk".
+ */
+export type PrivateBackupFile = { provider: "drive" | "s3"; id: string; name: string; createdAt: string | null };
+export async function listPrivateBackups(): Promise<PrivateBackupFile[]> {
+  const out: PrivateBackupFile[] = [];
+  if (hasS3Config()) {
+    const { ListObjectsV2Command } = await import("@aws-sdk/client-s3");
+    let token: string | undefined;
+    for (let page = 0; page < 50; page++) {
+      const r: any = await getS3Client().send(new ListObjectsV2Command({ Bucket: ENV.s3Bucket, Prefix: "backups/", ContinuationToken: token }));
+      for (const o of r.Contents || []) {
+        const key = String(o.Key || "");
+        const name = key.split("/").pop() || "";
+        if (key.startsWith("backups/") && name.startsWith("levelup-") && name.endsWith(".lubk")) out.push({ provider: "s3", id: key, name, createdAt: o.LastModified ? new Date(o.LastModified).toISOString() : null });
+      }
+      if (!r.IsTruncated || !r.NextContinuationToken) break;
+      token = r.NextContinuationToken;
+    }
+    return out;
+  }
+  if (hasDriveConfig()) {
+    const token = await getDriveAccessToken();
+    const q = `'${ENV.googleDriveFolderId.replace(/'/g, "")}' in parents and name contains 'levelup-' and trashed = false`;
+    let pageToken = "";
+    for (let page = 0; page < 50; page++) {
+      const u = new URL("https://www.googleapis.com/drive/v3/files");
+      u.searchParams.set("q", q);
+      u.searchParams.set("fields", "nextPageToken,files(id,name,createdTime)");
+      u.searchParams.set("pageSize", "1000");
+      if (pageToken) u.searchParams.set("pageToken", pageToken);
+      const r = await fetch(u, { headers: { Authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(30_000) });
+      if (!r.ok) throw new Error(`Drive list failed (${r.status}): ${(await r.text().catch(() => "")).slice(0, 200)}`);
+      const j = (await r.json()) as { nextPageToken?: string; files?: { id: string; name: string; createdTime?: string }[] };
+      for (const f of j.files || []) {
+        if (f.id && f.name && f.name.startsWith("levelup-") && f.name.endsWith(".lubk")) out.push({ provider: "drive", id: f.id, name: f.name, createdAt: f.createdTime || null });
+      }
+      if (!j.nextPageToken) break;
+      pageToken = j.nextPageToken;
+    }
+    return out;
+  }
+  return out;
+}
+
+/**
+ * Remove an old backup. On Google Drive it goes to the Drive TRASH (Google
+ * keeps it there about 30 days, so a mistake can be undone); on S3 the object
+ * is deleted (turn on bucket versioning if you want the same safety there).
+ */
+export async function removePrivateBackup(f: PrivateBackupFile): Promise<boolean> {
+  if (f.provider === "drive") {
+    if (!hasDriveConfig()) return false;
+    const token = await getDriveAccessToken();
+    const r = await fetch(`https://www.googleapis.com/drive/v3/files/${encodeURIComponent(f.id)}?fields=id`, {
+      method: "PATCH",
+      headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+      body: JSON.stringify({ trashed: true }),
+      signal: AbortSignal.timeout(30_000),
+    });
+    return r.ok || r.status === 404;
+  }
+  if (f.provider === "s3") {
+    if (!hasS3Config() || !f.id.startsWith("backups/")) return false;
+    const { DeleteObjectCommand } = await import("@aws-sdk/client-s3");
+    await getS3Client().send(new DeleteObjectCommand({ Bucket: ENV.s3Bucket, Key: f.id }));
+    return true;
+  }
+  return false;
+}
+
 export type StoredFile =
   | { kind: "stream"; body: NodeJS.ReadableStream; length?: number }
   | { kind: "redirect"; url: string }

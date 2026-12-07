@@ -973,7 +973,7 @@ function renderSettingsHTML(){
         <button class="btn btn-s" style="height:26px;font-size:11px" onclick="_loadBackupStatus()">↻ Status</button>
       </div>
     </div>
-    <p style="font-size:11px;color:var(--t3);margin-bottom:8px">Every night (about 3–4 am Eastern) LevelUp saves an encrypted copy of the whole database to private storage and checks that it reads back correctly. Passwords, tokens and API keys are left out of backups, so after a restore you reconnect integrations and sign in with “Forgot password”.</p>
+    <p style="font-size:11px;color:var(--t3);margin-bottom:8px">Every night (about 3–4 am Eastern) LevelUp saves an encrypted copy of the whole database to private storage and checks that it reads back correctly. Passwords, tokens and API keys are left out of backups, so after a restore you reconnect integrations and sign in with “Forgot password”. Kept: the backups from the last 30 days, plus the first backup of each of the last 12 months; older ones are moved to the storage’s trash after each new backup.</p>
     <div id="backup-status" style="font-size:11px;color:var(--t3)">Click “Status” to see the last backup.</div>
   </div>
   <!-- Health & audit (owner only; build -233) -->
@@ -10058,15 +10058,25 @@ function _backupStatusHtml(b){
   const key=b.keySource==='JWT_SECRET'?'<div style="margin-top:6px;color:var(--amber,#b45309)">⚠ Encrypted with the sign-in secret (JWT_SECRET). Set a separate <b>BACKUP_KEY</b> on Railway and keep a copy of it somewhere safe — if JWT_SECRET is ever changed, backups made with it can no longer be opened.</div>':(b.keySource?'<div style="margin-top:6px;color:var(--t3)">Key: BACKUP_KEY'+(b.keyId?' · id '+esc(b.keyId):'')+'</div>':'');
   return '<span style="color:var(--ok)">✓ Verified</span> · '+esc(when)+' · '+(b.tables||0)+' tables, '+(b.rows||0).toLocaleString()+' rows, '+((b.bytes||0)/1048576).toFixed(1)+' MB encrypted · saved to '+(b.provider==='drive'?'Google Drive':esc(b.provider||'storage'))+' (private)'+key;
 }
+// -304: the retention cleanup that runs after each verified backup.
+function _backupPruneHtml(p){
+  if(!p)return '<div style="margin-top:6px">Old-backup cleanup: not run yet (it runs after the next verified backup).</div>';
+  const when=_pd(p.at).toLocaleString();
+  if(p.error)return '<div style="margin-top:6px;color:var(--red)">✗ Old-backup cleanup failed · '+esc(when)+' · '+esc(p.error)+'</div>';
+  let t='Old-backup cleanup · '+esc(when)+' · '+(p.kept||0)+' backups kept'+(p.oldestKept?' (oldest '+esc(p.oldestKept)+')':'')+' · '+(p.removed||0)+' moved to trash';
+  if(p.failed)t+=' · <span style="color:var(--red)">'+p.failed+' could not be removed</span>';
+  if(p.left)t+=' · '+p.left+' more next time';
+  return '<div style="margin-top:6px">'+t+'</div>';
+}
 async function _loadBackupStatus(){
   const el=document.getElementById('backup-status');if(el)el.textContent='Checking…';
-  try{const r=await _trpc('appData.backupStatus',undefined,'query');if(el)el.innerHTML=r&&r.ok?_backupStatusHtml(r.last):esc((r&&r.error)||'Owner only');}
+  try{const r=await _trpc('appData.backupStatus',undefined,'query');if(el)el.innerHTML=r&&r.ok?_backupStatusHtml(r.last)+_backupPruneHtml(r.prune):esc((r&&r.error)||'Owner only');}
   catch(e){if(el)el.textContent='Could not load: '+String(e&&e.message||e).slice(0,120);}
 }
 async function _runBackupNow(){
   const btn=document.getElementById('btn-backup-now');if(btn){btn.disabled=true;btn.textContent='⏳ Backing up…';}
   const el=document.getElementById('backup-status');
-  try{const r=await _trpc('appData.runBackupNow',undefined,'mutation');if(el)el.innerHTML=_backupStatusHtml(r&&r.last);
+  try{const r=await _trpc('appData.runBackupNow',undefined,'mutation');if(el)el.innerHTML=_backupStatusHtml(r&&r.last);if(r&&r.ok)setTimeout(_loadBackupStatus,300);
     toast(r&&r.ok?{type:'success',title:'🗄 Backup saved and verified',duration:5000}:{type:'error',title:'Backup failed',msg:String((r&&r.error)||'').slice(0,140)});}
   catch(e){toast({type:'error',title:'Backup failed',msg:String(e&&e.message||e).slice(0,140)});}
   if(btn){btn.disabled=false;btn.textContent='⟳ Back up now';}

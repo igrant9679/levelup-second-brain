@@ -484,7 +484,7 @@ export function privacyHtml(d: PageData): string {
 <li>Your content stays for as long as your workspace exists. When a workspace is closed, it is deleted for good 30 days later.</li>
 <li>Deleted notes stay in the Trash for 30 days.</li>
 <li>Email and task logs are deleted after 90 days (the operator can shorten this).</li>
-<li>Nightly backups are encrypted and kept for ${filled("", "backup retention period")}. Something you delete can stay in a backup until that backup is deleted.</li>
+<li>Nightly backups are encrypted. We keep the backups from the last 30 days, plus one backup from each of the last 12 months, so a backup is deleted after a year at most. Something you delete can stay in a backup until that backup is deleted.</li>
 </ul>
 
 <h2>7. Security</h2>

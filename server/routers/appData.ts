@@ -1111,7 +1111,15 @@ export const appDataRouter = router({
   backupStatus: adminProcedure.query(async ({ ctx }) => {
     if (!(await (await import('../_core/workspace')).isOperator(ctx.user as any))) return { ok: false as const, error: 'Platform operator only.' };
     const { backupStatus } = await import('../_core/backup');
-    return { ok: true as const, last: await backupStatus() };
+    const { lastPrune, KEEP_DAILY, KEEP_MONTHLY } = await import('../_core/backupRetention');
+    return { ok: true as const, last: await backupStatus(), prune: await lastPrune(), policy: { daily: KEEP_DAILY, monthly: KEEP_MONTHLY } };
+  }),
+
+  /** -304: what the retention rule would keep / remove right now (operator; changes nothing). */
+  backupRetentionPreview: adminProcedure.query(async ({ ctx }) => {
+    if (!(await (await import('../_core/workspace')).isOperator(ctx.user as any))) return { ok: false as const, error: 'Platform operator only.' };
+    const { pruneBackups } = await import('../_core/backupRetention');
+    return { ok: true as const, preview: await pruneBackups({ dryRun: true }) };
   }),
 
   /** Run an encrypted, verified backup to private storage now (owner only). */

@@ -162,6 +162,12 @@ export async function runBackup(reason: "nightly" | "manual"): Promise<BackupRes
     _running = false;
   }
   try { await setSystemSetting("lastBackup", JSON.stringify(result)); } catch { /* status only */ }
+  // -304: once a new backup is saved AND verified, remove the ones older than
+  // the retention rule (backupRetention.ts). Never after a failed backup.
+  if (result.ok) {
+    try { const { pruneBackups } = await import("./backupRetention"); await pruneBackups(); }
+    catch (e) { console.error("[backup] retention cleanup failed:", e); }
+  }
   return result;
 }
 

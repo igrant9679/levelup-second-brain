@@ -136,7 +136,8 @@ describe("Terms and Privacy drafts", () => {
       expect(html).toContain("Draft.");
     }
     expect(termsHtml(data())).toContain("[your legal business name]");
-    expect(privacyHtml(data())).toContain("[backup retention period]");
+    expect(privacyHtml(data())).not.toContain("[backup retention period]");   // -304: filled in
+    expect(privacyHtml(data())).toContain("plus one backup from each of the last 12 months");
   });
   it("fill in the operator's details, escaped, and drop the notice once reviewed", () => {
     const d = data({ cfg: { legalName: "Acme & Co", legalContact: "help@acme.test", legalLaw: "the State of New York", legalReviewed: true, graceDays: 5 } });
@@ -149,7 +150,8 @@ describe("Terms and Privacy drafts", () => {
     expect(t).not.toContain("[your legal business name]");
     const p = privacyHtml(d);
     expect(p).not.toContain("Draft.");
-    expect(p).toContain("[backup retention period]");   // not a config value: stays until the text is edited
+    expect(p).not.toContain("[backup retention period]");
+    expect(p).not.toContain('<mark class="ph">');   // nothing left to fill in
   });
 });
 
