@@ -4,7 +4,7 @@
  */
 import { describe, it, expect, afterEach } from "vitest";
 
-const KEYS = ["MAIL_PROVIDER", "MAIL_SMTP_HOST", "MAIL_SMTP_USER", "MAIL_SMTP_PASS", "MAIL_FROM", "STRIPE_SECRET_KEY", "STRIPE_WEBHOOK_SECRET", "SECRETS_KEY", "BACKUP_KEY", "JWT_SECRET", "ALLOW_SIGNUP", "MS_TENANT_ID", "DATABASE_URL"];
+const KEYS = ["MAIL_PROVIDER", "MAIL_SMTP_HOST", "MAIL_SMTP_USER", "MAIL_SMTP_PASS", "MAIL_FROM", "STRIPE_SECRET_KEY", "STRIPE_WEBHOOK_SECRET", "SECRETS_KEY", "BACKUP_KEY", "JWT_SECRET", "ALLOW_SIGNUP", "MS_TENANT_ID", "DATABASE_URL", "MEMBERSHIP_API_SECRET"];
 const saved: Record<string, string | undefined> = {};
 for (const k of KEYS) saved[k] = process.env[k];
 afterEach(() => { for (const k of KEYS) { if (saved[k] === undefined) delete process.env[k]; else process.env[k] = saved[k]; } });
@@ -56,6 +56,28 @@ describe("launch checklist", { timeout: 30_000 }, () => {
     expect(r.required).toEqual({ done: 3, total: 4 });
     const flat = JSON.stringify(r);
     for (const s of ["smtp-pass-SECRET-123", "SECRETSTRIPE", "SECRETHOOK", "SECRETSKEY", "BACKUPKEY", "JWTSECRET"]) expect(flat).not.toContain(s);
+  });
+
+  it("-309: the website path has its own items, kept out of the self-serve totals, never showing the secret", async () => {
+    clear();
+    const { launchChecklist } = await import("./_core/launchReadiness");
+    let r = await launchChecklist();
+    let byId = Object.fromEntries(r.items.map((i) => [i.id, i]));
+    expect(byId.membershipSecret).toMatchObject({ group: "website", required: false, status: "todo" });
+    expect(byId.membershipSecret.fix).toContain("wp-config.php");
+    expect(byId.membershipUrl).toMatchObject({ group: "website", status: "ok" });   // the default config carries meyousocial.com's address
+    expect(byId.membershipSeen).toMatchObject({ group: "website", status: "info" });
+    expect(r.website).toEqual({ done: 1, total: 2, ready: false });
+    expect(r.required.total).toBe(4);
+    process.env.MEMBERSHIP_API_SECRET = "short";
+    r = await launchChecklist(); byId = Object.fromEntries(r.items.map((i) => [i.id, i]));
+    expect(byId.membershipSecret.status).toBe("warn");
+    process.env.MEMBERSHIP_API_SECRET = "m".repeat(40) + "MEMBERSECRET";
+    r = await launchChecklist(); byId = Object.fromEntries(r.items.map((i) => [i.id, i]));
+    expect(byId.membershipSecret.status).toBe("ok");
+    expect(byId.membershipSeen.status).toBe("warn");          // set, but the website has not called yet
+    expect(r.website).toEqual({ done: 2, total: 3, ready: false });
+    expect(JSON.stringify(r)).not.toContain("MEMBERSECRET");
   });
 
   it("only the steps LevelUp can't check can be ticked", async () => {

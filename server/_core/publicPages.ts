@@ -29,7 +29,7 @@
 import type { Express, Request, Response, NextFunction } from "express";
 import type { BillingConfig } from "./plans";
 
-export const LEGAL_UPDATED = "19 November 2026";
+export const LEGAL_UPDATED = "7 December 2026";
 
 export type PublicPrice = { amount: number; currency: string; interval: string } | null;
 export type PublicPlan = {
@@ -368,6 +368,8 @@ export function termsHtml(d: PageData): string {
   const name = filled(cfg.legalName, "your legal business name");
   const contact = cfg.legalContact ? `<a href="mailto:${esc(cfg.legalContact)}">${esc(cfg.legalContact)}</a>` : filled("", "contact email address");
   const law = filled(cfg.legalLaw, "country / state whose law applies");
+  const site = joinSite(cfg);
+  const siteLink = `<a href="${esc(site.url)}">${esc(site.name)}</a>`;
   const s = `
 <h2>1. This agreement</h2>
 <p>These terms are an agreement between you and ${name} ("we", "us") for your use of LevelUp at ${esc(origin)} (the "service"). By creating a workspace, accepting an invitation or using the service, you agree to them. If you use LevelUp for an organisation, you agree to them on its behalf and confirm that you may do so.</p>
@@ -380,10 +382,13 @@ export function termsHtml(d: PageData): string {
 <li>You must be at least 16 years old to use the service.</li>
 </ul>
 
-<h2>3. Free trial</h2>
+<h2>3. Memberships from our website</h2>
+<p>You can join LevelUp through our membership website, ${siteLink}. A membership bought there is billed, renewed and cancelled on that website, under its own terms. In LevelUp it sets your workspace's plan and how many people it can have. If the membership stops being active, the workspace is paused: its owner can still open and download everything, nothing is deleted, and it comes back as soon as the membership is active again. Sections 4 to 6 below apply to workspaces paid for directly in LevelUp.</p>
+
+<h2>4. Free trial</h2>
 <p>A new workspace may start with a free trial${cfg.trialDays > 0 ? ` of ${cfg.trialDays} days` : ""}. You don't need a card to start one, and each person gets one free trial. When the trial ends without a plan, the workspace is locked, not deleted: the owner can still choose a plan, download its data or close it. During a trial, daily allowances for AI requests and emails may be lower than on a paid plan.</p>
 
-<h2>4. Plans, payment and renewal</h2>
+<h2>5. Plans, payment and renewal</h2>
 <ul>
 <li>Paid plans are billed in advance, monthly or yearly, through our payment processor Stripe. We never see or store your full card number.</li>
 <li>A subscription renews automatically at the end of each period until it is cancelled. On a per-person plan, the charge follows the number of people in the workspace.</li>
@@ -393,13 +398,13 @@ export function termsHtml(d: PageData): string {
 <li>We may change our prices. If we do, we will tell the workspace owner at least 30 days before the new price applies to them, and it will only apply from their next renewal.</li>
 </ul>
 
-<h2>5. Cancelling and refunds</h2>
-<p>The owner can cancel at any time in Workspace settings → Plan &amp; billing. The workspace stays usable until the end of the period already paid for. We don't refund unused parts of a period, except where the law requires us to.</p>
+<h2>6. Cancelling and refunds</h2>
+<p>The owner can cancel at any time in Workspace settings → Plan &amp; billing (a membership from our website is cancelled on the website). The workspace stays usable until the end of the period already paid for. We don't refund unused parts of a period, except where the law requires us to.</p>
 
-<h2>6. Your content</h2>
+<h2>7. Your content</h2>
 <p>You keep all rights to what you put into LevelUp. You give us permission to store, copy, transmit and process it only as far as we need to run the service for you. That includes making backups and, when you use an AI feature, sending the text the request needs to the AI provider in use. We don't sell your content or use it to train AI models. You are responsible for having the right to the content you add and to share it with the people you share it with.</p>
 
-<h2>7. Acceptable use</h2>
+<h2>8. Acceptable use</h2>
 <p>You must not:</p>
 <ul>
 <li>break the law, or store or send content that is unlawful, infringes someone else's rights, or is meant to harass or harm;</li>
@@ -409,28 +414,29 @@ export function termsHtml(d: PageData): string {
 <li>resell the service or copy it to build a competing product without our written permission.</li>
 </ul>
 
-<h2>8. AI features</h2>
+<h2>9. AI features</h2>
 <p>AI answers and suggestions can be wrong or incomplete. Check them before you rely on them. The assistant only changes your data in the ways the workspace allows, and you are responsible for the actions you approve.</p>
+<p>A workspace that has no AI key of its own uses ours, within a daily allowance and possibly a monthly one. When an allowance is used up, AI on our key may pause until the allowance resets; the rest of LevelUp keeps working. If you add your own AI provider key, that provider bills you directly under its own terms.</p>
 
-<h2>9. Services you connect</h2>
+<h2>10. Services you connect</h2>
 <p>You can connect other services, such as Microsoft 365, Google, a mailbox, your own file storage or bank data through SimpleFIN. Your use of those services is governed by their own terms. We aren't responsible for whether they are available or for what they do with your data.</p>
 
-<h2>10. The service and changes to it</h2>
+<h2>11. The service and changes to it</h2>
 <p>We work to keep LevelUp available and your data safe, but we don't promise the service will always be available or free of errors. We may add, change or remove features. If a change takes away something important that you pay for, we will tell you before it happens.</p>
 
-<h2>11. Suspension and closing</h2>
+<h2>12. Suspension and closing</h2>
 <p>We may suspend or close a workspace that breaks these terms, isn't paid for, or puts the service or other customers at risk. Where we reasonably can, we will warn you first. The owner can close the workspace at any time. A closed workspace and everything in it is deleted for good 30 days after closing. Download anything you want to keep before then.</p>
 
-<h2>12. Warranties and liability</h2>
+<h2>13. Warranties and liability</h2>
 <p>As far as the law allows, the service is provided "as is", without warranties of any kind. As far as the law allows, we are not liable for indirect or consequential losses, such as lost profits or lost data. Our total liability for any claim is limited to what you paid us for the service in the 12 months before the claim. Nothing in these terms limits liability that cannot be limited by law, or takes away rights you have as a consumer.</p>
 
-<h2>13. Changes to these terms</h2>
+<h2>14. Changes to these terms</h2>
 <p>We may update these terms. If a change is significant, we will tell workspace owners by email or in the app at least 30 days before it takes effect. If you keep using the service after that, you accept the new terms.</p>
 
-<h2>14. Governing law</h2>
+<h2>15. Governing law</h2>
 <p>These terms are governed by the laws of ${law}, except where the law of the country you live in says otherwise.</p>
 
-<h2>15. Contact</h2>
+<h2>16. Contact</h2>
 <p>For questions about these terms, contact ${name} at ${contact}.</p>`;
   return legalShell("terms", d, s);
 }
@@ -440,6 +446,7 @@ export function privacyHtml(d: PageData): string {
   const { cfg } = d;
   const name = filled(cfg.legalName, "your legal business name");
   const contact = cfg.legalContact ? `<a href="mailto:${esc(cfg.legalContact)}">${esc(cfg.legalContact)}</a>` : filled("", "contact email address");
+  const site = joinSite(cfg);
   const s = `
 <p>This policy explains what LevelUp collects, why, who else handles it, and the choices you have.</p>
 
@@ -451,9 +458,10 @@ export function privacyHtml(d: PageData): string {
 <li><b>Your account:</b> your name, email address, workspace name and role. Your password is stored only as a one-way hash, so we can't read it.</li>
 <li><b>What you put in:</b> tasks, notes, projects, calendar entries, journal entries, goals, habits, budget and money records, comments, and files you upload.</li>
 <li><b>Connected accounts:</b> when you connect Microsoft 365, Google, a mailbox, bank data through SimpleFIN, or your own file storage, we store the access tokens or passwords needed (encrypted) and the data those services send back, such as calendar events, mail or transactions, as far as the features you use need it.</li>
+<li><b>Membership:</b> if you join through our membership website (${esc(site.name)}), it tells us your name, email address, the workspace name you chose, your membership plan, its status and how many people your workspace can have — nothing about your payment.</li>
 <li><b>Billing:</b> your plan, its status, invoices, and the customer and subscription identifiers Stripe gives us. Stripe handles your card details. We never see or store your full card number.</li>
 <li><b>Security and running the service:</b> sign-in attempts and IP addresses (to block password guessing), a record of administrative actions, a log of the emails the service sends, error reports, and, if you turn notifications on, your browser's push subscription.</li>
-<li><b>AI use:</b> how many AI requests each person makes per day, with the AI model used, how much text was sent and received (counted in tokens) and what it cost — never the text itself. Your workspace's owner and admins can see the monthly total.</li>
+<li><b>AI use:</b> how many AI requests each person makes per day, with the AI model used, how much text was sent and received (counted in tokens) and what it cost — never the text itself. Your workspace's owner and admins can see these totals, including each member's.</li>
 </ul>
 <p>We don't use advertising or analytics trackers.</p>
 
@@ -473,7 +481,8 @@ export function privacyHtml(d: PageData): string {
 <ul>
 <li><b>Hosting:</b> Railway runs our servers and database. Uploaded files are kept in LevelUp's cloud file storage, or in your own S3 bucket or Google Drive if your workspace connects one.</li>
 <li><b>AI providers</b> (OpenAI, Anthropic, Google, or OpenRouter — which passes the request on to the maker of the model chosen — depending on the workspace's settings): only when you use an AI feature, and only the text that request needs, such as your question and the notes or tasks it's about.</li>
-<li><b>Stripe</b> for payments.</li>
+<li><b>Stripe</b> for payments made directly in LevelUp.</li>
+<li><b>Our membership website</b> (${esc(site.name)}), if you join there: it handles your membership and its payment, and sends us the details listed in section 2.</li>
 <li><b>Email delivery:</b> the mail service that sends LevelUp's emails, or your own mailbox if you connect one.</li>
 <li><b>Services you connect</b> yourself, such as Microsoft, Google and SimpleFIN.</li>
 <li><b>Browser push services</b> (from Apple, Google or Mozilla) carry notification text to your device if you turn notifications on.</li>

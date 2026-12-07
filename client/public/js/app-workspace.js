@@ -602,10 +602,15 @@ async function wsConsoleClose(id){
 // ─── Launch checklist (build -289) ──────────────────────────────────────────
 // billing.opReadiness: what is still to do before strangers can sign up. Never carries a secret.
 var _wsLaunch=null;
-var _WS_LAUNCH_GROUPS=[['signup','What sign-up needs'],['safety','Keeping it safe'],['signin','Customers connecting Google and Microsoft'],['manual','Check yourself']];
+var _WS_LAUNCH_GROUPS=[['website','Sign-up through meyousocial.com'],['signup','LevelUp’s own sign-up (Stripe; closed unless you open it)'],['safety','Keeping it safe'],['signin','Customers connecting Google and Microsoft'],['manual','Check yourself']];
 function _wsLaunchPill(s){
   var m={ok:['ok','done'],todo:['bad','to do'],warn:['warn','check'],manual:['','tick when done'],info:['','note']}[s]||['',s];
   return '<span class="ws-pill '+m[0]+'">'+_wsEsc(m[1])+'</span>';
+}
+// -309: how ready the website path is (everyone joins through meyousocial.com since -300).
+function _wsLaunchWebsiteLine(r){
+  var w=r.website;if(!w||!w.total)return '';
+  return '<b>'+(w.ready?'<span style="color:var(--ok)">Sign-up through meyousocial.com is ready</span>':'Sign-up through meyousocial.com')+'</b>: <b>'+w.done+' of '+w.total+'</b> done.';
 }
 function _wsLaunchSignupLine(r){
   var s=r.signup||{};
@@ -621,7 +626,7 @@ async function _wsLaunchSummary(){
   try{
     var r=await _trpc('billing.opReadiness',undefined,'query');_wsLaunch=r;
     var el2=document.getElementById('ws-launch-sum');if(!el2)return;
-    el2.innerHTML=_wsLaunchSignupLine(r)+'<br>Needed for sign-up: <b>'+r.required.done+' of '+r.required.total+'</b> done · recommended: <b>'+r.recommended.done+' of '+r.recommended.total+'</b>.';
+    el2.innerHTML=(_wsLaunchWebsiteLine(r)?_wsLaunchWebsiteLine(r)+'<br>':'')+_wsLaunchSignupLine(r)+'<br>Needed for LevelUp’s own sign-up: <b>'+r.required.done+' of '+r.required.total+'</b> done · recommended: <b>'+r.recommended.done+' of '+r.recommended.total+'</b>.';
   }catch(e){var el3=document.getElementById('ws-launch-sum');if(el3)el3.textContent='Could not check: '+((e&&e.message)||'error');}
 }
 async function wsOpenLaunch(){
@@ -633,7 +638,7 @@ async function wsOpenLaunch(){
 function _wsLaunchPaint(){
   var box=document.getElementById('ws-launch');if(!box||!_wsLaunch)return;
   var r=_wsLaunch;
-  var h='<div class="ws-card"><p style="font-size:13px">'+_wsLaunchSignupLine(r)+'</p><p>Needed for sign-up: <b>'+r.required.done+' of '+r.required.total+'</b> done · recommended: <b>'+r.recommended.done+' of '+r.recommended.total+'</b>. Checked just now; nothing here shows a secret, only whether it is set.</p>'
+  var h='<div class="ws-card">'+(_wsLaunchWebsiteLine(r)?'<p style="font-size:13px">'+_wsLaunchWebsiteLine(r)+'</p>':'')+'<p style="font-size:13px">'+_wsLaunchSignupLine(r)+'</p><p>Needed for LevelUp’s own sign-up: <b>'+r.required.done+' of '+r.required.total+'</b> done · recommended: <b>'+r.recommended.done+' of '+r.recommended.total+'</b>. Checked just now; nothing here shows a secret, only whether it is set.</p>'
     +'<div class="ws-row"><button class="btn btn-s"'+_wsAct('wsOpenLaunch')+'>Check again</button><button class="btn btn-s"'+_wsAct('wsOpenBillingAdmin')+'>Billing &amp; sign-up</button><button class="btn btn-s"'+_wsAct('wsOpenPlatformAI')+'>LevelUp’s AI keys</button></div></div>';
   _WS_LAUNCH_GROUPS.forEach(function(g){
     var its=(r.items||[]).filter(function(i){return i.group===g[0];});if(!its.length)return;

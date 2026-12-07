@@ -17,7 +17,7 @@ import { billingEvents } from "../../drizzle/schema";
 export type CheckStatus = "ok" | "todo" | "warn" | "manual" | "info";
 export type CheckItem = {
   id: string;
-  group: "signup" | "safety" | "signin" | "manual";
+  group: "website" | "signup" | "safety" | "signin" | "manual";
   title: string;
   status: CheckStatus;
   /** Blocks sign-up until done (the server refuses to offer sign-up without it). */
@@ -89,9 +89,56 @@ export async function launchChecklist(now = Date.now()): Promise<{
   recommended: { done: number; total: number };
   ready: boolean;
   signup: { open: boolean; offered: boolean; blocked: string | null };
+  /** -309: sign-up through the membership website (the owner's chosen path, -300). */
+  website: { done: number; total: number; ready: boolean };
 }> {
   const items: CheckItem[] = [];
   const push = (i: CheckItem) => items.push(i);
+
+  // ── sign-up through meyousocial.com (-309) ─────────────────────────────
+  // Since -300 everyone joins on the membership website, which creates the
+  // workspace through the signed provisioning API. LevelUp's own sign-up
+  // (Stripe, below) stays closed unless the operator opens it.
+  const wm = await import("./websiteMembership");
+  const secretOn = wm.provisioningOn();
+  const rawSecret = env("MEMBERSHIP_API_SECRET");
+  push({
+    id: "membershipSecret", group: "website", required: false, title: "Membership API secret",
+    status: secretOn ? "ok" : rawSecret ? "warn" : "todo",
+    detail: secretOn ? "Set: meyousocial.com can create and update workspaces, and send people a sign-in link."
+      : rawSecret ? "Set but shorter than 32 characters, so the website's calls are refused." : "Not set: the website cannot create workspaces yet (every provisioning call answers “not found”).",
+    fix: secretOn ? undefined : "Railway: MEMBERSHIP_API_SECRET = a random value of at least 32 characters. Put the SAME value in WordPress (wp-config.php) for the website's LevelUp connection.",
+  });
+  const { billingConfig } = await import("./plans");
+  const cfg = await billingConfig();
+  const mUrl = String(cfg.membershipUrl || "");
+  push({
+    id: "membershipUrl", group: "website", required: false, title: "Membership site address",
+    status: /^https:\/\//i.test(mUrl) ? "ok" : "warn",
+    detail: /^https:\/\//i.test(mUrl) ? `“Join” links on the sign-in page and the front page go to ${mUrl}.` : "Not set; “Join” links use https://www.meyousocial.com/membership/.",
+    fix: /^https:\/\//i.test(mUrl) ? undefined : "Billing & sign-up → Membership site.",
+  });
+  let lastCall: Date | null = null, activeMembers = 0;
+  try {
+    const db: any = await getDb();
+    if (db) {
+      const { sql } = await import("drizzle-orm");
+      const rows = (r: any): any[] => (Array.isArray(r?.[0]) ? r[0] : Array.isArray(r) ? r : []);
+      // tenancy: operator-only platform check — one timestamp of the website's last signed call
+      const a = rows(await db.execute(sql`SELECT MAX(createdAt) AS at FROM audit_log WHERE action LIKE 'membership.%' AND action <> 'membership.refused'`));
+      lastCall = a[0]?.at ? new Date(a[0].at) : null;
+      // tenancy: operator-only platform check — a count, no workspace or person
+      const c = rows(await db.execute(sql`SELECT COUNT(*) AS n FROM website_memberships WHERE status = 'active'`));
+      activeMembers = Number(c[0]?.n) || 0;
+    }
+  } catch { lastCall = null; }
+  push({
+    id: "membershipSeen", group: "website", required: false, title: "The website has connected",
+    status: lastCall ? "ok" : secretOn ? "warn" : "info",
+    detail: lastCall ? `Last signed call from the website ${ago(lastCall, now)}. ${activeMembers} active membership${activeMembers === 1 ? "" : "s"}.`
+      : secretOn ? "No signed call has arrived yet." : "Shown once the secret is set and the website has called LevelUp.",
+    fix: lastCall ? undefined : "Build the website side from docs/integrations/meyousocial.md; its connection test (POST /api/provision/ping) shows here once it works.",
+  });
 
   // ── what sign-up needs ──────────────────────────────────────────────────
   const pm = await import("./platformMail");
@@ -124,8 +171,6 @@ export async function launchChecklist(now = Date.now()): Promise<{
     fix: hook ? undefined : `Stripe → Developers → Webhooks → Add endpoint ${origin}/api/stripe/webhook (events listed in Billing & sign-up) → copy its signing secret → Railway: STRIPE_WEBHOOK_SECRET.`,
   });
 
-  const { billingConfig } = await import("./plans");
-  const cfg = await billingConfig();
   const offered = cfg.plans.filter((p) => p.public);
   const withIds = offered.filter((p) => p.priceMonthly || p.priceYearly);
   let priceStatus: CheckStatus = "todo", priceDetail = "", priceFix: string | undefined;
@@ -263,8 +308,9 @@ export async function launchChecklist(now = Date.now()): Promise<{
   manual("testRun");
 
   // ── totals ──────────────────────────────────────────────────────────────
+  const web = items.filter((i) => i.group === "website" && i.status !== "info");
   const req = items.filter((i) => i.required);
-  const rec = items.filter((i) => !i.required && i.status !== "info");
+  const rec = items.filter((i) => !i.required && i.status !== "info" && i.group !== "website");
   const { signupReady } = await import("./signup");
   const sr = await signupReady();
   return {
@@ -273,5 +319,6 @@ export async function launchChecklist(now = Date.now()): Promise<{
     recommended: { done: rec.filter((i) => i.status === "ok").length, total: rec.length },
     ready: req.every((i) => i.status === "ok"),
     signup: { open: !!cfg.signupOpen, offered: sr.ok, blocked: sr.reason },
+    website: { done: web.filter((i) => i.status === "ok").length, total: web.length, ready: web.length > 0 && web.every((i) => i.status === "ok") },
   };
 }

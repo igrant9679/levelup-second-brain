@@ -153,6 +153,21 @@ describe("Terms and Privacy drafts", () => {
     expect(p).not.toContain("[backup retention period]");
     expect(p).not.toContain('<mark class="ph">');   // nothing left to fill in
   });
+  it("-309: say how website memberships, AI allowances and per-person AI totals work", () => {
+    const d = data({ cfg: { membershipUrl: "https://join.example.test/m/?a=<x>" } });
+    const t = termsHtml(d);
+    expect(t).toContain("3. Memberships from our website");
+    expect(t).toContain('href="https://join.example.test/m/?a=&lt;x&gt;"');   // escaped
+    expect(t).toContain(">join.example.test</a>");
+    expect(t).toContain("the workspace is paused");
+    expect(t).toContain("AI on our key may pause until the allowance resets");
+    expect(t).toContain("16. Contact");
+    const p = privacyHtml(d);
+    expect(p).toContain("<b>Membership:</b> if you join through our membership website (join.example.test)");
+    expect(p).toContain("including each member's");
+    expect(p).toContain("<b>Our membership website</b> (join.example.test)");
+    scriptFree(t); scriptFree(p);
+  });
 });
 
 describe("config fields", () => {
