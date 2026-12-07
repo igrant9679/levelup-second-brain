@@ -190,7 +190,7 @@ export const aiSettingsRouter = router({
       const ws = await wsIdOf(ctx.user as any);
       const r = usageRange(input?.period || "month");
       const s = await usageSummary({ ...r, workspaceId: typeof ws === "number" && ws > 0 ? ws : 0 });
-      return { from: s.from, to: s.to, total: s.total, bySource: s.bySource, byModel: s.byModel, byDay: s.byDay };
+      return { from: s.from, to: s.to, total: s.total, bySource: s.bySource, byModel: s.byModel, byDay: s.byDay, byMember: s.byMember };
     }),
 
   /** AI spending across every workspace (-305) — the platform operator only. */

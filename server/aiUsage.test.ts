@@ -96,6 +96,25 @@ describe("reading it back", () => {
     expect(s.byWorkspace[1].platform.calls).toBe(0);
     expect(s.byModel[0]).toMatchObject({ provider: "openrouter", calls: 10 });
   });
+  it("by person (-308): one row per member, split by key, named, sorted by cost; unknown ids and background work labelled", () => {
+    const more = rows.concat([
+      { day: "2026-12-03", workspaceId: 5, userId: 12, provider: "openai", model: "gpt-4o-mini", keySource: "workspace", calls: 2, inputTokens: 200, outputTokens: 40, costMicros: 70, estimatedMicros: 70, unpricedCalls: 0 },
+      { day: "2026-12-03", workspaceId: 5, userId: 0, provider: "openai", model: "gpt-4o-mini", keySource: "platform", calls: 1, inputTokens: 100, outputTokens: 10, costMicros: 20, estimatedMicros: 20, unpricedCalls: 0 },
+    ]);
+    const p = summarize(more, "2026-12-01", "2026-12-06", new Map([[1, "Grant Studio"], [5, "Acme"]]), new Map([[2, "Avery"], [9, "Blake"], [12, "Casey"]]));
+    expect(p.byMember.map((m) => [m.name, m.workspaceName, m.calls])).toEqual([
+      ["Avery", "Grant Studio", 10], ["Blake", "Acme", 60], ["Casey", "Acme", 2], ["Background work (no one signed in)", "Acme", 1], ["Former member #11", "Workspace 6", 3],
+    ]);
+    const blake = p.byMember.find((m) => m.userId === 9)!;
+    expect(blake.platform.calls).toBe(60); expect(blake.own.calls).toBe(0); expect(blake.cost).toBeCloseTo(0.0162, 6);
+    const casey = p.byMember.find((m) => m.userId === 12)!;
+    expect(casey.own.calls).toBe(2); expect(casey.platform.calls).toBe(0);
+    // the people add up to the whole
+    expect(p.byMember.reduce((n, m) => n + m.calls, 0)).toBe(p.total.calls);
+    // the same member id in two workspaces stays two rows
+    const two = summarize([{ ...rows[0] }, { ...rows[0], workspaceId: 5 }], "2026-12-01", "2026-12-06");
+    expect(two.byMember.length).toBe(2);
+  });
   it("periods are UTC days", () => {
     const now = new Date("2026-12-06T23:30:00Z");
     expect(usageRange("month", now)).toEqual({ from: "2026-12-01", to: "2026-12-06" });

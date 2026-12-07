@@ -420,11 +420,16 @@ describe("two workspaces stay apart (real MySQL)", () => {
     expect(ser(mine)).not.toContain("alpha/secret-model");
     expect(mine.total.calls).toBe(1);
     expect(mine.bySource.workspace.calls).toBe(1);
+    // by person (-308): only B's own member, by name — nobody from workspace 1, not even a name
+    expect(mine.byMember.map((m: any) => m.userId)).toEqual([P.bMember.id]);
+    expect(mine.byMember[0].name).toBe(String(bRow.name || bRow.email));
+    if (aRow.name) expect(ser(mine)).not.toContain(String(aRow.name));
     await expect(bo.aiSettings.platformUsage({ period: "month" })).rejects.toMatchObject({ code: "FORBIDDEN" });
     await expect((await callerFor(P.bMember)).caller.aiSettings.usage({ period: "month" })).rejects.toMatchObject({ code: "FORBIDDEN" });
     const all = await (await callerFor(P.aOwner)).caller.aiSettings.platformUsage({ period: "month" });
     expect(all.byWorkspace.map((w: any) => w.name)).toEqual(expect.arrayContaining(["Beta Corp"]));
     expect(all.bySource.platform.cost).toBeCloseTo(0.5, 6);
+    expect(all.byMember.map((m: any) => m.userId)).toEqual(expect.arrayContaining([P.aMember.id, P.bMember.id]));
   });
 
   it("AI limits (-306): the operator sets LevelUp's limits; a workspace sees and sets only its own", async () => {

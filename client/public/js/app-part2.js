@@ -8515,11 +8515,41 @@ function _aiUsageHtml(r){
   h+='</ul>';
   if(t.estimated>0)h+='<div style="margin-top:4px">Costs marked “about” are worked out from each provider’s published prices; your provider’s own bill is the exact figure.</div>';
   if(t.unpricedCalls)h+='<div style="margin-top:4px">'+t.unpricedCalls.toLocaleString()+' answer'+(t.unpricedCalls===1?' has':'s have')+' no known price.</div>';
+  h+=_aiMembersHtml(r.byMember,false);
+  h+='<div style="margin-top:8px"><button class="btn btn-s" type="button" onclick="_aiUsageCsv()">⬇ Download CSV</button></div>';
   return h;
+}
+// By person (-308): who used how much, and on whose key.
+function _aiMembersHtml(list,withWs){
+  list=Array.isArray(list)?list.filter(m=>m&&m.calls):[];
+  if(!list.length)return '';
+  const about=x=>x&&x.estimated>0?'about ':'';
+  let h='<div style="margin-top:10px;font-weight:600;color:var(--t1)">By person</div><div style="overflow-x:auto" role="region" aria-label="AI use by person" tabindex="0"><table style="width:100%;border-collapse:collapse;font-size:12px;margin-top:4px"><thead><tr style="text-align:left;color:var(--t2)"><th style="padding:4px 6px">Person</th>'+(withWs?'<th style="padding:4px 6px">Workspace</th>':'')+'<th style="padding:4px 6px">Answers</th><th style="padding:4px 6px">Tokens</th><th style="padding:4px 6px">LevelUp’s key</th><th style="padding:4px 6px">Own key</th></tr></thead><tbody>';
+  list.forEach(m=>{
+    h+='<tr style="border-top:1px solid var(--bd)"><td style="padding:4px 6px">'+esc(m.name)+'</td>'+(withWs?'<td style="padding:4px 6px">'+esc(m.workspaceName||'')+'</td>':'')+'<td style="padding:4px 6px">'+m.calls.toLocaleString()+'</td><td style="padding:4px 6px">'+_aiTok(m.inputTokens+m.outputTokens)+'</td><td style="padding:4px 6px">'+(m.platform&&m.platform.calls?about(m.platform)+_aiMoney(m.platform.cost):'—')+'</td><td style="padding:4px 6px">'+(m.own&&m.own.calls?about(m.own)+_aiMoney(m.own.cost):'—')+'</td></tr>';
+  });
+  return h+'</tbody></table></div>';
+}
+// A spreadsheet of AI use by person: one row per person (and workspace, for the operator).
+function _aiSpendCsv(r,withWs){
+  const cell=v=>{v=_csvSafe(v==null?'':String(v));return /[",\n\r]/.test(v)?'"'+v.replace(/"/g,'""')+'"':v;};
+  const head=['Person'].concat(withWs?['Workspace']:[]).concat(['Answers','Input tokens','Output tokens','Cost (USD)','On LevelUp’s key (USD)','On own key (USD)','Worked out from published prices (USD)','Answers with no price','From','To']);
+  const rows=(r&&r.byMember||[]).map(m=>[m.name].concat(withWs?[m.workspaceName||'']:[]).concat([m.calls,m.inputTokens,m.outputTokens,(m.cost||0).toFixed(4),(m.platform?m.platform.cost:0).toFixed(4),(m.own?m.own.cost:0).toFixed(4),(m.estimated||0).toFixed(4),m.unpricedCalls||0,r.from,r.to]));
+  return [head].concat(rows).map(x=>x.map(cell).join(',')).join('\r\n');
+}
+function _aiDownloadCsv(text,name){
+  const url=URL.createObjectURL(new Blob(['\ufeff'+text],{type:'text/csv;charset=utf-8'}));
+  const a=document.createElement('a');a.href=url;a.download=name;document.body.appendChild(a);a.click();a.remove();
+  setTimeout(()=>URL.revokeObjectURL(url),1500);
+}
+let _aiUsageLast=null;
+function _aiUsageCsv(){
+  const r=_aiUsageLast;if(!r){toast('Nothing to download yet','info');return;}
+  _aiDownloadCsv(_aiSpendCsv(r,false),'levelup-ai-use-'+r.from+'-to-'+r.to+'.csv');
 }
 async function _aiUsageLoad(){
   const el=document.getElementById('ai-usage-box');if(!el)return;
-  try{el.innerHTML=_aiUsageHtml(await _trpc('aiSettings.usage',{period:'month'},'query'));}
+  try{const r=await _trpc('aiSettings.usage',{period:'month'},'query');_aiUsageLast=r;el.innerHTML=_aiUsageHtml(r);}
   catch(e){el.textContent='Could not load: '+String(e&&e.message||e).slice(0,120);}
 }
 // AI limits (-306): LevelUp's allowance for this workspace (set by LevelUp) and a budget for its own keys.

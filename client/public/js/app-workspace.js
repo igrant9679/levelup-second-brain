@@ -671,7 +671,7 @@ async function wsOpenAISpend(period){
     +'<div id="ws-spend"><p style="font-size:12.5px;color:var(--t2)"><span class="lu-skel" role="status" aria-label="Loading"><i></i><i></i><i></i></span></p></div>',true);
   _wsBudgetLoad();
   var box=document.getElementById('ws-spend');
-  try{var r=await _trpc('aiSettings.platformUsage',{period:_wsSpendPeriod},'query');if(box)box.innerHTML=_wsSpendHtml(r);}
+  try{var r=await _trpc('aiSettings.platformUsage',{period:_wsSpendPeriod},'query');_wsSpendLast=r;if(box)box.innerHTML=_wsSpendHtml(r);}
   catch(e){if(box)box.innerHTML='<p style="color:var(--red);font-size:13px">'+_wsEsc((e&&e.message)||'Could not load')+'</p>';}
 }
 // ─── AI spending limits (build -306, operator only) ─────────────────────────
@@ -744,6 +744,11 @@ async function wsBudgetLimit(wsId,mode){
   try{_wsBudgetLoad(await _trpc('aiSettings.setWorkspaceLimit',{workspaceId:Number(wsId),limit:limit},'mutation'));toast('Limit saved','success',3000);}
   catch(e){toast((e&&e.message)||'Could not save','error',8000);}
 }
+var _wsSpendLast=null;
+function wsSpendCsv(){
+  var r=_wsSpendLast;if(!r)return;
+  _aiDownloadCsv(_aiSpendCsv(r,true),'levelup-ai-use-all-workspaces-'+r.from+'-to-'+r.to+'.csv');
+}
 function _wsSpendHtml(r){
   var t=r.total||{calls:0},src=r.bySource||{};
   var plat=src.platform||{calls:0,cost:0,estimated:0};
@@ -771,6 +776,14 @@ function _wsSpendHtml(r){
     h+='<tr><td>'+_wsEsc(w.name)+'</td><td>'+w.calls.toLocaleString()+'</td><td>'+_wsTok(w.inputTokens+w.outputTokens)+'</td><td>'+(w.platform.calls?about(w.platform)+_wsUsd(w.platform.cost)+' <span style="color:var(--t3)">('+w.platform.calls.toLocaleString()+')</span>':'—')+'</td><td>'+(w.own.calls?_wsUsd(w.own.cost)+' <span style="color:var(--t3)">('+w.own.calls.toLocaleString()+')</span>':'—')+'</td></tr>';
   });
   h+='</tbody></table></div></div>';
+  var mem=(r.byMember||[]).filter(function(m){return m&&m.calls;});
+  if(mem.length){
+    h+='<div class="ws-card"><div class="ws-h" style="margin:0"><h3 style="margin:0">By person</h3><button class="btn btn-s"'+_wsAct('wsSpendCsv')+'>⬇ Download CSV</button></div><div class="ws-scroll"><table class="ws-tbl"><thead><tr><th>Person</th><th>Workspace</th><th>Answers</th><th>Tokens</th><th>On LevelUp’s keys</th><th>On own keys</th></tr></thead><tbody>';
+    mem.forEach(function(m){
+      h+='<tr><td>'+_wsEsc(m.name)+'</td><td>'+_wsEsc(m.workspaceName||'')+'</td><td>'+m.calls.toLocaleString()+'</td><td>'+_wsTok(m.inputTokens+m.outputTokens)+'</td><td>'+(m.platform&&m.platform.calls?about(m.platform)+_wsUsd(m.platform.cost):'—')+'</td><td>'+(m.own&&m.own.calls?_wsUsd(m.own.cost):'—')+'</td></tr>';
+    });
+    h+='</tbody></table></div></div>';
+  }
   var PN={openai:'OpenAI',claude:'Anthropic',gemini:'Google',openrouter:'OpenRouter',manus:'Built-in'};
   h+='<div class="ws-card"><h3>By model</h3><div class="ws-scroll"><table class="ws-tbl"><thead><tr><th>Model</th><th>Answers</th><th>Tokens in / out</th><th>Cost</th></tr></thead><tbody>';
   (r.byModel||[]).forEach(function(m){
@@ -1690,7 +1703,7 @@ function _wsBillInit(){
     if(typeof HC_ARTICLES!=='undefined'&&Array.isArray(HC_ARTICLES)&&!HC_ARTICLES.some(function(a){return a.slug==='ai-spending-limits';})){
       HC_ARTICLES.push({id:80,slug:'ai-spending-limits',catId:7,title:'AI spending, allowances and budgets',
         summary:'What LevelUp counts when you use AI, what it costs on LevelUp’s key or your own, the monthly allowance LevelUp can set for your workspace, what happens when it runs out, and a budget for your own AI keys.',
-        tags:['ai','spending','cost','costs','price','tokens','usage','budget','limit','limits','allowance','used up','paused','own key','api key','openrouter','openai','anthropic','gemini','alert','email','month'],
+        tags:['ai','spending','cost','costs','price','tokens','usage','budget','limit','limits','allowance','used up','paused','own key','api key','person','teammate','csv','openrouter','openai','anthropic','gemini','alert','email','month'],
         body:[
           '## AI spending, allowances and budgets',
           '',
@@ -1705,6 +1718,8 @@ function _wsBillInit(){
           '',
           '### Where to see it',
           '**Settings → AI Features → AI use this month** (workspace owner and admins): the number of AI answers, the tokens, the cost, and the split between LevelUp’s key and your own. Ordinary members don’t see it.',
+          '',
+          '**By person**: the same card lists each teammate — how many AI answers they asked for, the tokens, and what that cost on LevelUp’s key and on your own. “Background work” is AI used by LevelUp on its own schedule (for example a coach check-in) with no one signed in. **⬇ Download CSV** saves this month’s list as a spreadsheet.',
           '',
           '### LevelUp’s monthly allowance for your workspace',
           'LevelUp can set a monthly dollar allowance for what its shared key may spend on your workspace. When it does, the same card shows how much of it is used this month, with a bar.',
