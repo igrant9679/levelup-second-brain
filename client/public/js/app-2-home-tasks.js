@@ -2898,14 +2898,9 @@ function renderHome(){
   // Kick AI Daily Focus generation if cache is stale and not already in
   // flight. Fire-and-forget — the render call inside _refreshDailyFocusAI
   // will re-render Home when results land.
+  // -310: also when most picks are done or what is urgent changed (see _dailyFocusMaybeRefresh).
   try{
-    const todayKey=_ymd(new Date());
-    const cache=(D.prefs&&D.prefs.dailyFocusAI)||null;
-    const stale=!cache||cache.date!==todayKey;
-    if(stale&&!(cache&&cache.pending)&&typeof _refreshDailyFocusAI==='function'){
-      // Defer slightly so the Home render isn't blocked by the AI call setup.
-      setTimeout(()=>_refreshDailyFocusAI(),700);
-    }
+    if(typeof _dailyFocusMaybeRefresh==='function')_dailyFocusMaybeRefresh();
   }catch{ /* never break Home */ }
 }
 function renderGoalCards(max){return `<div class="cd"><div class="cd-h"><div class="cd-t">${_icon('target',15,'#dc2626')} Goals</div><span class="cd-a" onclick="nav('goals')">View all</span></div>${D.goals.slice(0,max).map(g=>`<div class="lr" onclick="openDrawer('goal',D.goals.find(x=>x.id==${_tidLit(g.id)}))"><span class="rt">${g.icon} ${esc(g.title)}</span><span class="rm">${g.pct}%</span><div class="pb" style="width:40px"><div class="f" style="width:${g.pct}%;background:var(--ac)"></div></div></div>`).join('')}<div class="add-c" onclick="openModal('capture')">+ New Goal</div></div>`}
@@ -6181,16 +6176,19 @@ async function _extBulkMyDay(setOn){
 function _renderDailyCommandCenterCard(){
   const today=_ymd(new Date());
   const all=typeof _unifiedTasks==='function'?_unifiedTasks():D.tasks.map(t=>Object.assign({},t,{_source:'local'}));
-  const isOpen=t=>(t.status||'Not Started')!=='Done';
-  const dueByBucket=(src)=>{
-    const items=all.filter(t=>t._source===src&&isOpen(t));
+  // -310: "open" uses the shared done rule (Nifty's "Completed"/"Closed" counted as open before),
+  // your own tasks count top-level only like every other count since -275, and CF reads Atlas
+  // activities as well as the retired Smartsheet rows (it showed "0 · on track" since -223).
+  const isOpen=t=>!_isExtDone(String(t.status||'Not Started').toLowerCase());
+  const dueByBucket=(srcs)=>{
+    const items=all.filter(t=>srcs.indexOf(t._source)>=0&&isOpen(t)&&!(t._source==='local'&&typeof _isSubtaskRow==='function'&&_isSubtaskRow(t)));
     const overdue=items.filter(t=>t.due&&t.due<today).length;
     const today_=items.filter(t=>t.due===today||t.myDay).length;
     return {overdue,today:today_,total:items.length};
   };
-  const local=dueByBucket('local');
-  const ss=dueByBucket('smartsheet');
-  const nf=dueByBucket('nifty');
+  const local=dueByBucket(['local']);
+  const ss=dueByBucket(['smartsheet','atlas']);
+  const nf=dueByBucket(['nifty']);
   const noExternal=(ss.total+nf.total)===0;
   // -292: the two external columns (and the "connect" hint) are for the workspace that has those tools.
   // Any other workspace sees them only once such tasks exist; until then the card is just its own tasks.

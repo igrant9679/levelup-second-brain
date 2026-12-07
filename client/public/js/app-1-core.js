@@ -1500,6 +1500,7 @@ function _topbarSyncTooltipUpdate(){
 setInterval(()=>{try{_topbarSyncTooltipUpdate();}catch{}}, 60000);
 function _extSourceBadge(src){
   if(src==='smartsheet')return '<span style="display:inline-block;padding:1px 5px;border-radius:3px;background:#1f6feb;color:#fff;font-size:9px;font-weight:600;letter-spacing:.4px;margin-right:4px" title="From Smartsheet">'+_luCF()+'</span>';
+  if(src==='atlas')return '<span style="display:inline-block;padding:1px 5px;border-radius:3px;background:#1f6feb;color:#fff;font-size:9px;font-weight:600;letter-spacing:.4px;margin-right:4px" title="From Atlas">'+_luCF()+'</span>';
   if(src==='nifty')return '<span style="display:inline-block;padding:1px 5px;border-radius:3px;background:#9333ea;color:#fff;font-size:9px;font-weight:600;letter-spacing:.4px;margin-right:4px" title="From NiftyPM">'+_luLSI()+'</span>';
   return '';
 }
@@ -1529,6 +1530,25 @@ function _unifiedTasks(opts){
         _url:et.externalUrl,
         _externalId:et.externalId,
         _readOnly:true,
+      });
+    });
+  }
+  // Build -310: CommunityForce work lives in Atlas (Smartsheet retired in -223), so the Home card's
+  // CF column and the AI Daily Focus read Atlas activities too. Same mapping as _ccTasks (-260).
+  // D.atlas is the workspace owner's only (-253); everyone else has none.
+  if(includeExt&&D.atlas&&Array.isArray(D.atlas.activities)){
+    const projName={};(D.atlas.projects||[]).forEach(p=>{if(p)projName[String(p.id)]=p.name||'';});
+    const ST={todo:'Not Started',doing:'In Progress',blocked:'Blocked',done:'Done'};
+    const ymd=v=>/^\d{4}-\d{2}-\d{2}/.test(String(v||''))?String(v).slice(0,10):'';
+    D.atlas.activities.forEach(x=>{
+      if(!x||!(x.subtask||x.task))return;
+      out.push({
+        id:'atlas:'+x.id,title:x.subtask||x.task,
+        status:ST[x.status]||'Not Started',
+        priority:x.priority||null,due:ymd(x.dueDate),
+        project:projName[String(x.projectId)]||'',
+        myDay:false,tags:[],notes:'',
+        _source:'atlas',_atlasId:x.id,_readOnly:true,
       });
     });
   }
@@ -4043,17 +4063,73 @@ async function _refreshAIInsight(){
   }
 }
 // AI Daily Focus: cross-source recommendation of the top 3-5 items to tackle
-// today. Reads native + external tasks via _unifiedTasks(), asks ai.assist for
-// structured picks with reasoning, caches per-day in D.prefs.dailyFocusAI.
-// Manual refresh forces a re-fetch regardless of cache.
+// today. Reads native + external + Atlas tasks via _unifiedTasks(), asks ai.assist for
+// structured picks with reasoning, caches them in D.prefs.dailyFocusAI.
+// Build -310: the list follows the day instead of being frozen at its first answer.
+// - Every render checks the picks against the live tasks (_dailyFocusLive): done or deleted ones drop
+//   out, titles stay current, and a line says how many are done.
+// - _dailyFocusMaybeRefresh() (called by renderHome) asks for a new list when the saved one is from
+//   another day, when fewer than three picks are left undone, or when the set of overdue / due-today /
+//   My Day tasks has changed (sig) - at most every 10 minutes, and "changed" only an hour after the
+//   last list. Only once the server's data has loaded (_serverSyncReady), so sample or cached tasks
+//   never drive it.
+// - "Working on it" is held in memory (_luDfPendingAt), never in prefs: a pending flag saved by any
+//   other prefs save during the call left the card on "Thinking..." on every device that loaded it.
+var _luDfPendingAt=0, _luDfLastAuto=0;
+const _LU_DF_GAP=10*60*1000, _LU_DF_SIG_GAP=60*60*1000, _LU_DF_PENDING_MAX=2*60*1000;
+function _dfBusy(){return !!(_luDfPendingAt&&Date.now()-_luDfPendingAt<_LU_DF_PENDING_MAX);}
+function _dfOpen(t){return !_isExtDone(String((t&&t.status)||'').toLowerCase());}
+function _dfUrgentSig(all,today){
+  const ids=(all||[]).filter(t=>_dfOpen(t)&&((t.due&&t.due<=today)||t.myDay)).map(t=>String(t.id)).sort().join('|');
+  let h=2166136261;for(let i=0;i<ids.length;i++){h^=ids.charCodeAt(i);h=Math.imul(h,16777619);}
+  return (h>>>0).toString(36);
+}
+// The saved picks as they stand now. A pick whose row is missing counts as done only for your own
+// tasks: Smartsheet/Nifty/Atlas rows may simply not have loaded yet.
+function _dailyFocusLive(cache){
+  const picks=Array.isArray(cache&&cache.picks)?cache.picks:[];
+  const byId={};
+  try{(_unifiedTasks()||[]).forEach(t=>{byId[String(t.id)]=t;});}catch(_){}
+  const live=[];let done=0;
+  picks.forEach(p=>{
+    const t=byId[String(p.id)];
+    if(!t){if((p.source||'local')==='local'&&(D.tasks||[]).length){done++;return;}live.push(p);return;}
+    if(!_dfOpen(t)){done++;return;}
+    live.push(Object.assign({},p,{title:t.title||p.title,source:t._source||p.source||'local',url:t._url||p.url||null,due:t.due||null,atlasId:t._atlasId}));
+  });
+  return {live,done,total:picks.length};
+}
+function _dailyFocusMaybeRefresh(){
+  try{
+    if(_dfBusy())return;
+    if(typeof _serverSyncReady==='undefined'||!_serverSyncReady)return;
+    if(typeof _getAIConfig==='function'&&!_getAIConfig().configured)return;
+    const today=_ymd(new Date());
+    const cache=(D.prefs&&D.prefs.dailyFocusAI)||null;
+    if(!cache||cache.date!==today){setTimeout(()=>_refreshDailyFocusAI(),700);return;}
+    if(cache.error&&!(cache.picks||[]).length)return; // a failed first try waits for the button
+    const now=Date.now();
+    if(now-_luDfLastAuto<_LU_DF_GAP)return;
+    const age=now-(Date.parse(cache.generatedAt||'')||0);
+    if(age<_LU_DF_GAP)return;
+    const {live,done,total}=_dailyFocusLive(cache);
+    let why='';
+    if(total&&done&&live.length<Math.min(3,total))why='done';
+    else if(age>=_LU_DF_SIG_GAP&&cache.sig&&cache.sig!==_dfUrgentSig(_unifiedTasks(),today))why='changed';
+    if(!why)return;
+    _luDfLastAuto=now;
+    setTimeout(()=>_refreshDailyFocusAI({force:true,quiet:true}),700);
+  }catch(_){ /* never break Home */ }
+}
+function _dfRerender(){if(typeof renderScreen==='function'&&typeof curScreen!=='undefined'&&curScreen==='home')renderScreen('home');}
 async function _refreshDailyFocusAI(opts){
-  const force=opts&&opts.force;
+  const force=opts&&opts.force, quiet=opts&&opts.quiet;
   const today=_ymd(new Date());
   const cache=(D.prefs&&D.prefs.dailyFocusAI)||null;
   if(!force&&cache&&cache.date===today&&Array.isArray(cache.picks)&&cache.picks.length)return;
-  // Mark pending so the UI can show a spinner without re-firing the request.
-  D.prefs.dailyFocusAI={date:today,picks:cache?cache.picks:[],pending:true};
-  if(typeof renderScreen==='function'&&curScreen==='home')renderScreen('home');
+  if(_dfBusy())return;
+  _luDfPendingAt=Date.now();
+  _dfRerender();
   try{
     const {provider,configured}=typeof _getAIConfig==='function'?_getAIConfig():{provider:'manus',configured:true};
     // Build a compact task summary the model can reason over. Strip junk and
@@ -4061,18 +4137,15 @@ async function _refreshDailyFocusAI(opts){
     // shape so the response can reference items unambiguously.
     const all=typeof _unifiedTasks==='function'?_unifiedTasks():[];
     const todayKey=today;
-    const open=all.filter(t=>{
-      const s=(t.status||'').toLowerCase();
-      if(_isExtDone(s))return false;
-      return true;
-    });
-    // Prioritise the candidate pool: overdue → today → my-day → next 14 days → rest. Cap 60.
+    const open=all.filter(_dfOpen);
+    // Prioritise the candidate pool: overdue -> today -> my-day -> next 14 days -> rest. Cap 60.
+    const soon=_ymd(new Date(Date.now()+14*86400000));
     const score=t=>{
       const due=t.due;
       if(due&&due<todayKey)return 0;       // overdue
       if(due===todayKey)return 1;          // due today
       if(t.myDay)return 2;                  // my day
-      if(due&&due<=_ymd(new Date(Date.now()+14*86400000)))return 3; // next 2 weeks
+      if(due&&due<=soon)return 3;           // next 2 weeks
       return 4;                              // rest
     };
     const candidates=open.slice().sort((a,b)=>score(a)-score(b)||(a.due||'9999').localeCompare(b.due||'9999')).slice(0,60);
@@ -4086,7 +4159,7 @@ async function _refreshDailyFocusAI(opts){
       project:t.project||t.projectLabel||null,
       myDay:!!t.myDay,
     }));
-    const sys=`You are a productivity coach for ${_luWho()}. Read the open task list (mix of personal items${_luSrcLegend()}) and pick the TOP 3 to 5 items that the user should focus on TODAY, in order. Bias toward: overdue items, items due today, items flagged "myDay", and high-leverage strategic work over busy work. When two items would compete, prefer the one that unblocks others. Output STRICTLY a JSON array — no prose, no markdown — each element shaped {"id":"<id from input>","reason":"<one short sentence, ~12 words, why this item matters today>"}. Do NOT include items not in the input. Do NOT invent ids.`;
+    const sys=`You are a productivity coach for ${_luWho()}. Read the open task list (mix of personal items${_luSrcLegend()}) and pick the TOP 3 to 5 items that the user should focus on TODAY, in order. Bias toward: overdue items, items due today, items flagged "myDay", and high-leverage strategic work over busy work. When two items would compete, prefer the one that unblocks others. Output STRICTLY a JSON array - no prose, no markdown - each element shaped {"id":"<id from input>","reason":"<one short sentence, ~12 words, why this item matters today>"}. Do NOT include items not in the input. Do NOT invent ids. Do NOT pick the same id twice.`;
     const userContent=`Today: ${todayKey}\nOpen tasks (${compact.length}):\n${JSON.stringify(compact)}`;
     const res=await _trpc('ai.assist',{systemPrompt:sys,userContent,provider:provider||'manus'},'mutation');
     const raw=String(res?.result||res?.text||'').trim();
@@ -4099,50 +4172,66 @@ async function _refreshDailyFocusAI(opts){
         if(Array.isArray(parsed)){
           // Resolve each pick back to the source row so the renderer has the
           // title, source, url, etc. without re-querying.
+          const seen={};
           picks=parsed.map(p=>{
-            const c=candidates.find(x=>String(x.id)===String(p.id));
-            if(!c)return null;
+            const c=candidates.find(x=>String(x.id)===String(p&&p.id));
+            if(!c||seen[String(c.id)])return null;
+            seen[String(c.id)]=1;
             return {id:String(c.id),title:c.title,source:c._source||'local',url:c._url||null,due:c.due||null,reason:String(p.reason||'').slice(0,300)};
           }).filter(Boolean).slice(0,5);
         }
-      }catch{ /* parse error — leave picks empty */ }
+      }catch{ /* parse error - leave picks empty */ }
     }
-    D.prefs.dailyFocusAI={date:today,picks,pending:false,generatedAt:new Date().toISOString()};
+    D.prefs.dailyFocusAI={date:today,picks,generatedAt:new Date().toISOString(),sig:_dfUrgentSig(all,today)};
     save('prefs');
-    if(typeof renderScreen==='function'&&curScreen==='home')renderScreen('home');
   }catch(e){
-    D.prefs.dailyFocusAI={date:today,picks:[],pending:false,error:e.message||String(e)};
+    // A background refresh that fails keeps today's list; a requested one says why.
+    const keep=quiet&&cache&&cache.date===today&&(cache.picks||[]).length;
+    D.prefs.dailyFocusAI=keep?Object.assign({},cache,{lastError:e.message||String(e)})
+      :{date:today,picks:[],generatedAt:new Date().toISOString(),error:e.message||String(e)};
     save('prefs');
-    if(typeof renderScreen==='function'&&curScreen==='home')renderScreen('home');
+  }finally{
+    _luDfPendingAt=0;
+    _dfRerender();
   }
 }
 
 // Render the AI Focus section as part of the Command Center card. Renders
 // inline (no separate card) so it's right next to the rollup counts.
+function _dfClick(p){
+  const id=String(p.id);
+  if((p.source||'local')==='local')return `(()=>{const t=D.tasks.find(x=>String(x.id)===String(${_tidLit(p.id)}));if(t)openDrawer('task',t);})()`;
+  // Atlas matches ids exactly (===): use the row's own id, else a numeric-looking id as a number.
+  if(p.source==='atlas'){const r=id.replace(/^atlas:/,'');const a=p.atlasId!=null?p.atlasId:(/^[0-9]+$/.test(r)?Number(r):r);return `atlasOpenDrawer('activity',${_tidLit(a)})`;}
+  const m=id.match(/^ext:([^:]+):(.+)$/);
+  if(m&&typeof _openExternalAnnotateModal==='function')return `_openExternalAnnotateModal('${_jsAttr(m[1])}','${_jsAttr(m[2])}')`;
+  return p.url?`_luOpenUrl('${_jsAttr(p.url)}')`:'void 0';
+}
 function _renderDailyFocusAISection(){
   const cache=(D.prefs&&D.prefs.dailyFocusAI)||{};
-  const picks=Array.isArray(cache.picks)?cache.picks:[];
   const hasAIConfig=(()=>{try{return !!_getAIConfig().configured;}catch{return false;}})();
   if(!hasAIConfig){
     return `<div style="margin-top:10px;padding-top:8px;border-top:1px solid var(--bd1);font-size:11px;color:var(--t3);text-align:center">Add an AI key in Settings → AI Features to see Daily Focus picks.</div>`;
   }
   const today=_ymd(new Date());
   const stale=!cache.date||cache.date!==today;
-  if(cache.pending){
+  const busy=_dfBusy();
+  const st=stale?{live:[],done:0,total:0}:_dailyFocusLive(cache);
+  const live=st.live, done=st.done;
+  if(busy&&!live.length){
     return `<div style="margin-top:10px;padding-top:8px;border-top:1px solid var(--bd1);font-size:11px;color:var(--t3);text-align:center">✨ Thinking about today's focus…</div>`;
   }
-  if(!picks.length||stale){
+  if(!live.length){
+    const msg=(!stale&&done)?`✓ All ${done} of today's picks are done`
+      :`✨ ${stale?'Refresh':'Generate'} AI Daily Focus picks${cache.error?` <span style="color:var(--red)" title="${esc(cache.error)}">(error — click to retry)</span>`:''}`;
     return `<div style="margin-top:10px;padding-top:8px;border-top:1px solid var(--bd1);display:flex;align-items:center;justify-content:space-between;gap:8px">
-      <div style="font-size:11px;color:var(--t3)">✨ ${stale?'Refresh':'Generate'} AI Daily Focus picks${cache.error?` <span style="color:var(--red)" title="${esc(cache.error)}">(error — click to retry)</span>`:''}</div>
-      <button class="btn btn-s" style="font-size:10px;padding:0 8px;height:20px" onclick="_refreshDailyFocusAI({force:true})">${stale&&picks.length?'↻':'✨ Pick'}</button>
+      <div style="font-size:11px;color:var(--t3)">${msg}</div>
+      <button class="btn btn-s" style="font-size:10px;padding:0 8px;height:20px" onclick="_refreshDailyFocusAI({force:true})">${(!stale&&done)?'✨ Pick more':'✨ Pick'}</button>
     </div>`;
   }
-  const rows=picks.map((p,i)=>{
-    const badge=p.source==='smartsheet'?_extSourceBadge('smartsheet'):(p.source==='nifty'?_extSourceBadge('nifty'):'');
-    const clickHandler=p.source==='local'
-      ?`(()=>{const t=D.tasks.find(x=>String(x.id)===String(${_tidLit(p.id)}));if(t)openDrawer('task',t);})()`
-      :(p.url?`_luOpenUrl('${_jsAttr(p.url)}')`:'void 0');
-    return `<div style="display:flex;align-items:flex-start;gap:6px;padding:6px 0;${i<picks.length-1?'border-bottom:1px solid var(--bd1);':''}cursor:pointer" onclick="${clickHandler}">
+  const rows=live.map((p,i)=>{
+    const badge=(p.source&&p.source!=='local')?_extSourceBadge(p.source):'';
+    return `<div style="display:flex;align-items:flex-start;gap:6px;padding:6px 0;${i<live.length-1?'border-bottom:1px solid var(--bd1);':''}cursor:pointer" onclick="${_dfClick(p)}">
       <span style="font-size:11px;font-weight:700;color:var(--ach);min-width:14px;flex-shrink:0">${i+1}.</span>
       <div style="flex:1;min-width:0">
         <div style="font-size:11px;font-weight:500;line-height:1.35;display:flex;align-items:center;gap:4px;flex-wrap:wrap">${badge}<span style="overflow:hidden;text-overflow:ellipsis">${esc(p.title)}</span></div>
@@ -4150,12 +4239,14 @@ function _renderDailyFocusAISection(){
       </div>
     </div>`;
   }).join('');
-  return `<div style="margin-top:10px;padding-top:8px;border-top:1px solid var(--bd1)">
+  const when=cache.generatedAt&&typeof _relTime==='function'?_relTime(cache.generatedAt):'';
+  return `<div style="margin-top:10px;padding-top:8px;border-top:1px solid var(--bd1)" data-df-section="1">
     <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:4px">
-      <span style="font-size:11px;font-weight:600;color:var(--t2)">✨ AI Daily Focus</span>
-      <button class="btn btn-s" style="font-size:10px;padding:0 5px;height:18px" title="Regenerate" onclick="_refreshDailyFocusAI({force:true})">↻</button>
+      <span style="font-size:11px;font-weight:600;color:var(--t2)">✨ AI Daily Focus${busy?' <span style="font-weight:400;color:var(--t3)">· updating…</span>':''}</span>
+      <button class="btn btn-s" style="font-size:10px;padding:0 5px;height:18px" title="Pick again now" aria-label="Pick today's focus again" onclick="_refreshDailyFocusAI({force:true})">↻</button>
     </div>
     ${rows}
+    ${(done||when)?`<div style="font-size:11px;color:var(--t3);margin-top:4px">${done?`✓ ${done} done since this list was made`:''}${done&&when?' · ':''}${when?`picked ${esc(when)}`:''}</div>`:''}
   </div>`;
 }
 
