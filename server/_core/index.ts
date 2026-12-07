@@ -405,6 +405,8 @@ async function startServer() {
     try { startAutomationCron(); } catch (e) { console.error('[startup] automation cron failed:', e); }
     // Nightly encrypted, verified database backup to private storage (build -226).
     try { startBackupCron(); } catch (e) { console.error('[startup] backup cron failed:', e); }
+    // -306: AI spending limits — 80 % / 100 % alerts, every 30 minutes (and soon after each cost).
+    try { void import('./aiBudget').then((m) => m.startAIBudgetJob()).catch(e => console.error('[startup] ai-budget job failed:', e)); } catch (e) { console.error('[startup] ai-budget job failed:', e); }
     // Daily (-278): workspaces closed more than 30 days ago are removed for good.
     try {
       const purge = () => { void import('./lifecycle').then(({ job }) => job('workspace-purge', async () => { await (await import('./workspaceAdmin')).purgeDeletedWorkspaces(); })).catch(e => console.error('[workspace] purge tick failed:', e)); };

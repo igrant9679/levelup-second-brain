@@ -354,7 +354,7 @@ export async function publicPlans(): Promise<Array<Omit<Plan, "priceMonthly" | "
   return out;
 }
 
-async function ownerContact(wsId: number): Promise<{ id: number; email: string | null; name: string | null } | null> {
+export async function ownerContact(wsId: number): Promise<{ id: number; email: string | null; name: string | null } | null> {
   const { getWorkspace } = await import("./workspace");
   const ws = await getWorkspace(wsId);
   if (!ws || !ws.ownerUserId) return null;

@@ -512,7 +512,7 @@ function _wsConsoleHtml(){
   h+='<div class="ws-card" id="ws-launch-card"><h3>Ready to open sign-up?</h3><p id="ws-launch-sum">Checking…</p><div class="ws-row"><button class="btn btn-s"'+_wsAct('wsOpenLaunch')+'>Open the launch checklist</button></div></div>';
   h+='<div class="ws-card"><h3>Billing &amp; sign-up</h3><p>Plans and their Stripe prices, the free trial, and whether anyone can create a workspace from the sign-in page.</p><div class="ws-row"><button class="btn btn-s"'+_wsAct('wsOpenBillingAdmin')+'>Open billing &amp; sign-up</button></div></div>';
   h+='<div class="ws-card"><h3>LevelUp’s AI keys</h3><p>The keys every workspace without its own AI key uses (within its daily limit). Only you can change them — your own workspace’s keys in Settings → AI Features are separate, so its admins can’t touch anyone else’s AI.</p><div class="ws-row"><button class="btn btn-s"'+_wsAct('wsOpenPlatformAI')+'>Open LevelUp’s AI keys</button></div></div>';
-  h+='<div class="ws-card"><h3>AI spending</h3><p>What AI costs: calls, tokens and dollars per workspace and per model, and above all what <b>LevelUp pays</b> on its own keys for workspaces that have none.</p><div class="ws-row"><button class="btn btn-s"'+_wsAct('wsOpenAISpend')+'>Open AI spending</button></div></div>';
+  h+='<div class="ws-card"><h3>AI spending</h3><p>What AI costs: calls, tokens and dollars per workspace and per model, and above all what <b>LevelUp pays</b> on its own keys for workspaces that have none. Set monthly limits and alerts there.</p><div class="ws-row"><button class="btn btn-s"'+_wsAct('wsOpenAISpend')+'>Open AI spending</button></div></div>';
   h+='<div class="ws-card"><h3>Create a workspace</h3><p>You name it and say who will own it. They get an email with a link: someone new sets a password; someone who already has a LevelUp login adds this workspace to it.</p>'
     +'<div class="ws-row"><div class="ws-f"><label for="wsc-name">Workspace name</label><input class="inp" id="wsc-name" maxlength="120" placeholder="Acme Inc."></div>'
     +'<div class="ws-f"><label for="wsc-email">Owner’s email</label><input class="inp" id="wsc-email" type="email" placeholder="owner@acme.com"></div>'
@@ -667,10 +667,82 @@ async function wsOpenAISpend(period){
   if(period)_wsSpendPeriod=period;
   wsModal('<div class="ws-h"><h2>AI spending</h2><button class="btn btn-s"'+_wsAct('wsOpenConsole')+'>← Platform console</button></div>'
     +'<div class="ws-row" role="group" aria-label="Period">'+_WS_SPEND_PERIODS.map(function(p){return '<button class="btn btn-s'+(p[0]===_wsSpendPeriod?' btn-p':'')+'" aria-pressed="'+(p[0]===_wsSpendPeriod)+'"'+_wsAct('wsOpenAISpend',[p[0]])+'>'+_wsEsc(p[1])+'</button>';}).join('')+'</div>'
+    +'<div id="ws-budget"></div>'
     +'<div id="ws-spend"><p style="font-size:12.5px;color:var(--t2)"><span class="lu-skel" role="status" aria-label="Loading"><i></i><i></i><i></i></span></p></div>',true);
+  _wsBudgetLoad();
   var box=document.getElementById('ws-spend');
   try{var r=await _trpc('aiSettings.platformUsage',{period:_wsSpendPeriod},'query');if(box)box.innerHTML=_wsSpendHtml(r);}
   catch(e){if(box)box.innerHTML='<p style="color:var(--red);font-size:13px">'+_wsEsc((e&&e.message)||'Could not load')+'</p>';}
+}
+// ─── AI spending limits (build -306, operator only) ─────────────────────────
+// LevelUp's monthly budget on its own keys, a default limit per workspace,
+// per-workspace overrides, and what happens at 100 % (_core/aiBudget.ts).
+async function _wsBudgetLoad(b){
+  var box=document.getElementById('ws-budget');if(!box)return;
+  try{if(!b)b=await _trpc('aiSettings.platformBudget',undefined,'query');box.innerHTML=_wsBudgetHtml(b);}
+  catch(e){box.innerHTML='<div class="ws-card"><p style="color:var(--red);font-size:13px">'+_wsEsc((e&&e.message)||'Could not load the limits')+'</p></div>';}
+}
+function _wsBudBar(spent,limit){
+  if(!limit)return '';
+  var pct=Math.min(100,Math.round(spent/limit*100));
+  var col=pct>=100?'var(--red)':pct>=80?'var(--warn)':'var(--ac)';
+  return '<div role="progressbar" aria-label="Spent of limit" aria-valuemin="0" aria-valuemax="100" aria-valuenow="'+pct+'" style="height:8px;background:var(--s3,rgba(127,127,127,.18));border-radius:5px;overflow:hidden;margin:6px 0"><div style="height:100%;width:'+pct+'%;background:'+col+'"></div></div>';
+}
+function _wsBudChip(level,stopped){
+  if(stopped)return ' <span style="font-size:11px;font-weight:600;color:#fff;background:var(--red);border-radius:9px;padding:1px 8px">stopped</span>';
+  if(level>=100)return ' <span style="font-size:11px;font-weight:600;color:var(--red)">limit reached</span>';
+  if(level>=80)return ' <span style="font-size:11px;font-weight:600;color:var(--warn)">80% used</span>';
+  return '';
+}
+function _wsBudgetHtml(b){
+  var c=b.config||{},stop=c.atLimit==='stop';
+  var h='<div class="ws-card"><h3>Monthly limits</h3>';
+  h+='<p style="margin:0 0 4px">This month ('+_wsEsc(b.month)+'): LevelUp has spent <b>'+_wsUsd(b.platformSpent)+'</b> on its own keys'+(c.monthlyUsd?' of a <b>'+_wsUsd(c.monthlyUsd)+'</b> budget':' — no budget set')+'.'+_wsBudChip(b.level,b.stopped)+'</p>';
+  h+=_wsBudBar(b.platformSpent,c.monthlyUsd);
+  if(b.stopped)h+='<p style="margin:4px 0;color:var(--red);font-size:12.5px">LevelUp’s keys have stopped answering until the 1st. Workspaces with their own key are not affected.</p>';
+  h+='<div class="ws-row" style="flex-wrap:wrap;gap:12px;align-items:flex-end;margin-top:8px">'
+    +'<label style="font-size:12px">Monthly budget for LevelUp’s keys<br><input class="inp" id="ws-bud-month" type="number" min="0" step="1" inputmode="decimal" placeholder="No budget" value="'+(c.monthlyUsd||'')+'" style="width:150px" aria-label="Monthly budget for LevelUp’s keys, US dollars"></label>'
+    +'<label style="font-size:12px">Default limit per workspace<br><input class="inp" id="ws-bud-ws" type="number" min="0" step="1" inputmode="decimal" placeholder="No limit" value="'+(c.perWorkspaceUsd||'')+'" style="width:150px" aria-label="Default monthly limit per workspace on LevelUp’s keys, US dollars"></label>'
+    +'</div>';
+  h+='<fieldset style="border:0;padding:0;margin:10px 0 0"><legend style="font-size:12px;font-weight:600;margin-bottom:4px">At a limit</legend>'
+    +'<label style="display:block;font-size:12.5px;margin:2px 0"><input type="radio" name="ws-bud-at" value="notify"'+(stop?'':' checked')+'> Keep going and email me</label>'
+    +'<label style="display:block;font-size:12.5px;margin:2px 0"><input type="radio" name="ws-bud-at" value="stop"'+(stop?' checked':'')+'> Stop LevelUp’s keys until the 1st (people are asked to add their own key)</label></fieldset>';
+  h+='<p style="font-size:11.5px;margin:8px 0 0">Emails go out at 80% and 100%: LevelUp’s budget to you; a workspace’s limit to its owner (and to you at 100%). A workspace using its own key is never limited. Leave a box empty for no limit. Costs are what the providers report, or worked out from published prices, so a limit can be passed by a few cents of answers already on the way.</p>';
+  h+='<div class="ws-row"><button class="btn btn-p btn-s"'+_wsAct('wsBudgetSave')+'>Save limits</button></div></div>';
+  // per workspace
+  var ws=b.workspaces||[];
+  h+='<div class="ws-card"><h3>Limits per workspace</h3>';
+  if(!ws.length)h+='<p>No workspace has used LevelUp’s keys this month. The default limit above applies to every workspace.</p>';
+  else{
+    h+='<div class="ws-scroll"><table class="ws-tbl"><thead><tr><th>Workspace</th><th>This month on LevelUp’s keys</th><th>Limit</th><th>Change</th></tr></thead><tbody>';
+    ws.forEach(function(w){
+      var lim=w.override==='none'?'No limit':w.override==='default'?(c.perWorkspaceUsd?'Default ('+_wsUsd(c.perWorkspaceUsd)+')':'Default (none)'):_wsUsd(w.limitUsd);
+      h+='<tr><td>'+_wsEsc(w.name)+'</td><td>'+_wsUsd(w.spent)+_wsBudChip(w.level,false)+'</td><td>'+_wsEsc(lim)+'</td><td style="white-space:nowrap">'
+        +'<input class="inp" id="ws-lim-'+w.workspaceId+'" type="number" min="0" step="1" inputmode="decimal" placeholder="$" value="'+(w.override!=='none'&&w.override!=='default'?w.limitUsd:'')+'" style="width:84px" aria-label="Monthly limit for '+_wsEsc(w.name)+', US dollars"> '
+        +'<button class="btn btn-s"'+_wsAct('wsBudgetLimit',[w.workspaceId,'set'])+'>Set</button> '
+        +'<button class="btn btn-s"'+_wsAct('wsBudgetLimit',[w.workspaceId,'none'])+'>No limit</button> '
+        +'<button class="btn btn-s"'+_wsAct('wsBudgetLimit',[w.workspaceId,'default'])+'>Default</button></td></tr>';
+    });
+    h+='</tbody></table></div><p style="font-size:11.5px;margin:6px 0 0">Workspaces appear here once they use LevelUp’s keys this month, or once they have their own limit.</p>';
+  }
+  return h+'</div>';
+}
+function _wsUsdIn(id){var el=document.getElementById(id);var v=el?String(el.value).trim():'';if(!v)return null;var n=Number(v);return isFinite(n)&&n>0?n:null;}
+async function wsBudgetSave(){
+  var at=(document.querySelector('input[name="ws-bud-at"]:checked')||{}).value||'notify';
+  var m=document.getElementById('ws-bud-month'),w=document.getElementById('ws-bud-ws');
+  var bad=[m,w].some(function(el){var v=el?String(el.value).trim():'';return v&&!(Number(v)>0);});
+  if(bad){toast('Enter an amount above $0, or leave the box empty for no limit','warn',6000);return;}
+  try{
+    await _trpc('aiSettings.setPlatformBudget',{monthlyUsd:_wsUsdIn('ws-bud-month'),perWorkspaceUsd:_wsUsdIn('ws-bud-ws'),atLimit:at},'mutation');
+    toast('Limits saved','success',3000);_wsBudgetLoad();
+  }catch(e){toast((e&&e.message)||'Could not save','error',8000);}
+}
+async function wsBudgetLimit(wsId,mode){
+  var limit=mode;
+  if(mode==='set'){var n=_wsUsdIn('ws-lim-'+wsId);if(n==null){toast('Enter an amount above $0','warn',5000);return;}limit=n;}
+  try{_wsBudgetLoad(await _trpc('aiSettings.setWorkspaceLimit',{workspaceId:Number(wsId),limit:limit},'mutation'));toast('Limit saved','success',3000);}
+  catch(e){toast((e&&e.message)||'Could not save','error',8000);}
 }
 function _wsSpendHtml(r){
   var t=r.total||{calls:0},src=r.bySource||{};
@@ -1170,6 +1242,13 @@ async function _wsBillReturn(){
     if(!(_wsMe.billing&&_wsMe.billing.locked))wsOpenSettings('billing');
   }
 }
+// ?console=ai-spend (the AI budget emails, -306): the operator lands on AI spending.
+function _wsConsoleLink(){
+  var q;try{q=new URLSearchParams(location.search);}catch(_){return;}
+  var v=q.get('console');if(!v)return;
+  try{q.delete('console');history.replaceState(null,'',location.pathname+(q.toString()?'?'+q.toString():'')+location.hash);}catch(_){}
+  if(v==='ai-spend'&&_wsMe&&_wsMe.isOperator)setTimeout(function(){wsOpenAISpend('month');},400);
+}
 // called at the end of wsBoot: what does this workspace's billing mean for this person, right now?
 function _wsBillAfterBoot(){
   try{
@@ -1181,6 +1260,7 @@ function _wsBillAfterBoot(){
     }
     _wsBillBar();
     _wsBillReturn();
+    _wsConsoleLink();
     _wsLoadPub().then(function(){_wsPaintUserMenu();});
   }catch(_){}
 }

@@ -108,6 +108,8 @@ export async function recordAIUsage(u: UsageInput, at: Date = new Date()): Promi
       VALUES (${day}, ${workspaceId}, ${userId}, ${provider}, ${model}, ${keySource}, 1, ${d.inputTokens}, ${d.outputTokens}, ${d.costMicros}, ${d.estimatedMicros}, ${d.unpriced})
       ON DUPLICATE KEY UPDATE calls = calls + 1, inputTokens = inputTokens + VALUES(inputTokens), outputTokens = outputTokens + VALUES(outputTokens),
         costMicros = costMicros + VALUES(costMicros), estimatedMicros = estimatedMicros + VALUES(estimatedMicros), unpricedCalls = unpricedCalls + VALUES(unpricedCalls)`);
+    // -306: the limits see the new cost at once (and the alerts look soon after)
+    if (d.costMicros > 0) (await import("./aiBudget")).noteSpend(workspaceId, keySource, d.costMicros);
   } catch (e) {
     console.warn("[ai-usage] could not record:", String((e as Error)?.message || e).slice(0, 160));
   }

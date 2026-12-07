@@ -726,7 +726,8 @@ function renderSettingsHTML(){
   <div style="padding:12px;background:var(--s2);border-radius:8px;border:1px solid var(--brd);margin-bottom:12px">
     <h4 style="font-size:12px;font-weight:600;margin-bottom:4px">💵 AI use this month</h4>
     <div id="ai-usage-box" style="font-size:11px;color:var(--t3)" aria-live="polite"><span class="lu-skel one" role="status" aria-label="Loading"><i></i></span></div>
-  </div>${(setTimeout(_aiUsageLoad,0),'')}`:''}
+    <div id="ai-budget-box" style="font-size:11px;color:var(--t3);margin-top:10px;padding-top:10px;border-top:1px solid var(--brd)"></div>
+  </div>${(setTimeout(_aiUsageLoad,0),setTimeout(_aiBudgetLoad,0),'')}`:''}
   <!-- AI Provider Keys (-214: the browser only ever sees a masked hint) -->
   <div style="padding:12px;background:var(--s2);border-radius:8px;border:1px solid var(--brd);margin-bottom:12px">
     <h4 style="font-size:12px;font-weight:600;margin-bottom:4px">🔑 AI Provider API Keys</h4>
@@ -8520,6 +8521,40 @@ async function _aiUsageLoad(){
   const el=document.getElementById('ai-usage-box');if(!el)return;
   try{el.innerHTML=_aiUsageHtml(await _trpc('aiSettings.usage',{period:'month'},'query'));}
   catch(e){el.textContent='Could not load: '+String(e&&e.message||e).slice(0,120);}
+}
+// AI limits (-306): LevelUp's allowance for this workspace (set by LevelUp) and a budget for its own keys.
+function _aiBudBar(spent,limit){
+  if(!limit)return '';
+  const pct=Math.min(100,Math.round(spent/limit*100));
+  const col=pct>=100?'var(--red)':pct>=80?'var(--warn)':'var(--ac)';
+  return '<div role="progressbar" aria-label="Spent of limit" aria-valuemin="0" aria-valuemax="100" aria-valuenow="'+pct+'" style="height:6px;background:rgba(127,127,127,.18);border-radius:4px;overflow:hidden;margin:4px 0 6px"><div style="height:100%;width:'+pct+'%;background:'+col+'"></div></div>';
+}
+function _aiBudgetHtml(b){
+  const p=b.platform||{},o=b.own||{};
+  let h='';
+  if(p.stopped){
+    h+='<div style="color:var(--red);font-size:12px;margin-bottom:8px"><b>'+(p.stopScope==='platform'?'LevelUp’s AI allowance for this month is used up.':'This workspace’s AI allowance on LevelUp’s key is used up for this month.')+'</b> AI on LevelUp’s key is paused until the 1st. Add your own key above to keep using AI now.</div>';
+  }
+  if(p.limitUsd){
+    h+='<div style="font-size:12px;color:var(--t1)">LevelUp’s allowance for this workspace: <b>'+_aiMoney(p.spent)+'</b> of <b>'+_aiMoney(p.limitUsd)+'</b> this month</div>'+_aiBudBar(p.spent,p.limitUsd);
+    if(!p.stopped&&p.level>=80)h+='<div style="margin-bottom:6px;color:var(--warn)">'+(p.level>=100?'The allowance is reached.':'80% of the allowance is used.')+' Your own AI key isn’t counted against it.</div>';
+  }
+  h+='<label style="display:block;font-size:12px;color:var(--t1);margin-top:4px">Budget for your own AI keys (per month)</label>'
+    +'<div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin-top:4px"><span>$</span><input class="inp" id="ai-own-budget" type="number" min="0" step="1" inputmode="decimal" placeholder="None" value="'+(o.monthlyUsd||'')+'" style="width:110px" aria-label="Monthly budget for your own AI keys, US dollars"><button class="btn btn-s" onclick="_aiOwnBudgetSave()">Save</button></div>';
+  if(o.monthlyUsd)h+='<div style="margin-top:6px;color:var(--t1)">Your own keys this month: about <b>'+_aiMoney(o.spent)+'</b> of <b>'+_aiMoney(o.monthlyUsd)+'</b></div>'+_aiBudBar(o.spent,o.monthlyUsd);
+  h+='<div style="margin-top:4px">The workspace owner gets an email at 80% and 100%. It never stops AI — your provider’s own bill is the exact figure.</div>';
+  return h;
+}
+async function _aiBudgetLoad(){
+  const el=document.getElementById('ai-budget-box');if(!el)return;
+  try{el.innerHTML=_aiBudgetHtml(await _trpc('aiSettings.budget',undefined,'query'));}
+  catch(e){el.textContent='Could not load the limits: '+String(e&&e.message||e).slice(0,120);}
+}
+async function _aiOwnBudgetSave(){
+  const el=document.getElementById('ai-own-budget');const v=el?String(el.value).trim():'';
+  if(v&&!(Number(v)>0)){toast('Enter an amount above $0, or leave it empty for no budget','warn',5000);return;}
+  try{const r=await _trpc('aiSettings.setOwnBudget',{monthlyUsd:v?Number(v):null},'mutation');toast(r&&r.monthlyUsd?'Budget saved':'Budget removed','success',3000);_aiBudgetLoad();}
+  catch(e){toast((e&&e.message)||'Could not save','error',8000);}
 }
 // The line under "Active Provider": ready, ready on LevelUp's shared OpenRouter key, or a key is needed.
 function _aiReadyLine(){

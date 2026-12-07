@@ -232,6 +232,11 @@ export async function resolveRequestAI(input: { provider?: string; apiKey?: stri
   const explicit = String(input.apiKey || "").trim();
   if (explicit) { await spend(); return { provider: (input.provider || "manus") as AIProvider, apiKey: explicit, keySource: "typed" }; }
   const r = await resolveWorkspaceAI();
+  // -306: LevelUp's monthly AI limits ("stop" at the limit) — only LevelUp's own keys are ever stopped
+  if (r.source === "platform") {
+    const { currentWorkspaceId } = await import("./memberContext");
+    await (await import("./aiBudget")).assertPlatformBudget(await currentWorkspaceId());
+  }
   if (r.source !== "workspace") await spend();
   return { provider: r.provider, apiKey: r.apiKey, ...(r.model ? { model: r.model } : {}), keySource: keySourceOf(r) };
 }
@@ -259,6 +264,11 @@ export async function callWorkspaceAI(o: { systemPrompt: string; userContent: st
   const { provider, apiKey, source, model } = await resolveWorkspaceAI();
   const { currentMemberId } = await import("./memberContext");
   const member = currentMemberId();
+  if (source === "platform") {
+    const { currentWorkspaceId } = await import("./memberContext");
+    const b = await (await import("./aiBudget")).platformBlock(await currentWorkspaceId());
+    if (b) throw new Error(b.message); // callers fall back to their non-AI text
+  }
   if (member && source !== "workspace") {
     const { trySpendQuota } = await import("./quota");
     if (!(await trySpendQuota(member, "ai"))) throw new Error("today's AI allowance for this workspace is used up");

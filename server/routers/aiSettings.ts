@@ -201,6 +201,52 @@ export const aiSettingsRouter = router({
       return usageSummary(usageRange(input?.period || "month"));
     }),
 
+  /**
+   * AI spending limits (-306). A workspace's owner / admins: this month's spend
+   * against LevelUp's allowance for it and against their own-key budget.
+   */
+  budget: protectedProcedure.query(async ({ ctx }) => {
+    if (!(await canManageAIKeys(ctx.user))) throw new TRPCError({ code: "FORBIDDEN", message: "Only the workspace owner or an admin can see AI limits." });
+    const ws = await wsIdOf(ctx.user as any);
+    const { workspaceBudgetStatus } = await import("../_core/aiBudget");
+    return workspaceBudgetStatus(typeof ws === "number" && ws > 0 ? ws : 0);
+  }),
+
+  /** A budget for the workspace's OWN keys: emails at 80 % and 100 %, never stops anything. null = none. */
+  setOwnBudget: protectedProcedure
+    .input(z.object({ monthlyUsd: z.number().min(0).max(1_000_000).nullable() }))
+    .mutation(async ({ ctx, input }) => {
+      if (!(await canManageAIKeys(ctx.user))) throw new TRPCError({ code: "FORBIDDEN", message: "Only the workspace owner or an admin can set an AI budget." });
+      const ws = await wsIdOf(ctx.user as any);
+      if (!(typeof ws === "number" && ws > 0)) throw new TRPCError({ code: "BAD_REQUEST", message: "No workspace." });
+      const { setOwnBudget } = await import("../_core/aiBudget");
+      return { monthlyUsd: await setOwnBudget(ws, input.monthlyUsd) };
+    }),
+
+  /** LevelUp's AI budget and every workspace's limit on LevelUp's keys — the operator only. */
+  platformBudget: operatorProcedure.query(async () => (await import("../_core/aiBudget")).platformBudgetStatus()),
+
+  setPlatformBudget: operatorProcedure
+    .input(z.object({
+      monthlyUsd: z.number().min(0).max(1_000_000).nullable().optional(),
+      perWorkspaceUsd: z.number().min(0).max(1_000_000).nullable().optional(),
+      atLimit: z.enum(["notify", "stop"]).optional(),
+    }))
+    .mutation(async ({ input }) => {
+      const { setBudgetConfig } = await import("../_core/aiBudget");
+      return setBudgetConfig(input);
+    }),
+
+  setWorkspaceLimit: operatorProcedure
+    .input(z.object({ workspaceId: z.number().int().positive(), limit: z.union([z.literal("default"), z.literal("none"), z.number().positive().max(1_000_000)]) }))
+    .mutation(async ({ input }) => {
+      const { getWorkspace } = await import("../_core/workspace");
+      if (!(await getWorkspace(input.workspaceId))) throw new TRPCError({ code: "NOT_FOUND", message: "No such workspace." });
+      const { setWorkspaceOverride, platformBudgetStatus } = await import("../_core/aiBudget");
+      await setWorkspaceOverride(input.workspaceId, input.limit);
+      return platformBudgetStatus();
+    }),
+
   platformGet: operatorProcedure.query(async () => platformAIStatus()),
 
   /** Change LevelUp's own keys. Empty string clears. Audited. A new OpenRouter key is checked first. */

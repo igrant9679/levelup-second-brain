@@ -196,6 +196,9 @@ async function sweep(actor: Member, victim: { owner: Member; member: Member; ws:
   for (const p of paths) {
     // never ask the app to sign the actor out / change their own password mid-sweep
     if (/^(auth\.logout|auth\.signOutEverywhere|emailAuth\.(setPassword|updateEmail|updateName|resetPassword|register|login)|workspace\.(requestDelete|switch)|team\.deleteMember)$/.test(p)) continue;
+    // operator tools whose whole job is to change another workspace's setting (tested on their own above);
+    // everyone else still runs them in their sweep and must be refused
+    if (actor.id === P.aOwner.id && /^aiSettings\.setWorkspaceLimit$/.test(p)) continue;
     const fn = leaf(caller, p);
     if (typeof fn !== "function") continue;
     let executed = false;
@@ -422,6 +425,45 @@ describe("two workspaces stay apart (real MySQL)", () => {
     const all = await (await callerFor(P.aOwner)).caller.aiSettings.platformUsage({ period: "month" });
     expect(all.byWorkspace.map((w: any) => w.name)).toEqual(expect.arrayContaining(["Beta Corp"]));
     expect(all.bySource.platform.cost).toBeCloseTo(0.5, 6);
+  });
+
+  it("AI limits (-306): the operator sets LevelUp's limits; a workspace sees and sets only its own", async () => {
+    const op = (await callerFor(P.aOwner)).caller;
+    const bo = (await callerFor(P.bOwner)).caller;
+    const bm = (await callerFor(P.bMember)).caller;
+    // only the operator touches LevelUp's budget and the per-workspace limits
+    await expect(bo.aiSettings.platformBudget()).rejects.toMatchObject({ code: "FORBIDDEN" });
+    await expect(bo.aiSettings.setPlatformBudget({ monthlyUsd: 1, atLimit: "stop" })).rejects.toMatchObject({ code: "FORBIDDEN" });
+    await expect(bo.aiSettings.setWorkspaceLimit({ workspaceId: WS_B, limit: "none" })).rejects.toMatchObject({ code: "FORBIDDEN" });
+    await expect(bo.aiSettings.setWorkspaceLimit({ workspaceId: 1, limit: 0.01 })).rejects.toMatchObject({ code: "FORBIDDEN" });
+    // members don't see or set the workspace's limits
+    await expect(bm.aiSettings.budget()).rejects.toMatchObject({ code: "FORBIDDEN" });
+    await expect(bm.aiSettings.setOwnBudget({ monthlyUsd: 3 })).rejects.toMatchObject({ code: "FORBIDDEN" });
+
+    await op.aiSettings.setPlatformBudget({ monthlyUsd: 100, perWorkspaceUsd: 0.4, atLimit: "notify" });
+    let p = await op.aiSettings.setWorkspaceLimit({ workspaceId: WS_B, limit: 2 });
+    const ws1 = p.workspaces.find((w: any) => w.workspaceId === 1);
+    expect(ws1).toMatchObject({ spent: 0.5, override: "default", limitUsd: 0.4, level: 100 }); // the -305 row above
+    expect(p.workspaces.find((w: any) => w.workspaceId === WS_B)).toMatchObject({ name: "Beta Corp", spent: 0, override: "2", limitUsd: 2 });
+
+    const mine = await bo.aiSettings.budget();
+    expect(mine.platform).toMatchObject({ spent: 0, limitUsd: 2, level: 0, stopped: false });
+    expect((await bo.aiSettings.setOwnBudget({ monthlyUsd: 5 })).monthlyUsd).toBe(5);
+    expect((await bo.aiSettings.budget()).own.monthlyUsd).toBe(5);
+    expect((await op.aiSettings.budget()).own.monthlyUsd).toBeNull(); // workspace 1 untouched
+    const stored = await q("SELECT workspaceId, `key` FROM workspace_settings WHERE `key` IN ('aiOwnBudget','aiPlatformLimitUsd') ORDER BY `key`");
+    expect(stored).toEqual([{ workspaceId: WS_B, key: "aiOwnBudget" }, { workspaceId: WS_B, key: "aiPlatformLimitUsd" }]);
+
+    // "stop" pauses LevelUp's key for workspace 1 (over its $0.40) but not for B (under its $2)
+    await op.aiSettings.setPlatformBudget({ atLimit: "stop" });
+    const { platformBlock } = await import("./_core/aiBudget");
+    expect(await platformBlock(1)).toMatchObject({ scope: "workspace" });
+    expect(await platformBlock(WS_B)).toBeNull();
+
+    await op.aiSettings.setPlatformBudget({ monthlyUsd: null, perWorkspaceUsd: null, atLimit: "notify" });
+    p = await op.aiSettings.setWorkspaceLimit({ workspaceId: WS_B, limit: "default" });
+    await bo.aiSettings.setOwnBudget({ monthlyUsd: null });
+    expect(await q("SELECT 1 FROM workspace_settings WHERE `key` IN ('aiOwnBudget','aiPlatformLimitUsd')")).toEqual([]);
   });
 
   it("daily limits are counted per workspace", async () => {
