@@ -1685,6 +1685,48 @@ function _wsBillInit(){
         ].join('\n')});
     }
   }catch(_){}
+  // -306: AI spending and limits
+  try{
+    if(typeof HC_ARTICLES!=='undefined'&&Array.isArray(HC_ARTICLES)&&!HC_ARTICLES.some(function(a){return a.slug==='ai-spending-limits';})){
+      HC_ARTICLES.push({id:80,slug:'ai-spending-limits',catId:7,title:'AI spending, allowances and budgets',
+        summary:'What LevelUp counts when you use AI, what it costs on LevelUp’s key or your own, the monthly allowance LevelUp can set for your workspace, what happens when it runs out, and a budget for your own AI keys.',
+        tags:['ai','spending','cost','costs','price','tokens','usage','budget','limit','limits','allowance','used up','paused','own key','api key','openrouter','openai','anthropic','gemini','alert','email','month'],
+        body:[
+          '## AI spending, allowances and budgets',
+          '',
+          '### What is counted',
+          'Every AI answer in LevelUp is counted: which model answered, how much text went in and came out (measured in **tokens**) and what it cost. **The text itself is never kept.** Each answer is also marked with whose key paid for it:',
+          '- **LevelUp’s shared key** — used when your workspace has no AI key of its own. LevelUp pays.',
+          '- **Your own key** — a key your workspace added in Settings → AI Features. Your AI provider bills you directly.',
+          '- **The built-in model** — counted, but it has no price.',
+          '',
+          '### How the cost is worked out',
+          'OpenRouter reports the cost of every answer, so those amounts are exact. OpenAI, Anthropic and Google report only tokens, so LevelUp works the cost out from their published prices and shows it as “about”. Your AI provider’s own bill is always the exact figure.',
+          '',
+          '### Where to see it',
+          '**Settings → AI Features → AI use this month** (workspace owner and admins): the number of AI answers, the tokens, the cost, and the split between LevelUp’s key and your own. Ordinary members don’t see it.',
+          '',
+          '### LevelUp’s monthly allowance for your workspace',
+          'LevelUp can set a monthly dollar allowance for what its shared key may spend on your workspace. When it does, the same card shows how much of it is used this month, with a bar.',
+          '- The workspace owner gets an email at **80%** and at **100%**.',
+          '- At 100%, AI either keeps working, or — if LevelUp has chosen to stop at the limit — LevelUp’s key **pauses until the 1st of next month**. You’ll see “This workspace’s AI allowance on LevelUp’s key is used up”. Features that use AI in the background (coach check-ins, digest summaries) carry on without the AI part.',
+          '- **To keep using AI straight away, add your own AI key** in Settings → AI Features. Your own key is never counted against this allowance and is never paused.',
+          '',
+          '### A budget for your own AI keys',
+          'In the same card, the owner or an admin can set a monthly **budget for your own keys**. The owner gets an email at 80% and at 100%. It **never stops AI** — it’s your key and your bill — and your provider’s bill is the exact figure. Leave the box empty for no budget.',
+          '',
+          '### The daily AI allowance',
+          'Separately from the monthly dollar amounts, answers on LevelUp’s key count toward a **daily number of AI answers** per person and per workspace. It resets at midnight UTC. Answers on your own key don’t count toward it.',
+          '',
+          '### For the platform operator',
+          '**Platform console → AI spending** shows what AI costs across every workspace, and at the top, **Monthly limits**:',
+          '- a monthly budget for LevelUp’s own keys (alerts to you at 80% and 100%);',
+          '- a default limit per workspace, and a different limit — or no limit — for any one workspace;',
+          '- what happens at 100%: **Keep going and email me**, or **Stop LevelUp’s keys until the 1st**.',
+          'Emails go to you for LevelUp’s budget, and to a workspace’s owner for its limit (to you as well at 100%). Costs can pass a limit by a few cents of answers that were already on their way.',
+        ].join('\n')});
+    }
+  }catch(_){}
 }
 
 // ─── wiring ─────────────────────────────────────────────────────────────────

@@ -107,23 +107,52 @@ async function startChrome(chromePath) {
 }
 
 /** Launch headless Chrome and connect to its first page. */
-export async function openBrowser() {
-  const chromePath = findChrome();
-  if (!chromePath) throw new Error('No Chrome/Edge found — set CHROME_PATH.');
-  sweepStaleProfiles();
+/** Start Chrome and connect to its first page — once. Cleans up on failure. */
+async function launchOnce(chromePath) {
   const { profile, chrome, port } = await startChrome(chromePath);
   let ws = null;
   try {
     const targets = await (await fetch(`http://127.0.0.1:${port}/json/list`)).json();
     const page = targets.find(t => t.type === 'page');
+    if (!page) throw new Error('Chrome started without a page.');
     ws = new WebSocket(page.webSocketDebuggerUrl);
-    await new Promise((r, j) => { ws.onopen = r; ws.onerror = j; });
+    await new Promise((r, j) => { ws.onopen = r; ws.onerror = () => j(new Error('could not connect to Chrome')); });
+    return { profile, chrome, port, ws };
   } catch (e) {
     try { ws?.close(); } catch {}
     killTree(chrome);
     removeProfile(profile);
     throw e;
   }
+}
+
+/** How many times to try starting Chrome. A busy CI machine sometimes fails the
+ *  first start ("Chrome did not start."), which turned whole CI runs red with
+ *  nothing wrong in the code (2026-12-07). */
+export const LAUNCH_ATTEMPTS = 3;
+
+/** Try `launch` up to `attempts` times, waiting a little longer each time. */
+export async function withRetries(launch, { attempts = LAUNCH_ATTEMPTS, pause = 2000, log = (m) => console.warn(m) } = {}) {
+  let lastErr = null;
+  for (let i = 1; i <= attempts; i++) {
+    try { return await launch(); }
+    catch (e) {
+      lastErr = e;
+      if (i < attempts) {
+        log(`[headless] Chrome start ${i} of ${attempts} failed (${e && e.message}) — trying again`);
+        await new Promise(r => setTimeout(r, pause * i));
+      }
+    }
+  }
+  throw lastErr || new Error('Chrome did not start.');
+}
+
+export async function openBrowser() {
+  const chromePath = findChrome();
+  if (!chromePath) throw new Error('No Chrome/Edge found — set CHROME_PATH.');
+  sweepStaleProfiles();
+  const got = await withRetries(() => launchOnce(chromePath));
+  const { profile, chrome, port, ws } = got;
   let seq = 0; const pending = new Map();
   ws.onmessage = ev => {
     const m = JSON.parse(ev.data);
