@@ -126,6 +126,10 @@ describe("backups", () => {
     expect(row.imapPassword).toBe("[redacted]");
     expect(row.smtpHost).toBe("smtp.x.com");
     expect(redactRow("users", { id: 1, tokenVersion: 3, passwordHash: "h" })).toEqual({ id: 1, tokenVersion: 3, passwordHash: "[redacted]" });
+    // -305: token COUNTS stay (an int column — "[redacted]" made the restore fail); real tokens still go
+    expect(redactRow("ai_usage", { day: "2026-12-06", inputTokens: 1200, outputTokens: 300 })).toEqual({ day: "2026-12-06", inputTokens: 1200, outputTokens: 300 });
+    expect(redactRow("oauth_tokens", { id: 1, accessToken: "a", refreshToken: "r" })).toEqual({ id: 1, accessToken: "[redacted]", refreshToken: "[redacted]" });
+    expect(redactRow("password_reset_tokens", { id: 1, tokenHash: "h" }).tokenHash).toBe("[redacted]");
     expect(redactRow("system_settings", { key: "aiKey_openai", value: encryptSecret("sk") }).value).toBe("[redacted]");
   });
 });
