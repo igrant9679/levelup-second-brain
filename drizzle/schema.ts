@@ -1377,6 +1377,31 @@ export const usageCounters = mysqlTable("usage_counters", {
 }));
 
 /**
+ * AI spending (migration 0068, build -305). Daily running totals per
+ * (day, workspace, member, provider, model, key source): calls, tokens and the
+ * cost in millionths of a US dollar (`estimatedMicros` = the part LevelUp
+ * worked out from published prices). Written only by server/_core/aiUsage.ts.
+ */
+export const aiUsage = mysqlTable("ai_usage", {
+  day: varchar("day", { length: 10 }).notNull(),
+  workspaceId: int("workspaceId").notNull().default(0),
+  userId: int("userId").notNull().default(0),
+  provider: varchar("provider", { length: 16 }).notNull(),
+  model: varchar("model", { length: 120 }).notNull().default(""),
+  keySource: varchar("keySource", { length: 12 }).notNull(),
+  calls: int("calls").notNull().default(0),
+  inputTokens: bigint("inputTokens", { mode: "number" }).notNull().default(0),
+  outputTokens: bigint("outputTokens", { mode: "number" }).notNull().default(0),
+  costMicros: bigint("costMicros", { mode: "number" }).notNull().default(0),
+  estimatedMicros: bigint("estimatedMicros", { mode: "number" }).notNull().default(0),
+  unpricedCalls: int("unpricedCalls").notNull().default(0),
+  updatedAt: timestamp("updatedAt").defaultNow().onUpdateNow().notNull(),
+}, (t) => ({
+  pk: primaryKey({ name: "ai_usage_pk", columns: [t.day, t.workspaceId, t.userId, t.provider, t.model, t.keySource] }),
+  wsDay: index("idx_ai_usage_ws_day").on(t.workspaceId, t.day),
+}));
+
+/**
  * Scheduled-email send ledger (migration 0058). One row per email owed and
  * sent: (userId, kind, period), e.g. (7, "digest", "2026-10-25"). Senders
  * claim the row before sending, so two senders (server cron + an open tab, or

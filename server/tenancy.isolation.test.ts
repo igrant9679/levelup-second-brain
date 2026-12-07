@@ -402,6 +402,28 @@ describe("two workspaces stay apart (real MySQL)", () => {
     invalidateWorkspaceAI();
   });
 
+  it("AI spending (-305): a workspace sees only its own; only the operator sees everyone's", async () => {
+    const { recordAIUsage } = await import("./_core/aiUsage");
+    const { runAsMember } = await import("./_core/memberContext");
+    const aRow = (await q("SELECT * FROM users WHERE id = ?", [P.aMember.id]))[0];
+    const bRow = (await q("SELECT * FROM users WHERE id = ?", [P.bMember.id]))[0];
+    await runAsMember(aRow, () => recordAIUsage({ provider: "openrouter", model: "alpha/secret-model", keySource: "platform", inputTokens: 1000, outputTokens: 100, costUsd: 0.5 }));
+    await runAsMember(bRow, () => recordAIUsage({ provider: "openai", model: "gpt-4o-mini", keySource: "workspace", inputTokens: 2000, outputTokens: 200 }));
+    const rows = await q("SELECT workspaceId, userId, model FROM ai_usage ORDER BY workspaceId");
+    expect(rows.find((r) => r.model === "alpha/secret-model")).toMatchObject({ workspaceId: 1, userId: P.aMember.id });
+    expect(rows.find((r) => r.model === "gpt-4o-mini")).toMatchObject({ workspaceId: WS_B, userId: P.bMember.id });
+    const bo = (await callerFor(P.bOwner)).caller;
+    const mine = await bo.aiSettings.usage({ period: "month" });
+    expect(ser(mine)).not.toContain("alpha/secret-model");
+    expect(mine.total.calls).toBe(1);
+    expect(mine.bySource.workspace.calls).toBe(1);
+    await expect(bo.aiSettings.platformUsage({ period: "month" })).rejects.toMatchObject({ code: "FORBIDDEN" });
+    await expect((await callerFor(P.bMember)).caller.aiSettings.usage({ period: "month" })).rejects.toMatchObject({ code: "FORBIDDEN" });
+    const all = await (await callerFor(P.aOwner)).caller.aiSettings.platformUsage({ period: "month" });
+    expect(all.byWorkspace.map((w: any) => w.name)).toEqual(expect.arrayContaining(["Beta Corp"]));
+    expect(all.bySource.platform.cost).toBeCloseTo(0.5, 6);
+  });
+
   it("daily limits are counted per workspace", async () => {
     const { spendQuota, workspaceUsage } = await import("./_core/quota");
     const before = (await workspaceUsage(1)).ai.used;

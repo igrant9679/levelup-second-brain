@@ -9,6 +9,17 @@
 
 import { invokeLLM } from "./llm";
 import { openRouterChat, type OpenRouterUsage } from "./openRouter";
+import { recordAIUsage, type KeySource } from "./aiUsage";
+
+/** Tokens one answer used (build -305: recorded in ai_usage). */
+type Tok = { input: number; output: number } | null;
+type Answer = { text: string; tok: Tok; model: string };
+const MODEL = { openai: "gpt-4o-mini", claude: "claude-haiku-4-5", gemini: "gemini-2.5-flash" } as const;
+const num = (v: unknown) => (Number.isFinite(Number(v)) ? Number(v) : 0);
+const tokOpenAI = (u: any): Tok => (u ? { input: num(u.prompt_tokens), output: num(u.completion_tokens) } : null);
+const tokClaude = (u: any): Tok => (u ? { input: num(u.input_tokens) + num(u.cache_creation_input_tokens) + num(u.cache_read_input_tokens), output: num(u.output_tokens) } : null);
+// Gemini bills its "thinking" tokens as output.
+const tokGemini = (u: any): Tok => (u ? { input: num(u.promptTokenCount), output: num(u.candidatesTokenCount) + num(u.thoughtsTokenCount) } : null);
 
 export type AIProvider = "manus" | "openai" | "claude" | "gemini" | "openrouter";
 
@@ -29,9 +40,11 @@ export interface CallProviderOptions {
   maxTokens?: number;
   /** OpenRouter only: the model chosen in Settings (none → OpenRouter's default for LevelUp). */
   model?: string;
+  /** Whose key this is, for AI spending (-305): LevelUp's own (platform), the workspace's, or typed in the browser. */
+  keySource?: KeySource;
 }
 
-async function callOpenAI(opts: CallProviderOptions): Promise<string> {
+async function callOpenAI(opts: CallProviderOptions): Promise<Answer> {
   const resp = await fetch("https://api.openai.com/v1/chat/completions", {
     method: "POST",
     headers: {
@@ -39,7 +52,7 @@ async function callOpenAI(opts: CallProviderOptions): Promise<string> {
       Authorization: `Bearer ${opts.apiKey}`,
     },
     body: JSON.stringify({
-      model: "gpt-4o-mini",
+      model: MODEL.openai,
       messages: [
         { role: "system", content: opts.systemPrompt },
         { role: "user", content: opts.userContent },
@@ -54,11 +67,12 @@ async function callOpenAI(opts: CallProviderOptions): Promise<string> {
   }
   const data = (await resp.json()) as {
     choices: Array<{ message: { content: string } }>;
+    usage?: any;
   };
-  return data.choices?.[0]?.message?.content ?? "";
+  return { text: data.choices?.[0]?.message?.content ?? "", tok: tokOpenAI(data.usage), model: MODEL.openai };
 }
 
-async function callClaude(opts: CallProviderOptions): Promise<string> {
+async function callClaude(opts: CallProviderOptions): Promise<Answer> {
   // Anthropic does not have a strict JSON mode like OpenAI; we instruct in the prompt.
   const sys = opts.jsonMode
     ? `${opts.systemPrompt}\n\nReturn ONLY a valid JSON object, no commentary.`
@@ -71,7 +85,7 @@ async function callClaude(opts: CallProviderOptions): Promise<string> {
       "anthropic-version": "2023-06-01",
     },
     body: JSON.stringify({
-      model: "claude-haiku-4-5",
+      model: MODEL.claude,
       system: sys,
       messages: [{ role: "user", content: opts.userContent }],
       max_tokens: opts.maxTokens ?? 1024,
@@ -83,12 +97,13 @@ async function callClaude(opts: CallProviderOptions): Promise<string> {
   }
   const data = (await resp.json()) as {
     content: Array<{ type: string; text: string }>;
+    usage?: any;
   };
-  return data.content?.find((c) => c.type === "text")?.text ?? "";
+  return { text: data.content?.find((c) => c.type === "text")?.text ?? "", tok: tokClaude(data.usage), model: MODEL.claude };
 }
 
-async function callGemini(opts: CallProviderOptions): Promise<string> {
-  const model = "gemini-2.5-flash";
+async function callGemini(opts: CallProviderOptions): Promise<Answer> {
+  const model = MODEL.gemini;
   const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${opts.apiKey}`;
   const resp = await fetch(url, {
     method: "POST",
@@ -108,8 +123,9 @@ async function callGemini(opts: CallProviderOptions): Promise<string> {
   }
   const data = (await resp.json()) as {
     candidates: Array<{ content: { parts: Array<{ text: string }> } }>;
+    usageMetadata?: any;
   };
-  return data.candidates?.[0]?.content?.parts?.[0]?.text ?? "";
+  return { text: data.candidates?.[0]?.content?.parts?.[0]?.text ?? "", tok: tokGemini(data.usageMetadata), model };
 }
 
 async function callOpenRouter(opts: CallProviderOptions): Promise<{ text: string; usage: OpenRouterUsage | null; model: string }> {
@@ -123,7 +139,7 @@ async function callOpenRouter(opts: CallProviderOptions): Promise<{ text: string
   });
 }
 
-async function callManus(opts: CallProviderOptions): Promise<string> {
+async function callManus(opts: CallProviderOptions): Promise<Answer> {
   const response = await invokeLLM({
     messages: [
       { role: "system", content: opts.systemPrompt },
@@ -134,7 +150,7 @@ async function callManus(opts: CallProviderOptions): Promise<string> {
       : {}),
   });
   const content = response?.choices?.[0]?.message?.content;
-  return typeof content === "string" ? content : "";
+  return { text: typeof content === "string" ? content : "", tok: tokOpenAI(response?.usage), model: "builtin" };
 }
 
 // ─── Multi-turn chat (build -196, the in-app agent) ─────────────────────────
@@ -157,6 +173,8 @@ export interface CallProviderChatOptions {
   /** Ask the model for a single JSON object. */
   jsonMode?: boolean;
   maxTokens?: number;
+  /** Whose key this is, for AI spending (-305). */
+  keySource?: KeySource;
   /** OpenRouter only: the model chosen in Settings. */
   model?: string;
 }
@@ -187,23 +205,23 @@ export function normalizeTurns(turns: ChatTurn[]): ChatTurn[] {
 
 const JSON_ONLY = "\n\nRespond with ONLY one valid JSON object. No prose before or after it, no markdown fences.";
 
-async function chatOpenAI(o: CallProviderChatOptions): Promise<string> {
+async function chatOpenAI(o: CallProviderChatOptions): Promise<Answer> {
   const resp = await fetch("https://api.openai.com/v1/chat/completions", {
     method: "POST",
     headers: { "Content-Type": "application/json", Authorization: `Bearer ${o.apiKey}` },
     body: JSON.stringify({
-      model: "gpt-4o-mini",
+      model: MODEL.openai,
       messages: [{ role: "system", content: o.system }, ...normalizeTurns(o.messages)],
       max_tokens: o.maxTokens ?? 2000,
       ...(o.jsonMode ? { response_format: { type: "json_object" } } : {}),
     }),
   });
   if (!resp.ok) throw new Error(`OpenAI error ${resp.status}: ${(await resp.text()).slice(0, 200)}`);
-  const data = (await resp.json()) as { choices: Array<{ message: { content: string } }> };
-  return data.choices?.[0]?.message?.content ?? "";
+  const data = (await resp.json()) as { choices: Array<{ message: { content: string } }>; usage?: any };
+  return { text: data.choices?.[0]?.message?.content ?? "", tok: tokOpenAI(data.usage), model: MODEL.openai };
 }
 
-async function chatClaude(o: CallProviderChatOptions): Promise<string> {
+async function chatClaude(o: CallProviderChatOptions): Promise<Answer> {
   const resp = await fetch("https://api.anthropic.com/v1/messages", {
     method: "POST",
     headers: {
@@ -212,18 +230,18 @@ async function chatClaude(o: CallProviderChatOptions): Promise<string> {
       "anthropic-version": "2023-06-01",
     },
     body: JSON.stringify({
-      model: "claude-haiku-4-5",
+      model: MODEL.claude,
       system: o.jsonMode ? o.system + JSON_ONLY : o.system,
       messages: normalizeTurns(o.messages),
       max_tokens: o.maxTokens ?? 2000,
     }),
   });
   if (!resp.ok) throw new Error(`Claude error ${resp.status}: ${(await resp.text()).slice(0, 200)}`);
-  const data = (await resp.json()) as { content: Array<{ type: string; text: string }> };
-  return data.content?.find((c) => c.type === "text")?.text ?? "";
+  const data = (await resp.json()) as { content: Array<{ type: string; text: string }>; usage?: any };
+  return { text: data.content?.find((c) => c.type === "text")?.text ?? "", tok: tokClaude(data.usage), model: MODEL.claude };
 }
 
-async function chatGemini(o: CallProviderChatOptions): Promise<string> {
+async function chatGemini(o: CallProviderChatOptions): Promise<Answer> {
   const url = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${o.apiKey}`;
   const resp = await fetch(url, {
     method: "POST",
@@ -241,8 +259,8 @@ async function chatGemini(o: CallProviderChatOptions): Promise<string> {
     }),
   });
   if (!resp.ok) throw new Error(`Gemini error ${resp.status}: ${(await resp.text()).slice(0, 200)}`);
-  const data = (await resp.json()) as { candidates: Array<{ content: { parts: Array<{ text: string }> } }> };
-  return data.candidates?.[0]?.content?.parts?.map((p) => p.text).join("") ?? "";
+  const data = (await resp.json()) as { candidates: Array<{ content: { parts: Array<{ text: string }> } }>; usageMetadata?: any };
+  return { text: data.candidates?.[0]?.content?.parts?.map((p) => p.text).join("") ?? "", tok: tokGemini(data.usageMetadata), model: MODEL.gemini };
 }
 
 async function chatOpenRouter(o: CallProviderChatOptions): Promise<{ text: string; usage: OpenRouterUsage | null; model: string }> {
@@ -256,21 +274,33 @@ async function chatOpenRouter(o: CallProviderChatOptions): Promise<{ text: strin
   });
 }
 
-async function chatManus(o: CallProviderChatOptions): Promise<string> {
+async function chatManus(o: CallProviderChatOptions): Promise<Answer> {
   const response = await invokeLLM({
     messages: [{ role: "system", content: o.system }, ...normalizeTurns(o.messages)],
     maxTokens: o.maxTokens ?? 2000,
     ...(o.jsonMode ? { response_format: { type: "json_object" as const } } : {}),
   });
   const content = response?.choices?.[0]?.message?.content;
-  return typeof content === "string" ? content : "";
+  return { text: typeof content === "string" ? content : "", tok: tokOpenAI(response?.usage), model: "builtin" };
+}
+
+/**
+ * Record what an answer used (-305). Not awaited: spending is bookkeeping and
+ * must never slow down or break an answer.
+ */
+function note(provider: AIProvider, a: { model?: string; tok?: Tok; usage?: OpenRouterUsage | null }, keySource: KeySource | undefined): void {
+  const src: KeySource = provider === "manus" ? "builtin" : (keySource || "unknown");
+  const u = a.usage;
+  void recordAIUsage(u
+    ? { provider, model: a.model, keySource: src, inputTokens: u.promptTokens, outputTokens: u.completionTokens, costUsd: u.cost }
+    : { provider, model: a.model, keySource: src, inputTokens: a.tok?.input ?? 0, outputTokens: a.tok?.output ?? 0 });
 }
 
 /** Multi-turn twin of callAIProvider, same fallback semantics. */
 export async function callAIProviderChat(o: CallProviderChatOptions): Promise<{
   text: string;
   providerUsed: AIProvider;
-  /** OpenRouter: the model that answered and the tokens / cost it reported. */
+  /** The model that answered (OpenRouter: the one it picked; others: LevelUp's fixed model). */
   model?: string;
   usage?: OpenRouterUsage | null;
 }> {
@@ -279,19 +309,25 @@ export async function callAIProviderChat(o: CallProviderChatOptions): Promise<{
     if (wantCustom) {
       if (o.provider === "openrouter") {
         const r = await chatOpenRouter(o);
+        note("openrouter", r, o.keySource);
         return { text: r.text, providerUsed: "openrouter", model: r.model, usage: r.usage };
       }
-      let text = "";
-      if (o.provider === "openai") text = await chatOpenAI(o);
-      else if (o.provider === "claude") text = await chatClaude(o);
-      else if (o.provider === "gemini") text = await chatGemini(o);
-      return { text, providerUsed: o.provider };
+      let a: Answer = { text: "", tok: null, model: "" };
+      if (o.provider === "openai") a = await chatOpenAI(o);
+      else if (o.provider === "claude") a = await chatClaude(o);
+      else if (o.provider === "gemini") a = await chatGemini(o);
+      note(o.provider, a, o.keySource);
+      return { text: a.text, providerUsed: o.provider, model: a.model };
     }
-    return { text: await chatManus(o), providerUsed: "manus" };
+    const m = await chatManus(o);
+    note("manus", m, o.keySource);
+    return { text: m.text, providerUsed: "manus" };
   } catch (err) {
     if (wantCustom) {
       try {
-        return { text: await chatManus(o), providerUsed: "manus" };
+        const m = await chatManus(o);
+        note("manus", m, o.keySource);
+        return { text: m.text, providerUsed: "manus" };
       } catch {
         throw err;
       }
@@ -307,7 +343,7 @@ export async function callAIProviderChat(o: CallProviderChatOptions): Promise<{
 export async function callAIProvider(opts: CallProviderOptions): Promise<{
   text: string;
   providerUsed: AIProvider;
-  /** OpenRouter: the model that answered and the tokens / cost it reported. */
+  /** The model that answered (OpenRouter: the one it picked; others: LevelUp's fixed model). */
   model?: string;
   usage?: OpenRouterUsage | null;
 }> {
@@ -317,22 +353,26 @@ export async function callAIProvider(opts: CallProviderOptions): Promise<{
     if (wantCustom) {
       if (opts.provider === "openrouter") {
         const r = await callOpenRouter(opts);
+        note("openrouter", r, opts.keySource);
         return { text: r.text, providerUsed: "openrouter", model: r.model, usage: r.usage };
       }
-      let text = "";
-      if (opts.provider === "openai") text = await callOpenAI(opts);
-      else if (opts.provider === "claude") text = await callClaude(opts);
-      else if (opts.provider === "gemini") text = await callGemini(opts);
-      return { text, providerUsed: opts.provider };
+      let a: Answer = { text: "", tok: null, model: "" };
+      if (opts.provider === "openai") a = await callOpenAI(opts);
+      else if (opts.provider === "claude") a = await callClaude(opts);
+      else if (opts.provider === "gemini") a = await callGemini(opts);
+      note(opts.provider, a, opts.keySource);
+      return { text: a.text, providerUsed: opts.provider, model: a.model };
     }
-    const text = await callManus(opts);
-    return { text, providerUsed: "manus" };
+    const m = await callManus(opts);
+    note("manus", m, opts.keySource);
+    return { text: m.text, providerUsed: "manus" };
   } catch (err) {
     // If the user-chosen provider failed, try Manus as a fallback.
     if (wantCustom) {
       try {
-        const text = await callManus(opts);
-        return { text, providerUsed: "manus" };
+        const m = await callManus(opts);
+        note("manus", m, opts.keySource);
+        return { text: m.text, providerUsed: "manus" };
       } catch {
         // Re-throw the ORIGINAL provider error so the user sees what their key did.
         throw err;

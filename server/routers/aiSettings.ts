@@ -150,13 +150,14 @@ export const aiSettingsRouter = router({
         provider: input.provider,
         apiKey,
         model,
+        keySource: "workspace",
         systemPrompt: "You are a helpful assistant.",
         userContent: "Reply with exactly: OK",
       });
       // callAIProvider falls back to Manus on a provider error; that is not a
       // passing test of THIS key.
       if (providerUsed !== input.provider) throw new Error(`${input.provider} did not answer`);
-      return { ok: !!text, ...(answered ? { model: answered } : {}) };
+      return { ok: !!text, ...(answered && input.provider === "openrouter" ? { model: answered } : {}) };
     }),
 
   /**
@@ -176,6 +177,30 @@ export const aiSettingsRouter = router({
 
   // ── LevelUp's own keys (build -289): the fallback for every workspace without one. Operator only. ──
   /** Which provider and which keys are saved (masked hints, never a key). */
+  /**
+   * AI spending (-305) for THIS workspace — owner and admins. Calls, tokens and
+   * the cost, split by whose key paid: LevelUp's shared key (counts against the
+   * daily allowance) or the workspace's own.
+   */
+  usage: protectedProcedure
+    .input(z.object({ period: z.enum(["month", "last_month", "30d", "90d"]).optional() }).optional())
+    .query(async ({ ctx, input }) => {
+      if (!(await canManageAIKeys(ctx.user))) throw new TRPCError({ code: "FORBIDDEN", message: "Only the workspace owner or an admin can see AI spending." });
+      const { usageRange, usageSummary } = await import("../_core/aiUsage");
+      const ws = await wsIdOf(ctx.user as any);
+      const r = usageRange(input?.period || "month");
+      const s = await usageSummary({ ...r, workspaceId: typeof ws === "number" && ws > 0 ? ws : 0 });
+      return { from: s.from, to: s.to, total: s.total, bySource: s.bySource, byModel: s.byModel, byDay: s.byDay };
+    }),
+
+  /** AI spending across every workspace (-305) — the platform operator only. */
+  platformUsage: operatorProcedure
+    .input(z.object({ period: z.enum(["month", "last_month", "30d", "90d"]).optional() }).optional())
+    .query(async ({ input }) => {
+      const { usageRange, usageSummary } = await import("../_core/aiUsage");
+      return usageSummary(usageRange(input?.period || "month"));
+    }),
+
   platformGet: operatorProcedure.query(async () => platformAIStatus()),
 
   /** Change LevelUp's own keys. Empty string clears. Audited. A new OpenRouter key is checked first. */
@@ -205,9 +230,9 @@ export const aiSettingsRouter = router({
       if (!apiKey) throw new TRPCError({ code: "PRECONDITION_FAILED", message: `No ${input.provider} key is saved for LevelUp` });
       const { callAIProvider } = await import("../_core/aiProviders");
       const model = input.provider === "openrouter" ? String((await getSystemSetting("platformAiModel_openrouter")) || "").trim() || undefined : undefined;
-      const { text, providerUsed, model: answered } = await callAIProvider({ provider: input.provider, apiKey, model, systemPrompt: "You are a helpful assistant.", userContent: "Reply with exactly: OK" });
+      const { text, providerUsed, model: answered } = await callAIProvider({ provider: input.provider, apiKey, model, keySource: "platform", systemPrompt: "You are a helpful assistant.", userContent: "Reply with exactly: OK" });
       if (providerUsed !== input.provider) throw new Error(`${input.provider} did not answer`);
       const active = await platformKeys();
-      return { ok: !!text, inUse: active.provider === input.provider, ...(answered ? { model: answered } : {}) };
+      return { ok: !!text, inUse: active.provider === input.provider, ...(answered && input.provider === "openrouter" ? { model: answered } : {}) };
     }),
 });

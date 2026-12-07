@@ -453,6 +453,7 @@ export function privacyHtml(d: PageData): string {
 <li><b>Connected accounts:</b> when you connect Microsoft 365, Google, a mailbox, bank data through SimpleFIN, or your own file storage, we store the access tokens or passwords needed (encrypted) and the data those services send back, such as calendar events, mail or transactions, as far as the features you use need it.</li>
 <li><b>Billing:</b> your plan, its status, invoices, and the customer and subscription identifiers Stripe gives us. Stripe handles your card details. We never see or store your full card number.</li>
 <li><b>Security and running the service:</b> sign-in attempts and IP addresses (to block password guessing), a record of administrative actions, a log of the emails the service sends, error reports, and, if you turn notifications on, your browser's push subscription.</li>
+<li><b>AI use:</b> how many AI requests each person makes per day, with the AI model used, how much text was sent and received (counted in tokens) and what it cost — never the text itself. Your workspace's owner and admins can see the monthly total.</li>
 </ul>
 <p>We don't use advertising or analytics trackers.</p>
 

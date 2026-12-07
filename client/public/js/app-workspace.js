@@ -512,6 +512,7 @@ function _wsConsoleHtml(){
   h+='<div class="ws-card" id="ws-launch-card"><h3>Ready to open sign-up?</h3><p id="ws-launch-sum">Checking…</p><div class="ws-row"><button class="btn btn-s"'+_wsAct('wsOpenLaunch')+'>Open the launch checklist</button></div></div>';
   h+='<div class="ws-card"><h3>Billing &amp; sign-up</h3><p>Plans and their Stripe prices, the free trial, and whether anyone can create a workspace from the sign-in page.</p><div class="ws-row"><button class="btn btn-s"'+_wsAct('wsOpenBillingAdmin')+'>Open billing &amp; sign-up</button></div></div>';
   h+='<div class="ws-card"><h3>LevelUp’s AI keys</h3><p>The keys every workspace without its own AI key uses (within its daily limit). Only you can change them — your own workspace’s keys in Settings → AI Features are separate, so its admins can’t touch anyone else’s AI.</p><div class="ws-row"><button class="btn btn-s"'+_wsAct('wsOpenPlatformAI')+'>Open LevelUp’s AI keys</button></div></div>';
+  h+='<div class="ws-card"><h3>AI spending</h3><p>What AI costs: calls, tokens and dollars per workspace and per model, and above all what <b>LevelUp pays</b> on its own keys for workspaces that have none.</p><div class="ws-row"><button class="btn btn-s"'+_wsAct('wsOpenAISpend')+'>Open AI spending</button></div></div>';
   h+='<div class="ws-card"><h3>Create a workspace</h3><p>You name it and say who will own it. They get an email with a link: someone new sets a password; someone who already has a LevelUp login adds this workspace to it.</p>'
     +'<div class="ws-row"><div class="ws-f"><label for="wsc-name">Workspace name</label><input class="inp" id="wsc-name" maxlength="120" placeholder="Acme Inc."></div>'
     +'<div class="ws-f"><label for="wsc-email">Owner’s email</label><input class="inp" id="wsc-email" type="email" placeholder="owner@acme.com"></div>'
@@ -653,6 +654,58 @@ function _wsLaunchPaint(){
 async function wsLaunchTick(id,done){
   try{_wsLaunch=await _trpc('billing.opReadinessTick',{id:id,done:!!done},'mutation');_wsLaunchPaint();}
   catch(e){toast((e&&e.message)||'Could not save','error',8000);}
+}
+
+// ─── AI spending (build -305, operator only) ────────────────────────────────
+// Every answered AI call is recorded per day, workspace, model and key
+// (_core/aiUsage.ts). "LevelUp paid" = calls on LevelUp's own keys.
+var _WS_SPEND_PERIODS=[['month','This month'],['last_month','Last month'],['30d','Last 30 days'],['90d','Last 90 days']];
+var _wsSpendPeriod='month';
+function _wsUsd(v){v=Number(v)||0;if(v===0)return '$0';if(v<0.01)return 'under $0.01';return '$'+v.toLocaleString(undefined,{minimumFractionDigits:2,maximumFractionDigits:2});}
+function _wsTok(n){n=Number(n)||0;if(n>=1e6)return (n/1e6).toFixed(n>=1e7?0:1)+'M';if(n>=1e3)return Math.round(n/1e3)+'K';return String(n);}
+async function wsOpenAISpend(period){
+  if(period)_wsSpendPeriod=period;
+  wsModal('<div class="ws-h"><h2>AI spending</h2><button class="btn btn-s"'+_wsAct('wsOpenConsole')+'>← Platform console</button></div>'
+    +'<div class="ws-row" role="group" aria-label="Period">'+_WS_SPEND_PERIODS.map(function(p){return '<button class="btn btn-s'+(p[0]===_wsSpendPeriod?' btn-p':'')+'" aria-pressed="'+(p[0]===_wsSpendPeriod)+'"'+_wsAct('wsOpenAISpend',[p[0]])+'>'+_wsEsc(p[1])+'</button>';}).join('')+'</div>'
+    +'<div id="ws-spend"><p style="font-size:12.5px;color:var(--t2)"><span class="lu-skel" role="status" aria-label="Loading"><i></i><i></i><i></i></span></p></div>',true);
+  var box=document.getElementById('ws-spend');
+  try{var r=await _trpc('aiSettings.platformUsage',{period:_wsSpendPeriod},'query');if(box)box.innerHTML=_wsSpendHtml(r);}
+  catch(e){if(box)box.innerHTML='<p style="color:var(--red);font-size:13px">'+_wsEsc((e&&e.message)||'Could not load')+'</p>';}
+}
+function _wsSpendHtml(r){
+  var t=r.total||{calls:0},src=r.bySource||{};
+  var plat=src.platform||{calls:0,cost:0,estimated:0};
+  var ownCost=(src.workspace?src.workspace.cost:0)+(src.typed?src.typed.cost:0),ownCalls=(src.workspace?src.workspace.calls:0)+(src.typed?src.typed.calls:0);
+  var about=function(x){return x&&x.estimated>0?'about ':'';};
+  var h='<div class="ws-card"><p style="margin:0 0 8px">'+_wsEsc(r.from)+' to '+_wsEsc(r.to)+' (UTC days)</p>';
+  if(!t.calls){return h+'<p>No AI answers in this period.</p></div>';}
+  h+='<div style="display:flex;gap:18px;flex-wrap:wrap">'
+    +'<div><div style="font-size:11.5px;color:var(--t3)">LevelUp paid (its own keys)</div><div style="font-size:22px;font-weight:700;color:var(--t1)">'+about(plat)+_wsUsd(plat.cost)+'</div><div style="font-size:11.5px;color:var(--t3)">'+(plat.calls||0).toLocaleString()+' answers</div></div>'
+    +'<div><div style="font-size:11.5px;color:var(--t3)">Workspaces’ own keys</div><div style="font-size:22px;font-weight:700;color:var(--t1)">'+_wsUsd(ownCost)+'</div><div style="font-size:11.5px;color:var(--t3)">'+ownCalls.toLocaleString()+' answers</div></div>'
+    +'<div><div style="font-size:11.5px;color:var(--t3)">All AI</div><div style="font-size:22px;font-weight:700;color:var(--t1)">'+about(t)+_wsUsd(t.cost)+'</div><div style="font-size:11.5px;color:var(--t3)">'+t.calls.toLocaleString()+' answers · '+_wsTok(t.inputTokens)+' in / '+_wsTok(t.outputTokens)+' out</div></div>'
+    +'</div>';
+  if(t.estimated>0)h+='<p style="margin:8px 0 0;font-size:11.5px">“About”: '+_wsUsd(t.estimated)+' of this is worked out from published prices (OpenAI, Anthropic and Google answers carry tokens but no price). OpenRouter reports its own cost. The providers’ bills are the exact figures.</p>';
+  if(t.unpricedCalls)h+='<p style="margin:4px 0 0;font-size:11.5px">'+t.unpricedCalls.toLocaleString()+' answers have no known price (the built-in model, or a model with no published price).</p>';
+  h+='</div>';
+  // per day: what LevelUp paid
+  var days=r.byDay||[],max=0;days.forEach(function(d){if(d.platformCost>max)max=d.platformCost;});
+  if(days.length>1&&max>0){
+    h+='<div class="ws-card"><h3>LevelUp’s cost per day</h3><div style="display:flex;align-items:flex-end;gap:2px;height:90px" role="img" aria-label="LevelUp’s AI cost per day, highest '+_wsEsc(_wsUsd(max))+'">';
+    days.forEach(function(d){var hgt=Math.max(2,Math.round(d.platformCost/max*86));h+='<div title="'+_wsEsc(d.day+': '+_wsUsd(d.platformCost)+' · '+d.calls+' answers')+'" style="flex:1;min-width:3px;height:'+hgt+'px;background:var(--ac);border-radius:2px 2px 0 0;opacity:'+(d.platformCost?1:.25)+'"></div>';});
+    h+='</div><div style="display:flex;justify-content:space-between;font-size:11px;color:var(--t3);margin-top:4px"><span>'+_wsEsc(days[0].day)+'</span><span>'+_wsEsc(days[days.length-1].day)+'</span></div></div>';
+  }
+  h+='<div class="ws-card"><h3>By workspace</h3><div class="ws-scroll"><table class="ws-tbl"><thead><tr><th>Workspace</th><th>Answers</th><th>Tokens</th><th>On LevelUp’s keys</th><th>On its own keys</th></tr></thead><tbody>';
+  (r.byWorkspace||[]).forEach(function(w){
+    h+='<tr><td>'+_wsEsc(w.name)+'</td><td>'+w.calls.toLocaleString()+'</td><td>'+_wsTok(w.inputTokens+w.outputTokens)+'</td><td>'+(w.platform.calls?about(w.platform)+_wsUsd(w.platform.cost)+' <span style="color:var(--t3)">('+w.platform.calls.toLocaleString()+')</span>':'—')+'</td><td>'+(w.own.calls?_wsUsd(w.own.cost)+' <span style="color:var(--t3)">('+w.own.calls.toLocaleString()+')</span>':'—')+'</td></tr>';
+  });
+  h+='</tbody></table></div></div>';
+  var PN={openai:'OpenAI',claude:'Anthropic',gemini:'Google',openrouter:'OpenRouter',manus:'Built-in'};
+  h+='<div class="ws-card"><h3>By model</h3><div class="ws-scroll"><table class="ws-tbl"><thead><tr><th>Model</th><th>Answers</th><th>Tokens in / out</th><th>Cost</th></tr></thead><tbody>';
+  (r.byModel||[]).forEach(function(m){
+    h+='<tr><td>'+_wsEsc((PN[m.provider]||m.provider)+(m.model&&m.model!=='builtin'?' · '+m.model:''))+'</td><td>'+m.calls.toLocaleString()+'</td><td>'+_wsTok(m.inputTokens)+' / '+_wsTok(m.outputTokens)+'</td><td>'+(m.unpricedCalls===m.calls?'no price':about(m)+_wsUsd(m.cost))+'</td></tr>';
+  });
+  h+='</tbody></table></div></div>';
+  return h;
 }
 
 // ─── LevelUp's own AI keys (build -289, operator only) ──────────────────────

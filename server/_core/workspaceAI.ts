@@ -9,6 +9,7 @@
  */
 import { getSystemSetting } from "../db";
 import { callAIProvider, type AIProvider } from "./aiProviders";
+import type { KeySource } from "./aiUsage";
 
 /** The providers a key can be saved for (same list as aiProviders.KEYED_PROVIDERS). */
 const PROVIDERS: AIProvider[] = ["openai", "claude", "gemini", "openrouter"];
@@ -221,7 +222,7 @@ export function _resetPlatformAIForTests(): void { _platformReady = false; _cach
  * with: a pre-214 bundle still open in a tab during deploy skew sends one, and
  * Settings → AI Features "Test" sends a freshly typed key before it is saved.
  */
-export async function resolveRequestAI(input: { provider?: string; apiKey?: string }, user?: any): Promise<{ provider: AIProvider; apiKey?: string; model?: string }> {
+export async function resolveRequestAI(input: { provider?: string; apiKey?: string }, user?: any): Promise<{ provider: AIProvider; apiKey?: string; model?: string; keySource: KeySource }> {
   // Audit 3: the daily AI allowance is spent HERE, decided by the key that is actually used. Callers
   // used to charge only when `!input.apiKey` — so apiKey " " (trimmed to nothing below) ran on the
   // platform key for free, and a bogus key fell back to the built-in model unmetered. Now: a key typed
@@ -229,10 +230,16 @@ export async function resolveRequestAI(input: { provider?: string; apiKey?: stri
   // the workspace's OWN saved key is not (Settings says so).
   const spend = async () => { if (user !== undefined) await (await import("./quota")).spendQuota(user, "ai"); };
   const explicit = String(input.apiKey || "").trim();
-  if (explicit) { await spend(); return { provider: (input.provider || "manus") as AIProvider, apiKey: explicit }; }
+  if (explicit) { await spend(); return { provider: (input.provider || "manus") as AIProvider, apiKey: explicit, keySource: "typed" }; }
   const r = await resolveWorkspaceAI();
   if (r.source !== "workspace") await spend();
-  return { provider: r.provider, apiKey: r.apiKey, ...(r.model ? { model: r.model } : {}) };
+  return { provider: r.provider, apiKey: r.apiKey, ...(r.model ? { model: r.model } : {}), keySource: keySourceOf(r) };
+}
+
+/** Whose key a resolved AI uses, for AI spending (-305). */
+export function keySourceOf(r: { source: ResolvedAI["source"]; apiKey?: string }): KeySource {
+  if (!r.apiKey) return "builtin";
+  return r.source === "workspace" ? "workspace" : r.source === "platform" ? "platform" : "unknown";
 }
 
 /** 'sk-…abcd' — enough to recognise a key, never enough to use it. */
@@ -256,6 +263,6 @@ export async function callWorkspaceAI(o: { systemPrompt: string; userContent: st
     const { trySpendQuota } = await import("./quota");
     if (!(await trySpendQuota(member, "ai"))) throw new Error("today's AI allowance for this workspace is used up");
   }
-  const r = await callAIProvider({ provider, apiKey, model, systemPrompt: o.systemPrompt, userContent: o.userContent, jsonMode: o.jsonMode, maxTokens: o.maxTokens });
+  const r = await callAIProvider({ provider, apiKey, model, keySource: keySourceOf({ source, apiKey }), systemPrompt: o.systemPrompt, userContent: o.userContent, jsonMode: o.jsonMode, maxTokens: o.maxTokens });
   return r.text;
 }

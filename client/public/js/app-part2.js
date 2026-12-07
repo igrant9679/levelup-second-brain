@@ -722,6 +722,11 @@ function renderSettingsHTML(){
       }).join('')}
     </div>
   </div>
+  ${_sharedAI.canEdit?`<!-- AI spending this month (-305; owner and admins) -->
+  <div style="padding:12px;background:var(--s2);border-radius:8px;border:1px solid var(--brd);margin-bottom:12px">
+    <h4 style="font-size:12px;font-weight:600;margin-bottom:4px">💵 AI use this month</h4>
+    <div id="ai-usage-box" style="font-size:11px;color:var(--t3)" aria-live="polite"><span class="lu-skel one" role="status" aria-label="Loading"><i></i></span></div>
+  </div>${(setTimeout(_aiUsageLoad,0),'')}`:''}
   <!-- AI Provider Keys (-214: the browser only ever sees a masked hint) -->
   <div style="padding:12px;background:var(--s2);border-radius:8px;border:1px solid var(--brd);margin-bottom:12px">
     <h4 style="font-size:12px;font-weight:600;margin-bottom:4px">🔑 AI Provider API Keys</h4>
@@ -8488,6 +8493,33 @@ function _aiMaskKey(key){
 }
 function _aiCacheSave(){
   try{localStorage.setItem('lu_sharedAI',JSON.stringify({keys:_sharedAI.keys,provider:_sharedAI.provider,canEdit:_sharedAI.canEdit,openrouter:_sharedAI.openrouter}));}catch(_){}
+}
+// ── AI use this month (-305) ────────────────────────────────────────────────
+// Calls, tokens and the cost, split by whose key paid. "About" when part of the
+// cost was worked out from published prices (OpenAI / Anthropic / Google don't
+// send a price with each answer; OpenRouter does).
+function _aiMoney(v){v=Number(v)||0;if(v===0)return '$0';if(v<0.01)return 'under $0.01';return '$'+v.toLocaleString(undefined,{minimumFractionDigits:2,maximumFractionDigits:2});}
+function _aiTok(n){n=Number(n)||0;if(n>=1e6)return (n/1e6).toFixed(n>=1e7?0:1)+'M';if(n>=1e3)return Math.round(n/1e3)+'K';return String(n);}
+function _aiUsageHtml(r){
+  const t=(r&&r.total)||{calls:0};
+  if(!t.calls)return 'No AI answers yet this month.';
+  const src=r.bySource||{};
+  const plat=src.platform||{calls:0,cost:0}, own={calls:(src.workspace?src.workspace.calls:0)+(src.typed?src.typed.calls:0),cost:(src.workspace?src.workspace.cost:0)+(src.typed?src.typed.cost:0)};
+  const built=src.builtin||{calls:0};
+  const about=t.estimated>0?'about ':'';
+  let h='<div style="font-size:12px;color:var(--t1)"><b>'+t.calls.toLocaleString()+'</b> AI answer'+(t.calls===1?'':'s')+' · '+_aiTok(t.inputTokens+t.outputTokens)+' tokens · '+about+'<b>'+_aiMoney(t.cost)+'</b></div><ul style="margin:6px 0 0 16px;padding:0;line-height:1.6">';
+  if(plat.calls)h+='<li>On LevelUp’s shared key: '+plat.calls.toLocaleString()+' · '+_aiMoney(plat.cost)+' (counts toward your daily AI allowance; LevelUp pays)</li>';
+  if(own.calls)h+='<li>On your own key: '+own.calls.toLocaleString()+' · '+_aiMoney(own.cost)+' (billed to you by the AI provider)</li>';
+  if(built.calls)h+='<li>Built-in model: '+built.calls.toLocaleString()+'</li>';
+  h+='</ul>';
+  if(t.estimated>0)h+='<div style="margin-top:4px">Costs marked “about” are worked out from each provider’s published prices; your provider’s own bill is the exact figure.</div>';
+  if(t.unpricedCalls)h+='<div style="margin-top:4px">'+t.unpricedCalls.toLocaleString()+' answer'+(t.unpricedCalls===1?' has':'s have')+' no known price.</div>';
+  return h;
+}
+async function _aiUsageLoad(){
+  const el=document.getElementById('ai-usage-box');if(!el)return;
+  try{el.innerHTML=_aiUsageHtml(await _trpc('aiSettings.usage',{period:'month'},'query'));}
+  catch(e){el.textContent='Could not load: '+String(e&&e.message||e).slice(0,120);}
 }
 // The line under "Active Provider": ready, ready on LevelUp's shared OpenRouter key, or a key is needed.
 function _aiReadyLine(){

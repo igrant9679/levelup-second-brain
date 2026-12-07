@@ -1,6 +1,5 @@
 import { z } from "zod";
 import { protectedProcedure, router } from "../_core/trpc";
-import { invokeLLM } from "../_core/llm";
 import { resolveRequestAI } from "../_core/workspaceAI";
 import { spendQuota } from "../_core/quota";
 
@@ -8,118 +7,10 @@ import { spendQuota } from "../_core/quota";
 type AIProvider = "manus" | "openai" | "claude" | "gemini" | "openrouter";
 const PROVIDER_IDS = ["manus", "openai", "claude", "gemini", "openrouter"] as const;
 
-interface ProviderConfig {
-  provider: AIProvider;
-  apiKey?: string;
-}
-
-// ─── Provider dispatch ─────────────────────────────────────────────────────────
-
-async function callOpenAI(
-  systemPrompt: string,
-  userContent: string,
-  apiKey: string
-): Promise<string> {
-  const resp = await fetch("https://api.openai.com/v1/chat/completions", {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      Authorization: `Bearer ${apiKey}`,
-    },
-    body: JSON.stringify({
-      model: "gpt-4o-mini",
-      messages: [
-        { role: "system", content: systemPrompt },
-        { role: "user", content: userContent },
-      ],
-      max_tokens: 1024,
-    }),
-  });
-  if (!resp.ok) {
-    const err = await resp.text();
-    throw new Error(`OpenAI error ${resp.status}: ${err.slice(0, 200)}`);
-  }
-  const data = (await resp.json()) as {
-    choices: Array<{ message: { content: string } }>;
-  };
-  return data.choices?.[0]?.message?.content ?? "No response generated.";
-}
-
-async function callClaude(
-  systemPrompt: string,
-  userContent: string,
-  apiKey: string
-): Promise<string> {
-  const resp = await fetch("https://api.anthropic.com/v1/messages", {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      "x-api-key": apiKey,
-      "anthropic-version": "2023-06-01",
-    },
-    body: JSON.stringify({
-      model: "claude-haiku-4-5",
-      system: systemPrompt,
-      messages: [{ role: "user", content: userContent }],
-      max_tokens: 1024,
-    }),
-  });
-  if (!resp.ok) {
-    const err = await resp.text();
-    throw new Error(`Claude error ${resp.status}: ${err.slice(0, 200)}`);
-  }
-  const data = (await resp.json()) as {
-    content: Array<{ type: string; text: string }>;
-  };
-  return (
-    data.content?.find((c) => c.type === "text")?.text ??
-    "No response generated."
-  );
-}
-
-async function callGemini(
-  systemPrompt: string,
-  userContent: string,
-  apiKey: string
-): Promise<string> {
-  const model = "gemini-2.5-flash";
-  const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${apiKey}`;
-  const resp = await fetch(url, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
-      system_instruction: { parts: [{ text: systemPrompt }] },
-      contents: [{ role: "user", parts: [{ text: userContent }] }],
-      generationConfig: { maxOutputTokens: 1024 },
-    }),
-  });
-  if (!resp.ok) {
-    const err = await resp.text();
-    throw new Error(`Gemini error ${resp.status}: ${err.slice(0, 200)}`);
-  }
-  const data = (await resp.json()) as {
-    candidates: Array<{
-      content: { parts: Array<{ text: string }> };
-    }>;
-  };
-  return (
-    data.candidates?.[0]?.content?.parts?.[0]?.text ?? "No response generated."
-  );
-}
-
-async function callManus(
-  systemPrompt: string,
-  userContent: string
-): Promise<string> {
-  const response = await invokeLLM({
-    messages: [
-      { role: "system", content: systemPrompt },
-      { role: "user", content: userContent },
-    ],
-  });
-    const content = response?.choices?.[0]?.message?.content;
-    return typeof content === "string" ? content : "No response generated.";
-}
+// Every call goes through the shared dispatch in _core/aiProviders.ts
+// (callAIProvider / callAIProviderChat): one place for the provider requests,
+// the fallback to the built-in model, and the AI spending record (-305).
+// ai.assist had its own copy of the four provider calls until -305.
 
 // ─── Router ────────────────────────────────────────────────────────────────────
 
@@ -150,35 +41,17 @@ export const aiRouter = router({
     .mutation(async ({ ctx, input }) => {
       // Calls on the workspace AI key count against the daily AI quota.
       const { systemPrompt, userContent } = input;
-      const { provider, apiKey, model } = await resolveRequestAI(input, ctx.user);
+      const { provider, apiKey, model, keySource } = await resolveRequestAI(input, ctx.user);
 
       let result: string;
-
       try {
-        if (provider === "openrouter" && apiKey) {
-          // OpenRouter: the shared dispatch (model choice, retries, OpenRouter's own errors).
-          const { openRouterChat } = await import("../_core/openRouter");
-          result = (await openRouterChat({ apiKey, model, system: systemPrompt, messages: [{ role: "user", content: userContent }], maxTokens: 1024 })).text || "No response generated.";
-        } else if (provider === "openai" && apiKey) {
-          result = await callOpenAI(systemPrompt, userContent, apiKey);
-        } else if (provider === "claude" && apiKey) {
-          result = await callClaude(systemPrompt, userContent, apiKey);
-        } else if (provider === "gemini" && apiKey) {
-          result = await callGemini(systemPrompt, userContent, apiKey);
-        } else {
-          // Default: Manus built-in LLM
-          result = await callManus(systemPrompt, userContent);
-        }
+        const { callAIProvider } = await import("../_core/aiProviders");
+        const r = await callAIProvider({ provider, apiKey, model, keySource, systemPrompt, userContent, maxTokens: 1024 });
+        result = r.text || "No response generated.";
       } catch (err) {
-        // If the custom provider fails, fall back to Manus built-in
+        // the chosen provider failed AND the built-in model could not answer either
         console.error(`[ai.assist] Provider "${provider}" failed:`, err);
-        try {
-          result = await callManus(systemPrompt, userContent);
-        } catch (fallbackErr) {
-          throw new Error(
-            `AI request failed: ${err instanceof Error ? err.message : String(err)}`
-          );
-        }
+        throw new Error(`AI request failed: ${err instanceof Error ? err.message : String(err)}`);
       }
 
       return { result, provider };
@@ -222,12 +95,13 @@ export const aiRouter = router({
         throw new Error(`agent payload too large (${total} chars; max 60000)`);
       }
       const { callAIProviderChat } = await import("../_core/aiProviders");
-      const { provider, apiKey, model } = await resolveRequestAI(input, ctx.user);
+      const { provider, apiKey, model, keySource } = await resolveRequestAI(input, ctx.user);
       try {
         const { text, providerUsed } = await callAIProviderChat({
           provider,
           apiKey,
           model,
+          keySource,
           system: input.system,
           messages: input.messages,
           jsonMode: input.jsonMode,

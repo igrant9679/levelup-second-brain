@@ -80,7 +80,7 @@ describe("aiSettings.set", () => {
     await resolveRequestAI({}); // warm the 5-minute cache
     await aiSettingsRouter.createCaller(ADMIN).set({ provider: "gemini", gemini: "AIzaSyADMINADMINADMIN4321" });
     expect(settings.aiProvider).toBe("gemini");
-    expect(await resolveRequestAI({})).toEqual({ provider: "gemini", apiKey: "AIzaSyADMINADMINADMIN4321" });
+    expect(await resolveRequestAI({})).toEqual({ provider: "gemini", apiKey: "AIzaSyADMINADMINADMIN4321", keySource: "workspace" });
     await aiSettingsRouter.createCaller(ADMIN).set({ gemini: "" }); // Clear
     expect(settings.aiKey_gemini).toBe("");
   });
@@ -124,7 +124,7 @@ describe("server-side key resolution", () => {
   it("falls back to another configured provider when the chosen one has no key", async () => {
     delete settings.aiKey_claude;
     settings.aiKey_gemini = "AIzaSyABCDEFGHIJKLMNOP9876";
-    expect(await resolveRequestAI({})).toEqual({ provider: "gemini", apiKey: "AIzaSyABCDEFGHIJKLMNOP9876" });
+    expect(await resolveRequestAI({})).toEqual({ provider: "gemini", apiKey: "AIzaSyABCDEFGHIJKLMNOP9876", keySource: "workspace" });
   });
 });
 

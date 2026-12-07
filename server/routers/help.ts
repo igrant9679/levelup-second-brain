@@ -344,7 +344,7 @@ export const helpRouter = router({
       // Calls on the workspace AI key count against the daily AI quota.
       const { question, conversationHistory } = input;
       // No key from the browser since -214 → the workspace's provider + key.
-      const { provider, apiKey, model } = await resolveRequestAI(input, ctx.user);
+      const { provider, apiKey, model, keySource } = await resolveRequestAI(input, ctx.user);
 
       // Find the most relevant articles for this question
       const relevantArticles = findRelevantArticles(question, 4);
@@ -396,6 +396,7 @@ Instructions:
         provider,
         apiKey,
         model,
+        keySource,
         systemPrompt,
         userContent,
         maxTokens: 1024,

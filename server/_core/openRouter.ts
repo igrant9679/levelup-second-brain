@@ -132,6 +132,11 @@ export async function listOpenRouterModels(opts: { force?: boolean } = {}): Prom
   return _inflight;
 }
 
+/** The list as last loaded, WITHOUT fetching (AI spending prices direct-provider calls from it; -305). */
+export function cachedOpenRouterModels(): OpenRouterModel[] | null {
+  return _models?.list ?? null;
+}
+
 // ── capabilities and the default ─────────────────────────────────────────────
 
 /** How a model can give a JSON answer: response_format, a tool call, or not at all. */
