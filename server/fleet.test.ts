@@ -133,7 +133,8 @@ describe("the key", () => {
   it("is made once, stored only as a hash, and names its workspace and member", () => {
     const k = makeFleetKey(1, 7);
     expect(k.key).toMatch(/^luf_1_7_/);
-    expect(k.stored).not.toContain(k.key.split("_")[3]);
+    // the secret may itself contain "_" (base64url), so take everything after the prefix
+    expect(k.stored).not.toContain(k.key.slice("luf_1_7_".length));
     expect(parseFleetKey(k.key)).toEqual({ wsId: 1, userId: 7 });
     expect(keyMatches(k.key, k.stored)).toEqual({ userId: 7 });
     expect(keyMatches(k.key.slice(0, -1) + (k.key.endsWith("A") ? "B" : "A"), k.stored)).toBeNull();
