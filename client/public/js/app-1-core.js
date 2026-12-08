@@ -1536,12 +1536,14 @@ function _unifiedTasks(opts){
   // Build -310: CommunityForce work lives in Atlas (Smartsheet retired in -223), so the Home card's
   // CF column and the AI Daily Focus read Atlas activities too. Same mapping as _ccTasks (-260).
   // D.atlas is the workspace owner's only (-253); everyone else has none.
+  // Build -311: only activities that list YOU as an owner (_atlasIsMine) - not all of CommunityForce's.
   if(includeExt&&D.atlas&&Array.isArray(D.atlas.activities)){
+    const mine=_atlasMineMatcher();
     const projName={};(D.atlas.projects||[]).forEach(p=>{if(p)projName[String(p.id)]=p.name||'';});
     const ST={todo:'Not Started',doing:'In Progress',blocked:'Blocked',done:'Done'};
     const ymd=v=>/^\d{4}-\d{2}-\d{2}/.test(String(v||''))?String(v).slice(0,10):'';
     D.atlas.activities.forEach(x=>{
-      if(!x||!(x.subtask||x.task))return;
+      if(!x||!(x.subtask||x.task)||!mine(x))return;
       out.push({
         id:'atlas:'+x.id,title:x.subtask||x.task,
         status:ST[x.status]||'Not Started',
@@ -1554,6 +1556,32 @@ function _unifiedTasks(opts){
   }
   return out;
 }
+
+// Build -311: is this Atlas activity yours? Atlas members carry a name, no email, so it is matched by
+// name: an owner whose member name is one of yours (_myNames: your profile name + the names this
+// account has used), or a name in the free-text owner field. Names compare case- and
+// punctuation-blind, and "first last" also matches a middle name or initial ("Idris A. Grant").
+// No name on your profile = nothing matches.
+function _luNameKeys(n){
+  const w=String(n||'').toLowerCase().replace(/[^a-z0-9\s'-]/g,' ').split(/\s+/).filter(Boolean);
+  if(!w.length)return [];
+  const keys=[w.join(' ')];
+  if(w.length>2)keys.push(w[0]+' '+w[w.length-1]);
+  return keys;
+}
+function _atlasMineMatcher(){
+  const names=typeof _myNames==='function'?_myNames():new Set();
+  const mineKeys=new Set();names.forEach(n=>_luNameKeys(n).forEach(k=>mineKeys.add(k)));
+  if(!mineKeys.size)return ()=>false;
+  const isMe=n=>_luNameKeys(n).some(k=>mineKeys.has(k));
+  const memberIds=new Set();
+  ((D.atlas&&D.atlas.departments)||[]).forEach(d=>((d&&d.members)||[]).forEach(m=>{if(m&&isMe(m.name))memberIds.add(String(m.id));}));
+  return x=>{
+    if((x.owners||[]).some(id=>memberIds.has(String(id))))return true;
+    return String(x.ownerText||'').split(/\s*(?:,|;|\/|&|\band\b)\s*/i).some(n=>n&&isMe(n));
+  };
+}
+function _atlasIsMine(x){return !!x&&_atlasMineMatcher()(x);}
 
 // ─── Task Context (customizable dropdown) ────────────────────────────────────
 // Stored in D.prefs.taskContexts so it rides with the prefs sync. Defaults
@@ -4201,8 +4229,9 @@ async function _refreshDailyFocusAI(opts){
 function _dfClick(p){
   const id=String(p.id);
   if((p.source||'local')==='local')return `(()=>{const t=D.tasks.find(x=>String(x.id)===String(${_tidLit(p.id)}));if(t)openDrawer('task',t);})()`;
-  // Atlas matches ids exactly (===): use the row's own id, else a numeric-looking id as a number.
-  if(p.source==='atlas'){const r=id.replace(/^atlas:/,'');const a=p.atlasId!=null?p.atlasId:(/^[0-9]+$/.test(r)?Number(r):r);return `atlasOpenDrawer('activity',${_tidLit(a)})`;}
+  // Atlas matches ids exactly (===) and its ids are text: use the row's own id, else the text after "atlas:".
+  // Not _tidLit - it turns a text id like "17" into the number 17, which === never finds.
+  if(p.source==='atlas'){const a=p.atlasId!=null?p.atlasId:id.replace(/^atlas:/,'');const lit=typeof a==='number'?String(a):"'"+_jsAttr(String(a))+"'";return `atlasOpenDrawer('activity',${lit})`;}
   const m=id.match(/^ext:([^:]+):(.+)$/);
   if(m&&typeof _openExternalAnnotateModal==='function')return `_openExternalAnnotateModal('${_jsAttr(m[1])}','${_jsAttr(m[2])}')`;
   return p.url?`_luOpenUrl('${_jsAttr(p.url)}')`:'void 0';

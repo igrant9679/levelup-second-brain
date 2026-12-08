@@ -42,9 +42,10 @@ const code = [
   "function _isExtDone(status){ return _EXT_DONE_RE.test(String(status||'').trim().toLowerCase()); }",
   line(core, "var _luDfPendingAt=0"),
   line(core, "const _LU_DF_GAP="),
-  ...["_unifiedTasks", "_extSourceBadge", "_dfBusy", "_dfOpen", "_dfUrgentSig", "_dailyFocusLive", "_dailyFocusMaybeRefresh",
+  ...["_luNameKeys", "_atlasMineMatcher", "_unifiedTasks", "_extSourceBadge", "_dfBusy", "_dfOpen", "_dfUrgentSig", "_dailyFocusLive", "_dailyFocusMaybeRefresh",
     "_dfRerender", "_refreshDailyFocusAI", "_dfClick", "_renderDailyFocusAISection"].map((n) => lift(core, n)),
   lift(home, "_isSubtaskRow"),
+  lift(home, "_myNames"),
   lift(home, "_renderDailyCommandCenterCard"),
 ].join("\n");
 
@@ -106,9 +107,9 @@ describe("AI Daily Focus picks follow the live tasks (-310)", () => {
   });
   it("opens Atlas and Nifty picks in LevelUp, not nowhere", () => {
     const { ctx } = make({});
-    expect(ctx._dfClick({ id: "atlas:42", source: "atlas" })).toBe("atlasOpenDrawer('activity',42)");
+    expect(ctx._dfClick({ id: "atlas:42", source: "atlas" })).toBe("atlasOpenDrawer('activity','42')"); // Atlas ids are text; === must find it
     expect(ctx._dfClick({ id: "atlas:act_9", source: "atlas" })).toBe("atlasOpenDrawer('activity','act_9')");
-    expect(ctx._dfClick({ id: "atlas:42", source: "atlas", atlasId: "42" })).toBe("atlasOpenDrawer('activity','42')");
+    expect(ctx._dfClick({ id: "atlas:42", source: "atlas", atlasId: 42 })).toBe("atlasOpenDrawer('activity',42)");
     expect(ctx._dfClick({ id: "ext:nifty:Ab1", source: "nifty" })).toBe("void 0"); // no modal function in this vm
     ctx._openExternalAnnotateModal = () => {};
     expect(ctx._dfClick({ id: "ext:nifty:Ab1", source: "nifty" })).toBe("_openExternalAnnotateModal('nifty','Ab1')");
@@ -180,7 +181,7 @@ describe("when the list is picked again (-310)", () => {
 });
 
 describe("the counts on the card (-310)", () => {
-  it("CF counts open Atlas activities; Nifty 'Completed' isn't open; subtasks don't count", () => {
+  it("CF counts open Atlas activities that list you as an owner; Nifty 'Completed' isn't open; subtasks don't count", () => {
     const { ctx } = make({
       tasks: [
         { id: 1, title: "Mine", status: "Not Started", due: TODAY },
@@ -190,15 +191,30 @@ describe("the counts on the card (-310)", () => {
         { source: "nifty", externalId: "a", title: "Open one", status: "Open", due: "2026-12-01" },
         { source: "nifty", externalId: "b", title: "Closed one", status: "Completed", due: "2026-12-01" },
       ],
-      atlas: { projects: [{ id: 7, name: "Rev 5" }], activities: [
-        { id: 1, task: "ATO package", status: "doing", dueDate: "2026-12-07T00:00:00Z", projectId: 7 },
-        { id: 2, subtask: "Old", status: "done" },
-        { id: 3, task: "Later", status: "todo" },
+      creds: { userName: "Avery Lane" },
+      atlas: { projects: [{ id: 7, name: "Rev 5" }], departments: [{ name: "Ops", members: [{ id: "m1", name: "Avery J. Lane" }, { id: "m2", name: "Sam Ortiz" }] }], activities: [
+        { id: "1", task: "ATO package", status: "doing", dueDate: "2026-12-07T00:00:00Z", projectId: 7, owners: ["m1"] },
+        { id: "2", subtask: "Old", status: "done", owners: ["m1"] },
+        { id: "3", task: "Later", status: "todo", owners: [], ownerText: "Sam Ortiz and avery lane" },
+        { id: "4", task: "Someone else", status: "todo", owners: ["m2"] },
+        { id: "5", task: "Nobody", status: "todo", owners: [] },
       ] },
     });
     ctx._renderDailyFocusAISection = () => "";
     const html = ctx._renderDailyCommandCenterCard();
     const cells = [...html.matchAll(/font-size:18px;font-weight:700;margin-top:2px">(\d+)<\/div>\s*<div style="font-size:11px;color:var\(--t3\)">(.*?)<\/div>/g)].map((m) => [m[1], m[2].replace(/<[^>]+>/g, "")]);
     expect(cells).toEqual([["1", "1 open total"], ["1", "2 open total"], ["1", "1 overdue"]]);
+  });
+  it("Atlas work that isn't yours is left out, and the card says why when none is", () => {
+    const atlas = { projects: [], departments: [{ name: "Ops", members: [{ id: "m2", name: "Sam Ortiz" }] }], activities: [
+      { id: "4", task: "Someone else", status: "todo", owners: ["m2"] },
+      { id: "5", task: "Nobody", status: "doing", owners: [], ownerText: "Averyl Laneson" },
+    ] };
+    const { ctx } = make({ creds: { userName: "Avery Lane" }, atlas });
+    expect(ctx._unifiedTasks().filter((t: any) => t._source === "atlas")).toEqual([]);
+    ctx._renderDailyFocusAISection = () => "";
+    expect(ctx._renderDailyCommandCenterCard()).toContain("None of the 2 open Atlas activities lists you as an owner");
+    const noName = make({ creds: {}, atlas: { ...atlas, departments: [{ name: "Ops", members: [{ id: "m2", name: "" }] }] } });
+    expect(noName.ctx._unifiedTasks().filter((t: any) => t._source === "atlas")).toEqual([]);
   });
 });

@@ -6189,6 +6189,11 @@ function _renderDailyCommandCenterCard(){
   const local=dueByBucket(['local']);
   const ss=dueByBucket(['smartsheet','atlas']);
   const nf=dueByBucket(['nifty']);
+  // -311: CF counts only Atlas activities that list you as an owner (_unifiedTasks). When Atlas has
+  // open work but none of it is yours, say why rather than show a bare 0.
+  const atlasOpen=(D.atlas&&Array.isArray(D.atlas.activities)?D.atlas.activities:[]).filter(x=>x&&(x.subtask||x.task)&&x.status!=='done').length;
+  const atlasMine=all.filter(t=>t._source==='atlas'&&isOpen(t)).length;
+  const atlasNote=(atlasOpen&&!atlasMine)?`<div style="font-size:11px;color:var(--t3);margin-top:8px;text-align:center">None of the ${atlasOpen} open Atlas activities lists you as an owner. ${_luCF()} counts the ones that do, matched by the name in Settings → Profile.</div>`:'';
   const noExternal=(ss.total+nf.total)===0;
   // -292: the two external columns (and the "connect" hint) are for the workspace that has those tools.
   // Any other workspace sees them only once such tasks exist; until then the card is just its own tasks.
@@ -6218,7 +6223,8 @@ function _renderDailyCommandCenterCard(){
       ${showSs?cell(_luCF(),(noExternal?'var(--t3)':'#1f6feb'),ss):''}
       ${showNf?cell(_luLSI(),(noExternal?'var(--t3)':'#9333ea'),nf):''}
     </div>
-    ${noExternal&&srcOn?`<div style="font-size:11px;color:var(--t3);margin-top:8px;text-align:center">Connect NiftyPM in Settings → Integrations to pull your external tasks.</div>`:''}
+    ${atlasNote}
+    ${noExternal&&srcOn&&!atlasNote?`<div style="font-size:11px;color:var(--t3);margin-top:8px;text-align:center">Connect NiftyPM in Settings → Integrations to pull your external tasks.</div>`:''}
     ${_renderDailyFocusAISection()}
   </div>`;
 }
