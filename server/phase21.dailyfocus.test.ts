@@ -167,6 +167,14 @@ describe("when the list is picked again (-310)", () => {
     expect(saved.sig).toBe(ctx._dfUrgentSig(ctx._unifiedTasks(), TODAY));
     expect(ctx._dfBusy()).toBe(false);
   });
+  it("a list from an older build (no urgency record) is picked again once the hour is up (-312)", () => {
+    const old = make({ tasks: base, prefs: { dailyFocusAI: { date: TODAY, picks: picks3, generatedAt: ago(90) } } });
+    old.ctx._dailyFocusMaybeRefresh();
+    expect(old.timers.length).toBe(1);
+    const recent = make({ tasks: base, prefs: { dailyFocusAI: { date: TODAY, picks: picks3, generatedAt: ago(30) } } });
+    recent.ctx._dailyFocusMaybeRefresh();
+    expect(recent.timers.length).toBe(0);
+  });
   it("a saved pending flag from an older build doesn't stick the card on Thinking", () => {
     const { ctx } = make({ tasks: base, prefs: { dailyFocusAI: { date: TODAY, picks: picks3, pending: true } } });
     expect(ctx._renderDailyFocusAISection()).not.toContain("Thinking");

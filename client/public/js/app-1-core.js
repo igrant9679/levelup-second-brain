@@ -4143,7 +4143,9 @@ function _dailyFocusMaybeRefresh(){
     const {live,done,total}=_dailyFocusLive(cache);
     let why='';
     if(total&&done&&live.length<Math.min(3,total))why='done';
-    else if(age>=_LU_DF_SIG_GAP&&cache.sig&&cache.sig!==_dfUrgentSig(_unifiedTasks(),today))why='changed';
+    // -312: a list saved by a build before -310 has no sig; count it as changed after the hour, once
+    // (the new list carries one), or 'urgent tasks changed' could never fire for it.
+    else if(age>=_LU_DF_SIG_GAP&&(!cache.sig||cache.sig!==_dfUrgentSig(_unifiedTasks(),today)))why='changed';
     if(!why)return;
     _luDfLastAuto=now;
     setTimeout(()=>_refreshDailyFocusAI({force:true,quiet:true}),700);
