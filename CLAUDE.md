@@ -15,14 +15,15 @@ and update "Current state" below — keep this file short.
 
 ## Current state (2026-12-09)
 
-- **Live build:** `2026-12-08-315` (commit 54bcbc8, CI green). **Next build -316.
+- **Latest build:** `2026-12-09-316` (bookmarklet: name + tags while saving). **Next build -317.
   Next migration 0069.** Check what is live with
   `curl -s https://levelupnow.tools/ | grep -o "APP_BUILD='[^']*'"`.
 - Recent: -310..-312 Home "Today across tools" card + AI Daily Focus follow the
   day (CF column = only the owner's own Atlas activities); -313 shared projects
   on Kanban + Timeline; -314 Add Task / meeting action items assign by account
   id; -315 Settings → Admin "Fix sharing on older items" (preview on the real
-  workspace found nothing to fix).
+  workspace found nothing to fix); -316 the bookmarklet's save window has Name and
+  Tags fields (and updates a page already saved).
 - Demo account (idris.a.grant@hotmail.com, persona **Jordan Ellis**) cleaned up
   2026-12-08 (`demoAdmin.cleanup`).
 

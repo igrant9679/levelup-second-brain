@@ -6856,17 +6856,17 @@ function openBkModal(title,body,buttons){
 
 function showBookmarklet(){
   const base=window.location.origin;
-  const code=`javascript:(function(){var u=encodeURIComponent(location.href);var t=encodeURIComponent(document.title);window.open('${base}/api/bookmarklet/save?url='+u+'&title='+t,'_blank','width=400,height=300,menubar=no,toolbar=no,location=no');})();`;
+  const code=`javascript:(function(){var u=encodeURIComponent(location.href);var t=encodeURIComponent(document.title);window.open('${base}/api/bookmarklet/save?url='+u+'&title='+t,'_blank','width=460,height=440,menubar=no,toolbar=no,location=no');})();`;
   const safeCode=code.replace(/</g,'&lt;').replace(/>/g,'&gt;');
   openBkModal('🔖 Browser Bookmarklet',
     `<div style="display:flex;flex-direction:column;gap:16px">` +
     `<div style="background:var(--s2);border-radius:8px;padding:16px;text-align:center">` +
     `<div style="font-size:32px;margin-bottom:8px">🔖</div>` +
     `<div style="font-size:13px;font-weight:600;margin-bottom:4px">Save to LevelUp in one click</div>` +
-    `<div style="font-size:11px;color:var(--t2)">Drag the button below to your browser's bookmarks bar, then click it on any page to instantly save it to your LevelUp bookmarks.</div>` +
+    `<div style="font-size:11px;color:var(--t2)">Drag the button below to your browser's bookmarks bar, then click it on any page to save it to your LevelUp bookmarks. A small window lets you change the name and add tags (your existing tags are suggested) before you save; on a page you already saved, it updates that bookmark's name and tags.</div>` +
     `</div>` +
     `<div style="text-align:center"><a href="${code}" style="display:inline-block;padding:10px 20px;background:var(--ac);color:#fff;border-radius:8px;font-size:13px;font-weight:600;text-decoration:none;cursor:grab" onclick="event.preventDefault();toast('Drag this to your bookmarks bar!')">🔖 Save to LevelUp</a></div>` +
-    `<div style="font-size:11px;color:var(--t3)"><strong>How to install:</strong><br>1. Show your browser's bookmarks bar (Ctrl+Shift+B or Cmd+Shift+B)<br>2. Drag the button above to the bookmarks bar<br>3. Visit any page and click the bookmarklet to save it instantly</div>` +
+    `<div style="font-size:11px;color:var(--t3)"><strong>How to install:</strong><br>1. Show your browser's bookmarks bar (Ctrl+Shift+B or Cmd+Shift+B)<br>2. Drag the button above to the bookmarks bar<br>3. Visit any page, click the bookmarklet, adjust the name and tags, and press Save</div>` +
     `<div style="font-size:11px;color:var(--t3)">Or copy the code manually:</div>` +
     `<textarea class="inp" style="font-size:11px;font-family:monospace;height:60px" readonly onclick="this.select()">${safeCode}</textarea>` +
     `</div>`,
