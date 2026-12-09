@@ -2589,6 +2589,70 @@ export const appDataRouter = router({
   }),
 
   /**
+   * -315 "Fix sharing": projects, programs, mind maps, sheets, decks and
+   * reports shared by NAME before -273 are visible only to their owner (a
+   * teammate needs to be named by account id). The workspace owner previews,
+   * then applies, a one-time conversion: a name that belongs to exactly one
+   * account of this workspace becomes that account's id; ambiguous or unknown
+   * names are reported and left alone; items that already carry ids are not
+   * touched. Rules in _core/sharingFix.ts.
+   */
+  fixSharingIds: protectedProcedure
+    .input(z.object({ apply: z.boolean().default(false) }))
+    .mutation(async ({ ctx, input }) => {
+      if (!(await isOwnerCtxUser(ctx.user as any))) throw new TRPCError({ code: 'FORBIDDEN', message: 'Only the workspace owner can fix sharing.' });
+      const db = await getDb();
+      if (!db) throw new TRPCError({ code: 'INTERNAL_SERVER_ERROR', message: 'Database unavailable' });
+      const { sharingIndex, planSharingFix, planReportsFix } = await import('../_core/sharingFix');
+      const people = (await _people(ctx.user)).map((u) => ({ id: u.id, name: u.name, email: u.email }));
+      const idx = sharingIndex(people);
+      const nameOf = new Map(people.map((p) => [p.id, String(p.name || p.email || ('#' + p.id))]));
+      const scope = await _scope(ctx.user);
+      const LIST_COLS = ['projects', 'programs', 'mindmaps', 'sheets', 'decks'] as const;
+      const parse = (s: any) => { if (s == null || s === '') return null; try { return JSON.parse(String(s)); } catch { return null; } };
+      const fixes: any[] = [], skips: any[] = [];
+      let itemsChanged = 0;
+      if (!(scope && !scope.length)) {
+        const cols: any = { userId: userAppData.userId, prefs: userAppData.prefs };
+        for (const c of LIST_COLS) cols[c] = (userAppData as any)[c];
+        // tenancy: scoped by scope (unscoped only under vitest)
+        const rows: any[] = scope ? await db.select(cols).from(userAppData).where(inArray(userAppData.userId, scope)) : await db.select(cols).from(userAppData);
+        for (const row of rows) {
+          const uid = Number(row.userId);
+          for (const col of LIST_COLS) {
+            const plan = planSharingFix(col, uid, parse(row[col]), people, idx);
+            fixes.push(...plan.fixes); skips.push(...plan.skips);
+            if (!input.apply || !plan.next) continue;
+            // Re-plan on the locked, current copy so an edit made since the read is kept.
+            itemsChanged += await _lockedBlob(db, uid, col, async (stored) => {
+              const p2 = planSharingFix(col, uid, parse(stored), people, idx);
+              return { write: p2.next ? JSON.stringify(p2.next) : undefined, result: p2.fixes.length ? new Set(p2.fixes.map((f) => f.itemId)).size : 0 };
+            });
+          }
+          const rp = planReportsFix(uid, parse(row.prefs), people, idx);
+          fixes.push(...rp.fixes); skips.push(...rp.skips);
+          if (input.apply && rp.nextPrefs) {
+            itemsChanged += await _lockedBlob(db, uid, 'prefs', async (stored) => {
+              const p2 = planReportsFix(uid, parse(stored), people, idx);
+              return { write: p2.nextPrefs ? JSON.stringify(p2.nextPrefs) : undefined, result: p2.fixes.length ? new Set(p2.fixes.map((f) => f.itemId)).size : 0 };
+            });
+          }
+        }
+      }
+      const show = (x: any) => ({ ...x, ownerName: nameOf.get(x.ownerId) || ('#' + x.ownerId) });
+      return {
+        ok: true as const,
+        applied: input.apply,
+        itemsToFix: new Set(fixes.map((f) => f.kind + ':' + f.ownerId + ':' + f.itemId)).size,
+        itemsChanged: input.apply ? itemsChanged : 0,
+        fixes: fixes.slice(0, 300).map(show),
+        skips: skips.slice(0, 300).map(show),
+        totalFixes: fixes.length,
+        totalSkips: skips.length,
+      };
+    }),
+
+  /**
    * Team starter layout.
    *
    * The workspace OWNER can publish the layout new teammates begin with, so

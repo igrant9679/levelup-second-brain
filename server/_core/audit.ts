@@ -81,6 +81,7 @@ export const AUDITED: Record<string, Spec> = {
   "appData.adminDeleteSharedTasks": { action: "bulk.delete_shared_tasks", target: (i) => ({ detail: { confirmCount: i?.confirmCount ?? null } }) },
   "appData.adminRemoveNiftyDuplicates": { action: "bulk.remove_nifty_duplicates", target: (i) => ({ detail: { confirmCount: i?.confirmCount ?? null } }) },
   "appData.backfillTeamVisibilityIds": { action: "bulk.backfill_visibility" },
+  "appData.fixSharingIds": { action: "bulk.fix_sharing", target: (i) => ({ detail: { apply: !!i?.apply } }) },
   "appData.setTeamStarterPreset": { action: "workspace.starter_layout", target: (i) => ({ detail: { preset: i?.preset ?? null } }) },
   "appData.runBackupNow": { action: "backup.run" },
   "appData.exportUserAppDataBackup": { action: "backup.export_all_users" },

@@ -1021,6 +1021,16 @@ function renderSettingsHTML(){
       </div>
       <div id="demo-clean-out" style="font-size:11.5px;color:var(--t2);margin-top:8px;line-height:1.5"></div>
     </div>
+    <!-- Fix sharing (owner only; appData.fixSharingIds, -315) -->
+    <div style="margin-bottom:16px;padding:12px;background:var(--s2);border-radius:8px;border:1px solid var(--brd)">
+      <div style="font-size:12px;font-weight:600;margin-bottom:4px">🔗 Fix sharing on older items</div>
+      <p style="font-size:11px;color:var(--t3);margin-bottom:8px">Projects, programs, mind maps, sheets, decks and reports shared by name before December 2026 are visible only to their owner until re-saved. This links each name to its LevelUp account so the person can see the item. A name that matches no account, or more than one, is listed and left alone. Owner only; covers every member's items. Preview before you apply.</p>
+      <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center">
+        <button class="btn btn-s" style="height:30px;font-size:11px" onclick="adminFixSharing(false)">Preview</button>
+        <button class="btn btn-p" style="height:30px;font-size:11px" onclick="adminFixSharing(true)">Apply</button>
+      </div>
+      <div id="fix-sharing-out" style="font-size:11.5px;color:var(--t2);margin-top:8px;line-height:1.5"></div>
+    </div>
     <!-- Expiry Notification -->
     <div style="margin-bottom:16px;padding:12px;background:var(--s2);border-radius:8px;border:1px solid var(--brd)">
       <div style="font-size:12px;font-weight:600;margin-bottom:4px">\u26a0 OAuth Token Expiry Check</div>
@@ -1243,6 +1253,37 @@ async function adminDemoCleanup(apply){
       (r.droppedKeys.length?' (drops '+r.droppedKeys.length+': '+esc(r.droppedKeys.slice(0,12).join(', '))+(r.droppedKeys.length>12?'…':'')+')':'')+
       '; stored theme '+(r.hadStoredTheme?'removed':'none')+'; briefings '+(r.hadBriefings?'removed':'none')+'; daily-digest email '+(r.dailyDigestWasOn?'switched off':'was off')+
       '; your name replaced '+r.renamed+'×.'+(left?'<br>Still mentions you (not changed): '+esc(left)+'.':'');
+  }catch(e){if(out)out.textContent='Failed: '+String(e&&e.message||e).slice(0,200);}
+}
+
+// -315: one-time conversion of name-only sharing to account ids (server rules
+// in server/_core/sharingFix.ts). Preview changes nothing.
+const _FIX_SHARING_KIND={projects:'Project',programs:'Program',mindmaps:'Mind map',sheets:'Sheet',decks:'Deck',reports:'Report'};
+function _fixSharingHtml(r){
+  const k=x=>_FIX_SHARING_KIND[x.kind]||x.kind;
+  const own=x=>x.ownerId!=null&&window._luMe&&Number(window._luMe.id)===Number(x.ownerId)?'':' <span style="color:var(--t3)">('+esc(x.ownerName||'')+'’s)</span>';
+  const MAX=40;
+  let h=(r.applied?'<b style="color:var(--ok)">✓ Done.</b> '+r.itemsChanged+' item'+(r.itemsChanged===1?'':'s')+' fixed.':'<b>Preview</b> (nothing changed yet) — '+r.itemsToFix+' item'+(r.itemsToFix===1?'':'s')+' would be fixed.');
+  if(r.fixes&&r.fixes.length){
+    h+='<ul style="margin:6px 0 0 18px;padding:0">'+r.fixes.slice(0,MAX).map(x=>'<li>'+esc(k(x))+' “'+esc(x.title)+'”'+own(x)+' → '+esc(x.toName)+'</li>').join('')+'</ul>';
+    if(r.totalFixes>MAX)h+='<div style="color:var(--t3)">…and '+(r.totalFixes-MAX)+' more.</div>';
+  }
+  if(r.skips&&r.skips.length){
+    h+='<div style="margin-top:8px;font-weight:600">Left alone ('+r.totalSkips+') — fix these by hand in the item’s Assign box:</div><ul style="margin:4px 0 0 18px;padding:0">'+
+      r.skips.slice(0,MAX).map(x=>'<li>'+esc(k(x))+' “'+esc(x.title)+'”'+own(x)+': “'+esc(x.name)+'” '+(x.reason==='ambiguous'?'matches more than one account':'is not a LevelUp account')+'</li>').join('')+'</ul>';
+    if(r.totalSkips>MAX)h+='<div style="color:var(--t3)">…and '+(r.totalSkips-MAX)+' more.</div>';
+  }
+  if(!r.totalFixes&&!r.totalSkips)h+=' Every shared item already names people by account.';
+  return h;
+}
+async function adminFixSharing(apply){
+  const out=document.getElementById('fix-sharing-out');
+  if(apply&&!confirm('Link every name on older shared items to its LevelUp account? Items whose names match no account, or more than one, are left alone.'))return;
+  if(out)out.textContent=apply?'Applying…':'Checking…';
+  try{
+    const r=await _trpc('appData.fixSharingIds',{apply},'mutation');
+    if(out)out.innerHTML=_fixSharingHtml(r);
+    if(r.applied&&r.itemsChanged&&typeof loadServerData==='function')setTimeout(()=>{try{loadServerData();}catch(_){}},300);
   }catch(e){if(out)out.textContent='Failed: '+String(e&&e.message||e).slice(0,200);}
 }
 
