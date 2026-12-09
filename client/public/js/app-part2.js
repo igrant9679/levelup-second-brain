@@ -5466,14 +5466,38 @@ function faRemoveAction(i){
   _faMeetingActions.splice(i,1);
   renderFAActions();
 }
+// -314: the Full Add "Assigned To" and meeting action-item pickers listed the
+// old D.teams names (no account id), and saved the name only. Since -273 a
+// teammate sees a task only when it carries their account id, so those
+// assignments never reached them. Both now list the workspace roster
+// (_assigneeMembers, as the drawer does) and the save stores the id too.
+function _faAssignOptions(cur){
+  const list=(typeof _assigneeMembers==='function'?_assigneeMembers():(D.teams||[]).flatMap(t=>t.members||[])).filter(m=>m&&m.name);
+  const c=String(cur||'').trim().toLowerCase();
+  let opts=list.map(m=>`<option value="${esc(m.name)}"${c&&String(m.name).trim().toLowerCase()===c?' selected':''}>${esc(m.name)}${m.userId==null?' (not a LevelUp account)':''}</option>`).join('');
+  if(c&&!list.some(m=>String(m.name).trim().toLowerCase()===c))opts+=`<option value="${esc(cur)}" selected>${esc(cur)}</option>`;
+  return opts;
+}
+function _luAssignByName(t,name){
+  if(!t)return t;
+  name=String(name||'').trim();
+  if(!name)return t;
+  t.assignedTo=name;
+  const k=name.toLowerCase();
+  const m=(typeof _assigneeMembers==='function'?_assigneeMembers():[]).find(x=>x&&x.userId!=null&&String(x.name||'').trim().toLowerCase()===k);
+  if(!m)return t;
+  const uid=Number(m.userId);
+  if(!isFinite(uid))return t;
+  t.assignees=[uid];t.assigneeNames=[m.name];t.primaryAssigneeId=uid;t.assignedTo=m.name;
+  return t;
+}
 function renderFAActions(){
   const wrap=document.getElementById('fa-actions');
   if(!wrap)return;
-  const members=D.teams.flatMap(t=>t.members);
   wrap.innerHTML=_faMeetingActions.map((a,i)=>`
   <div style="display:grid;grid-template-columns:1fr 120px 120px 24px;gap:6px;align-items:center;padding:4px 0;border-bottom:1px solid rgba(255,255,255,.05)">
     <input class="fa-inp" style="padding:4px 8px" placeholder="Action item..." value="${esc(a.title)}" oninput="_faMeetingActions[${i}].title=this.value">
-    <select class="fa-inp" style="padding:4px 6px" onchange="_faMeetingActions[${i}].assignee=this.value"><option value="">Unassigned</option>${members.map(m=>`<option value="${esc(m.name)}">${esc(m.name)}</option>`).join('')}</select>
+    <select class="fa-inp" style="padding:4px 6px" onchange="_faMeetingActions[${i}].assignee=this.value" aria-label="Assigned to"><option value="">Unassigned</option>${_faAssignOptions(a.assignee)}</select>
     <input type="date" class="fa-inp" style="padding:4px 8px" value="${a.due||''}" onchange="_faMeetingActions[${i}].due=this.value">
     <button class="btn btn-d" style="height:24px;font-size:11px;padding:0 6px" onclick="faRemoveAction(${i})">✕</button>
   </div>`).join('');
@@ -5636,7 +5660,7 @@ function renderFATask(){
     <div class="fa-row c2">
       <div class="fa-field"><label>Project</label><select class="fa-inp" id="fa-project"><option value="">None</option>${D.projects.map(p=>`<option value="${p.id}">${esc(p.name)}</option>`).join('')}</select></div>
       <div class="fa-field"><label>Cluster</label><select class="fa-inp" id="fa-cluster">${typeof _clusterOptionsHtml==='function'?_clusterOptionsHtml(null):'<option value="">None</option>'}</select></div>
-      <div class="fa-field"><label>Assigned To</label><select class="fa-inp" id="fa-assignee"><option value="">Unassigned</option>${members.map(m=>`<option value="${esc(m.name)}">${esc(m.name)}</option>`).join('')}</select></div>
+      <div class="fa-field"><label>Assigned To</label><select class="fa-inp" id="fa-assignee"><option value="">Unassigned</option>${_faAssignOptions('')}</select></div>
     </div>
     <div class="fa-row c2">
       <div class="fa-field"><label>Linked Goal</label><select class="fa-inp" id="fa-linkedgoal"><option value="">None</option>${D.goals.map(g=>`<option value="${g.id}">${g.icon} ${esc(g.title)}</option>`).join('')}</select></div>
@@ -6119,6 +6143,7 @@ function doFASave(addAnother){
         comments:[],createdBy:D.creds.userName||'Idris Grant',
         createdAt:new Date().toISOString()
       };
+      _luAssignByName(t,assignee);
       newId=t.id;
       D.tasks.push(t);
       save('tasks');
@@ -6152,7 +6177,7 @@ function doFASave(addAnother){
         n.meeting={datetime:document.getElementById('fa-meet-dt')?.value||'',attendees:document.getElementById('fa-meet-attendees')?.value||'',actionItems:_faMeetingActions};
         // Save action items as tasks
         _faMeetingActions.filter(a=>a.title.trim()).forEach(a=>{
-          D.tasks.push({id:nextId(D.tasks),title:a.title,assignedTo:a.assignee||null,due:a.due||'',status:'Not Started',priority:'Medium',notes:'From meeting: '+title,createdBy:D.creds.userName||'Idris Grant',tags:['meeting-action'],linkedNoteIds:[n.id],subtasks:[],comments:[]});
+          D.tasks.push(_luAssignByName({id:nextId(D.tasks),title:a.title,assignedTo:a.assignee||null,due:a.due||'',status:'Not Started',priority:'Medium',notes:'From meeting: '+title,createdBy:D.creds.userName||'Idris Grant',tags:['meeting-action'],linkedNoteIds:[n.id],subtasks:[],comments:[]},a.assignee));
         });
         if(_faMeetingActions.length)save('tasks');
       }
