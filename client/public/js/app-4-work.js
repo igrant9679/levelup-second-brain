@@ -2842,7 +2842,7 @@ function renderProjectsKanban(header){
       </div>`).join('')}
       <div class="add-c" onclick="openModal('capture')" style="font-size:11px">+ Add project</div>
     </div>`}).join('');
-  $('proj-main').innerHTML=header+`<div style="display:flex;gap:12px;overflow-x:auto;padding-bottom:8px">${colHtml}</div>`;
+  $('proj-main').innerHTML=header+_renderSharedProjectsSection()+`<div style="display:flex;gap:12px;overflow-x:auto;padding-bottom:8px">${colHtml}</div>`;
 }
 // ── One timeline for every project (build -293) ────────────────────────────
 // There were two charts of "all projects over time": this page's Gantt (a bar per project) and the
@@ -2864,7 +2864,7 @@ function _luTimelineMoved(){
 function renderProjectsGantt(header){
   const tlMode=_luProjTlMode(),tlBar=_luProjTlBar(tlMode);
   if(tlMode==='tasks'){
-    $('proj-main').innerHTML=header+tlBar+(_renderPortfolioTimeline(_filteredProjects())||renderEmptyState({icon:'calendar',title:'No dated tasks in these projects',hint:'Give a project’s tasks a start or due date and they appear here, one row per project.'}));
+    $('proj-main').innerHTML=header+tlBar+_renderSharedProjectsSection()+(_renderPortfolioTimeline(_filteredProjects())||renderEmptyState({icon:'calendar',title:'No dated tasks in these projects',hint:'Give a project’s tasks a start or due date and they appear here, one row per project.'}));
     return;
   }
   // P8: zoom level toggle — week / month / quarter
@@ -2917,6 +2917,6 @@ function renderProjectsGantt(header){
       </div>
       <div style="width:70px;flex-shrink:0;font-size:11px;color:${due&&p.due<_todayStr?'var(--red)':'var(--t3)'};text-align:right">${p.due||'—'}</div>
     </div>`}).join('');
-  $('proj-main').innerHTML=header+tlBar+`<div style="display:flex;align-items:center;gap:8px;margin-bottom:8px"><span style="font-size:11px;color:var(--t3)">Zoom:</span>${['week','month','quarter'].map(z=>`<button class="btn btn-s" style="height:22px;font-size:11px;padding:0 8px;background:${zoom===z?'var(--ac)':'transparent'};color:${zoom===z?'#fff':'var(--t2)'}" onclick="setProjFilter('ganttZoom','${_jsAttr(z)}')">${z[0].toUpperCase()+z.slice(1)}</button>`).join('')}<span style="margin-left:auto;font-size:11px;color:var(--t3)">Yellow line = today · circles = milestones (filled = done)</span></div><div style="padding-top:22px">${rows||_luProjectsEmpty()}</div>`;
+  $('proj-main').innerHTML=header+tlBar+_renderSharedProjectsSection()+`<div style="display:flex;align-items:center;gap:8px;margin-bottom:8px"><span style="font-size:11px;color:var(--t3)">Zoom:</span>${['week','month','quarter'].map(z=>`<button class="btn btn-s" style="height:22px;font-size:11px;padding:0 8px;background:${zoom===z?'var(--ac)':'transparent'};color:${zoom===z?'#fff':'var(--t2)'}" onclick="setProjFilter('ganttZoom','${_jsAttr(z)}')">${z[0].toUpperCase()+z.slice(1)}</button>`).join('')}<span style="margin-left:auto;font-size:11px;color:var(--t3)">Yellow line = today · circles = milestones (filled = done)</span></div><div style="padding-top:22px">${rows||_luProjectsEmpty()}</div>`;
 }
 
