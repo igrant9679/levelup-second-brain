@@ -58,7 +58,6 @@ The repo is fully self-contained on GitHub. You can leave the following behind:
 | `node_modules/` | Will be reinstalled fresh on the new machine. |
 | `dist/` | Build output — regenerated on each build. |
 | `.git/` | Will be re-cloned. |
-| `.manus-logs/` | Local dev logs, not needed. |
 | The `levelup-second-brain/` folder itself | Just re-clone it. |
 
 ---
