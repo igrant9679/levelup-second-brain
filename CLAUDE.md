@@ -15,7 +15,7 @@ and update "Current state" below — keep this file short.
 
 ## Current state (2026-12-09)
 
-- **Latest build:** `2026-12-10-317` (Word paste in task notes, resizable drawer, no-reload refresh). **Next build -318.
+- **Latest build:** `2026-12-10-318` (New Task form keeps Word pastes; Help for -316/-317). **Next build -319.
   Next migration 0069.** Check what is live with
   `curl -s https://levelupnow.tools/ | grep -o "APP_BUILD='[^']*'"`.
 - Recent: -310..-312 Home "Today across tools" card + AI Daily Focus follow the
@@ -25,7 +25,8 @@ and update "Current state" below — keep this file short.
   workspace found nothing to fix); -316 the bookmarklet's save window has Name and
   Tags fields (and updates a page already saved); -317 Word paste into task notes,
   a resizable drawer (`lu_drawer_w`), and new bookmarks / other tabs' changes
-  show without a reload (BroadcastChannel `lu-sync`).
+  show without a reload (BroadcastChannel `lu-sync`); -318 the New Task form's
+  Description keeps Word pastes, Help article 81 (bookmarks) + resize / paste sections.
 - Demo account (idris.a.grant@hotmail.com, persona **Jordan Ellis**) cleaned up
   2026-12-08 (`demoAdmin.cleanup`).
 

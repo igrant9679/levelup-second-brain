@@ -131,6 +131,8 @@ const EXPECT = [
   ['how do I get the most out of the AI', ['from the AI']],
   ['I just signed up, where do I start', ['first two weeks']],
   ['how do I use OpenRouter and pick a model', ['AI Provider Keys']],
+  ['can I rename a bookmark and add tags when I save a page', ['Bookmarks']],   // -318
+  ['paste a word table into a task note', ['Managing Tasks', 'Notes & Knowledge']], // -318
 ];
 let hits = 0;
 for (const [q, want] of EXPECT) {

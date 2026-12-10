@@ -1493,7 +1493,7 @@ function _luWizLookHtml(){
     if(typeof HC_ARTICLES==='undefined'||!Array.isArray(HC_ARTICLES)||HC_ARTICLES.some(function(a){return a.slug==='task-panel-and-ask';}))return;
     HC_ARTICLES.push({id:79,slug:'task-panel-and-ask',catId:13,title:'Task panel, asking from ⌘K, and other shortcuts',
       summary:'Open tasks beside the list, ask questions from the command palette, keep selection actions in reach, and preview Home tiles on a phone.',
-      tags:['task','panel','side','drawer','beside','j','k','keyboard','command palette','ctrl k','ask','question','assistant','bulk','select','studio','look','preview','hold','tile'],
+      tags:['task','panel','side','drawer','beside','resize','width','wider','narrower','j','k','keyboard','command palette','ctrl k','ask','question','assistant','bulk','select','studio','look','preview','hold','tile'],
       body:[
         '## Tasks open beside the list',
         '',
@@ -1505,6 +1505,12 @@ function _luWizLookHtml(){
         '- **⇤** in the panel header switches back to the drawer that floats over the list (**⇥** brings the panel back). This is remembered on each device.',
         '',
         'On a narrower window, or with the assistant docked and too little room left, tasks open over the list as before.',
+        '',
+        '## Make it wider or narrower',
+        '',
+        'Drag the left edge of an open task, note, project or goal to resize it. The edge lights up when you point at it. You can also click the edge and use the **←** and **→** arrow keys. Double-click the edge (or press **Home** on it) to go back to the standard width.',
+        '',
+        'The width is remembered on each device, and the task panel on the Tasks page uses it too, as long as the list beside it keeps enough room. Phones always show the full-width view.',
         '',
         '## Ask from the command palette',
         '',

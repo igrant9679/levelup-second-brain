@@ -2893,9 +2893,9 @@ async function _noteDrainVersions(){
 // / menu: the Notes editor, the note drawer and New Note.
 const _NOTE_RTE_IDS=new Set(['nie-body','dr-note-rte','fa-note-rte']);
 // -317: editors that keep the formatting of a paste (Word, Excel, Google Docs, web)
-// and move between table cells with Tab — the note editors plus a task's Notes box.
+// and move between table cells with Tab — the note editors plus a task's Notes box and the New Task form's Description (-318).
 // The [[ / # / "/" menus stay note-only.
-const _RICH_PASTE_IDS=new Set([..._NOTE_RTE_IDS,'dr-notes-rte']);
+const _RICH_PASTE_IDS=new Set([..._NOTE_RTE_IDS,'dr-notes-rte','fa-task-rte']);
 function _noteByTitle(t){
   const k=String(t||'').trim().toLowerCase();
   return k?(D.notes||[]).find(n=>(n.title||'').trim().toLowerCase()===k)||null:null;

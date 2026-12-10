@@ -5322,6 +5322,7 @@ function openFA(type,editId){
   const icons={task:'📋 New Task',note:'📝 New Note',project:'📁 New Project',goal:'🎯 New Goal',journal:'✏️ New Journal Entry',habit:'🔄 New Habit'};
   title.textContent=_ej?'✏️ Edit Journal Entry':(icons[type]||'New Item');
   body.innerHTML=_ej?renderFAJournal(_ej):renderFAForm(type);
+  if(type==='task')_faWireTaskDesc();
   _faSetEditChrome(!!_ej);
   if(_ej)Object.keys(_faLinked).forEach(renderFALinked);
   ov.classList.add('show');
@@ -5329,6 +5330,17 @@ function openFA(type,editId){
   _faHasChanges=false;
   // Mark dirty on any input
   body.addEventListener('input',()=>{_faHasChanges=true;},{once:true});
+}
+// -318: the New Task form's hidden fa-desc reads and writes the rich editor, so the
+// prefills that set it (contact follow-up, older callers) show their text in the
+// editor, and appending to it keeps working.
+function _faWireTaskDesc(){
+  const ta=document.getElementById('fa-desc'),rte=document.getElementById('fa-task-rte');
+  if(!ta||!rte)return;
+  Object.defineProperty(ta,'value',{configurable:true,
+    get(){return String(rte.innerText||'').replace(/\u00a0/g,' ').trim();},
+    set(v){rte.innerHTML=v?_noteMdToHtml(String(v)):'';try{luRTE_updateCharCount('fa-task-rte');}catch(_){}}
+  });
 }
 function closeFA(force){
   if(!force&&_faHasChanges){
@@ -5654,7 +5666,11 @@ function renderFATask(){
     </div>
     <div class="fa-field" style="margin-bottom:10px">
       <label>Description</label>
-      <textarea class="fa-inp" id="fa-desc" placeholder="Add details, context, or markdown notes..."></textarea>
+      <!-- -318: the same rich editor as an open task's Notes (Word / Excel / web pastes keep
+           tables, formatting and pictures). fa-desc stays, hidden, because prefills write
+           to it; _faWireTaskDesc points it at the editor so what they write is visible. -->
+      <textarea class="fa-inp" id="fa-desc" style="display:none" aria-hidden="true"></textarea>
+      ${luRTE_render({id:'fa-task-rte', placeholder:'Add details or context. Pasting from Word keeps tables, formatting and pictures.', value:'', height:'110px'})}
     </div>
     ${faCommonScope()}
     <div class="fa-field" style="margin-bottom:10px"><label>Tags</label>${faCommonTags()}</div>
@@ -6152,8 +6168,12 @@ function doFASave(addAnother){
       const linkedGoalId=gSel?.value?parseInt(gSel.value):null;
       const assignee=document.getElementById('fa-assignee')?.value||null;
       const delegated=document.getElementById('fa-delegated')?.value||null;
+      const taskRte=document.getElementById('fa-task-rte');
+      // the editor's HTML is kept when it holds anything (text, a picture or a table)
+      const taskHasBody=!!taskRte&&(String(taskRte.innerText||'').trim()!==''||!!taskRte.querySelector('img,table'));
+      const taskHtml=taskHasBody?taskRte.innerHTML:'';
       const t={
-        id:nextId(D.tasks),title,notes:desc,
+        id:nextId(D.tasks),title,notes:desc,...(taskHtml?{notesHtml:taskHtml}:{}),
         priority:document.getElementById('fa-priority')?.value||'Medium',
         status:document.getElementById('fa-status')?.value||'Not Started',
         smartList:document.getElementById('fa-smartlist')?.value||'Task Intake',
