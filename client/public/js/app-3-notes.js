@@ -2892,6 +2892,10 @@ async function _noteDrainVersions(){
 // The editors that hold a note body get the [[ / # autocomplete and the
 // / menu: the Notes editor, the note drawer and New Note.
 const _NOTE_RTE_IDS=new Set(['nie-body','dr-note-rte','fa-note-rte']);
+// -317: editors that keep the formatting of a paste (Word, Excel, Google Docs, web)
+// and move between table cells with Tab — the note editors plus a task's Notes box.
+// The [[ / # / "/" menus stay note-only.
+const _RICH_PASTE_IDS=new Set([..._NOTE_RTE_IDS,'dr-notes-rte']);
 function _noteByTitle(t){
   const k=String(t||'').trim().toLowerCase();
   return k?(D.notes||[]).find(n=>(n.title||'').trim().toLowerCase()===k)||null:null;
@@ -3111,7 +3115,7 @@ function _notePopKeydown(e,id){
     if(e.key==='Enter'||e.key==='Tab'){e.preventDefault();_notePopPick(_notePop.idx);return true;}
     if(e.key==='Escape'){e.preventDefault();_wikiAcHide();return true;}
   }
-  if(!_NOTE_RTE_IDS.has(id))return false;
+  if(!_RICH_PASTE_IDS.has(id))return false;
   const sel=window.getSelection();
   const at=sel&&sel.anchorNode?(sel.anchorNode.nodeType===1?sel.anchorNode:sel.anchorNode.parentNode):null;
   if(e.key==='Tab'&&at&&at.closest&&at.closest('table.lu-table td,table.lu-table th')){
@@ -3751,7 +3755,7 @@ function _pasteUploadImages(id,images){
 }
 /** Called first by luRTE_onPaste (app-1-core). True = handled here. */
 function _notePasteRich(e,id){
-  if(!_NOTE_RTE_IDS.has(id))return false;
+  if(!_RICH_PASTE_IDS.has(id))return false;
   const cd=e.clipboardData||window.clipboardData;
   if(!cd||typeof cd.getData!=='function')return false;
   let types=[];try{types=Array.from(cd.types||[]);}catch(_){}

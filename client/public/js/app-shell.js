@@ -1116,7 +1116,8 @@ function _luTpAiW(){
   return parseInt(getComputedStyle(document.documentElement).getPropertyValue('--ai-dock-w'),10)||0;
 }
 // Panel width for a window: up to LU_TP_MAX, never leaving the page under LU_TP_PAGE_MIN.
-function _luTpWidthFor(viewW,aiW){return Math.min(LU_TP_MAX,viewW-(aiW||0)-LU_TP_PAGE_MIN);}
+// -317: the width chosen with the drawer's resize handle (else 520), as far as the page has room.
+function _luTpWidthFor(viewW,aiW){var want=(typeof _luDrW==='function'&&_luDrW())||LU_TP_MAX;return Math.min(Math.max(want,LU_TP_MIN),viewW-(aiW||0)-LU_TP_PAGE_MIN);}
 function _luTpFits(){return _luTpWidthFor(window.innerWidth,_luTpAiW())>=LU_TP_MIN;}
 function _luTpIsTask(){
   var ov=document.getElementById('drawer-ov'),d=document.getElementById('drawer-content');
@@ -1523,3 +1524,163 @@ function _luWizLookHtml(){
       ].join('\n')});
   }catch(_){}
 })();
+
+/* =============================================================================
+   Build -317 — the drawer (an open task, note, project, goal…) can be resized.
+   A handle on its left edge: drag it, or focus it and press ←/→ (Home resets).
+   Double-click resets to the standard 520px. The width is remembered on this
+   device (localStorage lu_drawer_w) and is also the width the Tasks page's
+   side panel (-303) uses, as far as the page beside it has room. Phones and
+   narrow windows (≤900px) keep the full-width drawer.
+============================================================================= */
+var LU_DR_MIN=360, LU_DR_DEFAULT=520;
+function _luDrW(){try{var v=parseInt(localStorage.getItem('lu_drawer_w'),10);return isFinite(v)&&v>=LU_DR_MIN?v:0;}catch(_){return 0;}}
+// Widest the floating drawer may be in this window (beside a docked assistant too).
+function _luDrMaxFloat(){return Math.max(LU_DR_MIN,Math.floor((window.innerWidth-_luTpAiW())*0.9));} // .drawer is max-width:90vw
+function _luDrClamp(w){
+  var max=document.body&&document.body.classList.contains('lu-tp-on')?Math.max(LU_DR_MIN,window.innerWidth-_luTpAiW()-LU_TP_PAGE_MIN):_luDrMaxFloat();
+  return Math.round(Math.min(Math.max(w,LU_DR_MIN),max));
+}
+function _luDrApply(){
+  var w=_luDrW();
+  if(w)document.documentElement.style.setProperty('--lu-dr-w',Math.min(w,_luDrMaxFloat())+'px');
+  else document.documentElement.style.removeProperty('--lu-dr-w');
+  var h=document.getElementById('lu-dr-resize'),d=document.getElementById('drawer-content');
+  if(h&&d){var cur=Math.round(d.getBoundingClientRect().width)||w||LU_DR_DEFAULT;h.setAttribute('aria-valuenow',String(cur));h.setAttribute('aria-valuemax',String(_luDrMaxFloat()));}
+  if(typeof _luTpApply==='function'&&document.body&&(document.body.classList.contains('lu-tp-on')||(typeof _luTpWanted==='function'&&_luTpWanted())))_luTpApply();
+}
+function _luDrSet(w,save){
+  w=_luDrClamp(w);
+  try{if(save!==false)localStorage.setItem('lu_drawer_w',String(w));}catch(_){}
+  window._luDrLive=w;
+  _luDrApply();
+  return w;
+}
+function luDrawerResetWidth(){
+  try{localStorage.removeItem('lu_drawer_w');}catch(_){}
+  _luDrApply();
+  if(typeof luAnnounce==='function')luAnnounce('Panel width reset');
+}
+(function(){
+  if(typeof document==='undefined'||window._luDrWired)return;
+  var ov=document.getElementById('drawer-ov'),dr=document.getElementById('drawer-content');
+  if(!ov||!dr)return;
+  window._luDrWired=true;
+  var h=document.createElement('div');
+  h.id='lu-dr-resize';h.className='lu-dr-resize';h.tabIndex=0;
+  h.setAttribute('role','separator');h.setAttribute('aria-orientation','vertical');
+  h.setAttribute('aria-label','Resize the panel (drag, or use the arrow keys)');
+  h.setAttribute('aria-valuemin',String(LU_DR_MIN));
+  h.title='Drag to resize · double-click to reset';
+  ov.insertBefore(h,dr);
+  var drag=null;
+  h.addEventListener('pointerdown',function(e){
+    if(e.button!==0)return;
+    e.preventDefault();e.stopPropagation();
+    var r=dr.getBoundingClientRect();
+    drag={right:r.right,id:e.pointerId};
+    try{h.setPointerCapture(e.pointerId);}catch(_){}
+    document.body.classList.add('lu-dr-dragging');
+  });
+  h.addEventListener('pointermove',function(e){
+    if(!drag)return;
+    _luDrSet(drag.right-e.clientX,true); // saved as it moves: the Tasks side panel reads the stored width
+  });
+  function end(){
+    if(!drag)return;
+    drag=null;document.body.classList.remove('lu-dr-dragging');
+    if(window._luDrLive)_luDrSet(window._luDrLive,true);
+  }
+  h.addEventListener('pointerup',end);
+  h.addEventListener('pointercancel',end);
+  h.addEventListener('lostpointercapture',end);
+  h.addEventListener('dblclick',function(e){e.preventDefault();e.stopPropagation();luDrawerResetWidth();});
+  h.addEventListener('click',function(e){e.stopPropagation();});
+  h.addEventListener('mousedown',function(e){e.stopPropagation();});
+  h.addEventListener('keydown',function(e){
+    var cur=Math.round(dr.getBoundingClientRect().width)||_luDrW()||LU_DR_DEFAULT;
+    if(e.key==='ArrowLeft'){e.preventDefault();_luDrSet(cur+40);}
+    else if(e.key==='ArrowRight'){e.preventDefault();_luDrSet(cur-40);}
+    else if(e.key==='Home'){e.preventDefault();luDrawerResetWidth();}
+  });
+  window.addEventListener('resize',function(){if(!window._luTpResizing)_luDrApply();});
+  _luDrApply();
+  var st=document.createElement('style');st.id='lu-drawer-resize-css';
+  st.textContent=[
+    'body:not(.lu-tp-on) #drawer-content{width:var(--lu-dr-w,520px)}',
+    '.lu-dr-resize{flex:none;width:10px;margin-right:-5px;position:relative;z-index:2;cursor:col-resize;touch-action:none;align-self:stretch}',
+    '.lu-dr-resize::after{content:"";position:absolute;top:0;bottom:0;left:4px;width:2px;background:transparent;transition:background .15s}',
+    '.lu-dr-resize:hover::after,.lu-dr-resize:focus-visible::after,body.lu-dr-dragging .lu-dr-resize::after{background:var(--ac)}',
+    '.lu-dr-resize:focus-visible{outline:none}',
+    'body.lu-dr-dragging,body.lu-dr-dragging *{cursor:col-resize!important;user-select:none!important}',
+    'body.lu-dr-dragging #drawer-content{transition:none!important}',
+    '@media (max-width:900px){.lu-dr-resize{display:none}}'
+  ].join('\n');
+  document.head.appendChild(st);
+})();
+
+/* =============================================================================
+   Build -317 — new items show everywhere without a reload.
+   1. Bookmarks: D.bookmarks (the "link a bookmark" pickers, Home, search, the
+      assistant, reports) was loaded once at sign-in. Any successful bookmarks.*
+      change now reloads it (debounced), and so does coming back to the tab
+      (at most every 15 s) — a bookmark saved from the bookmarklet window or
+      another device shows up without a refresh.
+   2. Other open LevelUp tabs and windows hear about a save at once
+      (BroadcastChannel "lu-sync"): a bookmark change reloads their bookmarks
+      (and redraws the Bookmarks page if it is open); a change to tasks, notes
+      or any other list lets their next look at the tab pull it straight away
+      instead of waiting out the 45 s pull interval. The bookmarklet's own
+      window posts on the same channel after it saves.
+============================================================================= */
+var _luSyncChan=null;
+try{if(typeof BroadcastChannel==='function')_luSyncChan=new BroadcastChannel('lu-sync');}catch(_){_luSyncChan=null;}
+var _luBkTimer=null;
+function _luBookmarksChanged(fromOtherTab){
+  clearTimeout(_luBkTimer);
+  _luBkTimer=setTimeout(async function(){
+    try{if(typeof loadBookmarksCache==='function')await loadBookmarksCache();}catch(_){}
+    try{
+      if(typeof curScreen!=='undefined'&&typeof _luEditing==='function'&&!_luEditing()){
+        if(curScreen==='bookmarks'&&fromOtherTab&&typeof renderBookmarks==='function')renderBookmarks();
+        else if(curScreen==='home'&&typeof renderHome==='function'&&!(document.getElementById('drawer-ov')||{classList:{contains:function(){return false;}}}).classList.contains('show'))renderHome();
+      }
+    }catch(_){}
+  },fromOtherTab?150:400);
+}
+function _luSyncPost(t){try{if(_luSyncChan)_luSyncChan.postMessage({t:t,at:Date.now()});}catch(_){}}
+if(_luSyncChan&&!window._luSyncWired){
+  window._luSyncWired=true;
+  _luSyncChan.onmessage=function(ev){
+    var m=ev&&ev.data||{};
+    if(m.t==='bookmarks')_luBookmarksChanged(true);
+    else if(m.t==='items'){
+      try{_luLastPull=0;}catch(_){}
+      if(document.visibilityState==='visible'&&typeof _luPullItems==='function')setTimeout(_luPullItems,600);
+    }
+  };
+}
+(function(){
+  if(typeof window==='undefined'||window._luTrpcSyncWrapped||typeof window._trpc!=='function')return;
+  window._luTrpcSyncWrapped=true;
+  var inner=window._trpc;
+  window._trpc=async function(procedure,input,method){
+    var res=await inner.apply(this,arguments);
+    try{
+      var m=String(method||'query');
+      if(m!=='query'){
+        if(/^bookmarks\./.test(procedure)&&!/^bookmarks\.(list|get\w*|tags|search|suggest\w*|fetchMetadata|stats)\b/.test(procedure)){_luBookmarksChanged(false);_luSyncPost('bookmarks');}
+        else if(procedure==='appData.syncEntity'||procedure==='appData.save')_luSyncPost('items');
+      }
+    }catch(_){}
+    return res;
+  };
+})();
+if(typeof document!=='undefined'&&typeof document.addEventListener==='function'&&!window._luBkVisWired){
+  window._luBkVisWired=true;
+  document.addEventListener('visibilitychange',function(){
+    if(document.visibilityState!=='visible'||typeof _serverSyncReady==='undefined'||!_serverSyncReady)return;
+    if(Date.now()-(window._luBkLoadedAt||0)<15000)return;
+    _luBookmarksChanged(true);
+  });
+}

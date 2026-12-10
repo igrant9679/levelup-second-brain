@@ -375,7 +375,21 @@ try {
   ok(fa.display === 'list-item' && fa.marker === 'disc' && fa.liLeft > fa.pLeft + 8, 'New Note box: bullets are drawn as real, indented bullets', J([fa.display, fa.marker, fa.liLeft, fa.pLeft, fa.ulPad]));
 
   const other = await evaluate(`(()=>{const dt=new DataTransfer();dt.setData('text/html',${J(EXCEL)});return _notePasteRich({clipboardData:dt},'some-task-editor');})()`);
-  ok(other === false, 'Other editors (tasks, journal) keep pasting plain text');
+  ok(other === false, 'Other editors (journal, goals) keep pasting plain text');
+
+  // -317: a task's Notes box keeps a Word paste too (table, header row, emphasis), saved with the task.
+  const task = await evaluate(`(async()=>{
+    const wait=ms=>new Promise(r=>setTimeout(r,ms));
+    const t={id:880001,title:'Paste into a task',status:'Not Started',priority:'Medium',notes:'',subtasks:[],comments:[],tags:[]};D.tasks.push(t);
+    openDrawer('task',t);await wait(200);
+    const el=document.getElementById('dr-notes-rte');el.focus();
+    const dt=new DataTransfer();dt.setData('text/html',${J(EXCEL)});dt.setData('text/plain','PLAIN TEXT FALLBACK');
+    el.dispatchEvent(new ClipboardEvent('paste',{clipboardData:dt,bubbles:true,cancelable:true}));await wait(150);
+    const live=el.innerHTML;saveItem('task',880001);await wait(150);
+    const saved=D.tasks.find(x=>x.id===880001)||{};try{closeDrawer();}catch(_){}
+    return JSON.stringify({live,savedHtml:saved.notesHtml||''});
+  })()`).then(JSON.parse);
+  ok(/<table class="lu-table">/.test(task.live) && !/PLAIN TEXT FALLBACK/.test(task.live) && /lu-table/.test(task.savedHtml), "A task's Notes box keeps a pasted table and saves it with the task", task.live.slice(0, 300));
 
   const lone = await evaluate(`(()=>{const dt=new DataTransfer();dt.setData('text/html','<img src="https://example.com/a.png">');
     dt.items.add(new File([new Uint8Array([137,80,78,71])],'a.png',{type:'image/png'}));return _notePasteRich({clipboardData:dt},'nie-body');})()`);

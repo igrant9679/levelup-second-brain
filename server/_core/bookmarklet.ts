@@ -14,7 +14,7 @@ export function registerBookmarkletRoutes(app: Express, sdk: Auth) {
   // POST needs the session cookie (Lax: not sent on a cross-site POST) AND a
   // same-origin Origin/Referer.
   const bmHx = (s: unknown) => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' } as any)[c]);
-  const bmPage = (title: string, body: string, close = false) => `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${bmHx(title)}</title></head><body style="font-family:system-ui,sans-serif;text-align:center;padding:16px 18px;margin:0">${body}${close ? '<script>setTimeout(()=>window.close(),1500);</script>' : ''}</body></html>`;
+  const bmPage = (title: string, body: string, close = false, notify = false) => `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${bmHx(title)}</title></head><body style="font-family:system-ui,sans-serif;text-align:center;padding:16px 18px;margin:0">${body}${notify ? '<script>try{new BroadcastChannel("lu-sync").postMessage({t:"bookmarks",at:Date.now()})}catch(e){}</script>' : ''}${close ? '<script>setTimeout(()=>window.close(),1500);</script>' : ''}</body></html>`;
   const bmParse = (rawUrlIn: unknown, rawTitleIn: unknown) => {
     const rawUrl = String(rawUrlIn ?? '').slice(0, 4000);
     const rawTitle = rawTitleIn != null && rawTitleIn !== '' ? String(rawTitleIn).slice(0, 500) : undefined;
@@ -132,7 +132,7 @@ export function registerBookmarkletRoutes(app: Express, sdk: Auth) {
         if (tags !== undefined) patch.tags = tags.length ? JSON.stringify(tags) : null;
         if (Object.keys(patch).length) {
           await updateBookmark(existing.id, user.id, patch);
-          res.send(bmPage('Updated', `<h2>✅ Bookmark updated</h2><p style="color:#666">${bmHx(patch.title || existing.title || rawUrl)}</p>`, true));
+          res.send(bmPage('Updated', `<h2>✅ Bookmark updated</h2><p style="color:#666">${bmHx(patch.title || existing.title || rawUrl)}</p>`, true, true));
           return;
         }
         res.send(bmPage('Already saved', `<h2>✅ Already in your bookmarks</h2><p style="color:#666">${bmHx(rawUrl)}</p>`, true));
@@ -155,7 +155,7 @@ export function registerBookmarkletRoutes(app: Express, sdk: Auth) {
         color: null,
       });
 
-      res.send(bmPage('Saved!', `<h2>✅ Bookmark saved!</h2><p style="color:#666">${bmHx(name || rawTitle || meta.title || rawUrl)}</p>${tags && tags.length ? `<p style="color:#888;font-size:13px">${tags.map((t) => '#' + bmHx(t)).join(' ')}</p>` : ''}`, true));
+      res.send(bmPage('Saved!', `<h2>✅ Bookmark saved!</h2><p style="color:#666">${bmHx(name || rawTitle || meta.title || rawUrl)}</p>${tags && tags.length ? `<p style="color:#888;font-size:13px">${tags.map((t) => '#' + bmHx(t)).join(' ')}</p>` : ''}`, true, true));
     } catch (err) {
       console.error('[bookmarklet] Error:', err);
       res.status(500).send(bmPage('Error', '<h2>Error saving bookmark. Please try again.</h2>'));

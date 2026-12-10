@@ -12614,7 +12614,9 @@ async function loadBookmarksCache(){
   try{
     const res=await _trpc('bookmarks.list',{page:1,pageSize:100},'query');
     const items=res?.bookmarks||res||[];
-    D.bookmarks=Array.isArray(items)?items.map(b=>({id:b.id,title:b.title||b.url,url:b.url})):[];
+    D.bookmarks=Array.isArray(items)?items.map(b=>({id:b.id,title:b.title||b.url,url:b.url,createdAt:b.createdAt||null,isFavorite:!!b.isFavorite,tags:Array.isArray(b.tags)?b.tags:[]})):[];
+    window._luBkLoadedAt=Date.now();
+    try{invalidateSearchIndex();}catch(_){}
   }catch(e){console.warn('[bookmarks] cache load failed',e.message);D.bookmarks=D.bookmarks||[];}
 }
 // The server's "nothing" (null) reaches callers as {json:null}: _trpcResult

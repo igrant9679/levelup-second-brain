@@ -100,7 +100,9 @@ describe("bookmarklet: name and tags while saving (-316)", () => {
     let r = await post({ origin: base }, { url: "https://example.com/t", title: "Page title", name: "  My   own  name ", tags: "Research, ai,  research ,#news,, " });
     expect(r.status).toBe(200);
     expect(created[0]).toMatchObject({ title: "My own name", tags: JSON.stringify(["Research", "ai", "news"]) });
-    expect(await r.text()).toContain("#Research");
+    const savedHtml = await r.text();
+    expect(savedHtml).toContain("#Research");
+    expect(savedHtml).toContain('BroadcastChannel("lu-sync")'); // open LevelUp tabs reload their bookmarks (-317)
     r = await post({ origin: base }, { url: "https://example.com/u", title: "Page title", name: "   ", tags: "" });
     expect(created[1]).toMatchObject({ title: "Page title", tags: null });
   });

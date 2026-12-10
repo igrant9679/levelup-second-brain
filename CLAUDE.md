@@ -15,7 +15,7 @@ and update "Current state" below — keep this file short.
 
 ## Current state (2026-12-09)
 
-- **Latest build:** `2026-12-09-316` (bookmarklet: name + tags while saving). **Next build -317.
+- **Latest build:** `2026-12-10-317` (Word paste in task notes, resizable drawer, no-reload refresh). **Next build -318.
   Next migration 0069.** Check what is live with
   `curl -s https://levelupnow.tools/ | grep -o "APP_BUILD='[^']*'"`.
 - Recent: -310..-312 Home "Today across tools" card + AI Daily Focus follow the
@@ -23,7 +23,9 @@ and update "Current state" below — keep this file short.
   on Kanban + Timeline; -314 Add Task / meeting action items assign by account
   id; -315 Settings → Admin "Fix sharing on older items" (preview on the real
   workspace found nothing to fix); -316 the bookmarklet's save window has Name and
-  Tags fields (and updates a page already saved).
+  Tags fields (and updates a page already saved); -317 Word paste into task notes,
+  a resizable drawer (`lu_drawer_w`), and new bookmarks / other tabs' changes
+  show without a reload (BroadcastChannel `lu-sync`).
 - Demo account (idris.a.grant@hotmail.com, persona **Jordan Ellis**) cleaned up
   2026-12-08 (`demoAdmin.cleanup`).
 
