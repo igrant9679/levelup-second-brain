@@ -50,6 +50,24 @@ export const fleetRouter = router({
     return { ok: true };
   }),
 
+  /** LevelUp for Claude (build -319, _core/mcp.ts): the address to add in Claude, and whether it was ever connected. */
+  mcpStatus: protectedProcedure.query(async ({ ctx }) => {
+    if (!(await fleetAllowed(ctx.user))) return { allowed: false as const };
+    const { appOrigin } = await import("../_core/appOrigin");
+    const { getSettingFor } = await import("../_core/workspace");
+    return { allowed: true as const, url: `${appOrigin()}/mcp`, epoch: Number((await getSettingFor(ctx.user as any, "mcpEpoch")) || 1), signedOutAt: (await getSettingFor(ctx.user as any, "mcpSignedOutAt")) || null };
+  }),
+
+  /** Sign Claude out: every token and refresh token ends at once (their epoch no longer matches). */
+  mcpSignOut: protectedProcedure.mutation(async ({ ctx }) => {
+    await need(ctx.user);
+    const { getSettingFor, setSettingFor } = await import("../_core/workspace");
+    const next = (Number((await getSettingFor(ctx.user as any, "mcpEpoch")) || 1) || 1) + 1;
+    await setSettingFor(ctx.user as any, "mcpEpoch", String(next)); // audited: _core/audit.ts AUDITED "mcp.sign_out"
+    await setSettingFor(ctx.user as any, "mcpSignedOutAt", new Date().toISOString());
+    return { ok: true, epoch: next };
+  }),
+
   /** Hand-offs (open + the last 30 days) and what Mission Control says is waiting on the owner. */
   list: protectedProcedure.query(async ({ ctx }) => {
     await need(ctx.user);

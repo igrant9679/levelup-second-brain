@@ -15,7 +15,7 @@ and update "Current state" below — keep this file short.
 
 ## Current state (2026-12-09)
 
-- **Latest build:** `2026-12-10-318` (New Task form keeps Word pastes; Help for -316/-317). **Next build -319.
+- **Latest build:** `2026-12-11-319` (LevelUp for Claude: the owner-only MCP connector at `/mcp`). **Next build -320.
   Next migration 0069.** Check what is live with
   `curl -s https://levelupnow.tools/ | grep -o "APP_BUILD='[^']*'"`.
 - Recent: -310..-312 Home "Today across tools" card + AI Daily Focus follow the
@@ -27,10 +27,15 @@ and update "Current state" below — keep this file short.
   a resizable drawer (`lu_drawer_w`), and new bookmarks / other tabs' changes
   show without a reload (BroadcastChannel `lu-sync`); -318 the New Task form's
   Description keeps Word pastes, Help article 81 (bookmarks) + resize / paste sections.
+  -319 **LevelUp for Claude** (`_core/mcp.ts` + `mcpTools.ts`): owner-only remote MCP
+  (OAuth for Claude's custom connectors, `fleetAllowed` on every call, Sign Claude out =
+  `mcpEpoch`), 14 tools, no delete, no Money.
 - Demo account (idris.a.grant@hotmail.com, persona **Jordan Ellis**) cleaned up
   2026-12-08 (`demoAdmin.cleanup`).
 
 ### Owner decisions that stand
+- Claude access to LevelUp is the **owner's only** (`/mcp`, -319): members never get a
+  Claude connector to the apps.
 - Atlas (CommunityForce resource planner) is the **owner's only**; CF counts on
   Home show only activities where the owner is an Atlas owner ("only mine").
 - Teammates are ordinary members unless the owner grants admin. Only the

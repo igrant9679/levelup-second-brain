@@ -112,6 +112,7 @@ export const AUDITED: Record<string, Spec> = {
   // Mission Control's key (build -295)
   "fleet.connect": { action: "fleet.key_created" },
   "fleet.disconnect": { action: "fleet.key_removed" },
+  "fleet.mcpSignOut": { action: "mcp.sign_out" },
   "simplefin.clearConfig": { action: "bank.disconnect" },
 };
 

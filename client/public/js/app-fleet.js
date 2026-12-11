@@ -43,6 +43,7 @@ async function luFleetRefresh(force){
       var st=await _trpc('fleet.status',undefined,'query');
       LUF.status=st;LUF.allowed=!!(st&&st.allowed);LUF.lastStatus=Date.now();
       if(LUF.allowed)_lufHelp();
+      if(LUF.allowed)try{LUF.mcp=await _trpc('fleet.mcpStatus',undefined,'query');}catch(_){LUF.mcp=null;}
       if(!LUF.allowed){_lufPaintAll();return;}
     }
     var l=await _trpc('fleet.list',undefined,'query');
@@ -223,6 +224,7 @@ function _lufPanelPaint(){
     var done=fin.filter(inArea);
     html+=areaChips+(done.length?done.map(_lufCard).join(''):'<div class="luf-empty"><b>Nothing finished yet.</b><span>Accepted and cancelled hand-offs from the last 30 days appear here.</span></div>');
   }
+  html+=_lufClaudeHtml();
   if(st.connected)html+='<div class="luf-foot"><button class="luf-link"'+_lufA('luFleetConnect',[])+'>Make a new key</button> · <button class="luf-link"'+_lufA('luFleetDisconnect',[])+'>Disconnect Mission Control</button></div>';
   html+='</div></div>';
   ov.innerHTML=html;
@@ -399,6 +401,21 @@ function luFleetKeyDone(){LUF.key=null;_lufPanelPaint();}
 async function luFleetDisconnect(){
   if(!confirm('Disconnect Mission Control? Its key stops working at once. Hand-offs already here stay.'))return;
   try{await _trpc('fleet.disconnect',undefined,'mutation');await luFleetRefresh(true);_lufToast('Mission Control disconnected');}
+  catch(e){_lufToast(String(e&&e.message||e).slice(0,160),'error');}
+}
+
+/* LevelUp for Claude (build -319): the owner's own connector, server/_core/mcp.ts */
+function _lufClaudeHtml(){
+  var m=LUF.mcp;if(!m||!m.allowed)return '';
+  return '<div class="luf-connect luf-claude"><b>LevelUp for Claude</b><p>Let Claude (Claude Duet, the Claude apps, Claude Code) plan your day and work in your tasks, projects, goals, notes and calendar. Only your account can connect it. It can’t delete anything or see Money.</p>'+
+    '<p>In Claude open <b>Settings → Connectors → Add custom connector</b>, paste this address, then sign in here when Claude asks and press <b>Allow</b>.</p>'+
+    '<label class="luf-m" for="luf-mcp-url">Connector address</label><div class="luf-keyrow"><input id="luf-mcp-url" class="inp" readonly value="'+_lufE(m.url)+'"><button class="btn btn-s"'+_lufA('luFleetCopyMcp',[])+'>Copy</button></div>'+
+    '<div class="luf-acts"><button class="luf-link"'+_lufA('luFleetMcpSignOut',[])+'>Sign Claude out</button>'+(m.signedOutAt?' <span class="luf-m">last signed out '+_lufE(_lufAgo(m.signedOutAt))+'</span>':'')+'</div></div>';
+}
+function luFleetCopyMcp(){var el=document.getElementById('luf-mcp-url');if(!el)return;try{navigator.clipboard.writeText(el.value).then(function(){_lufToast('Address copied');});}catch(_){el.select();}}
+async function luFleetMcpSignOut(){
+  if(!confirm('Sign Claude out of LevelUp? Every Claude connection stops at once; connect again from Claude to use it.'))return;
+  try{await _trpc('fleet.mcpSignOut',undefined,'mutation');await luFleetRefresh(true);_lufToast('Claude signed out of LevelUp');}
   catch(e){_lufToast(String(e&&e.message||e).slice(0,160),'error');}
 }
 
@@ -584,7 +601,7 @@ function _lufCSS(){
 '.luf-ob{list-style:none;margin:0;padding:0}',
 '.luf-link{background:none;border:0;padding:0;font:inherit;color:var(--ach);cursor:pointer;text-decoration:underline}',
 '.luf-foot{margin-top:18px;font-size:12px;color:var(--t2)}',
-'.luf-connect{border:1px solid var(--bd2);border-radius:10px;padding:12px;margin:4px 0 8px;background:var(--s2)}.luf-connect p{font-size:12.5px;color:var(--t2);margin:6px 0 10px}',
+'.luf-connect{border:1px solid var(--bd2);border-radius:10px;padding:12px;margin:4px 0 8px;background:var(--s2)}.luf-claude{margin-top:18px}.luf-connect p{font-size:12.5px;color:var(--t2);margin:6px 0 10px}',
 '.luf-connect .inp{width:100%;margin:2px 0 8px}.luf-keyrow{display:flex;gap:8px}.luf-keyrow .inp{flex:1;font-family:ui-monospace,monospace;font-size:12px}',
 '.luf-sb{margin-top:10px}.luf-sb label{font-size:12px;font-weight:600}.luf-sb textarea{width:100%;margin-top:4px}',
 '.luf-f{display:flex;flex-direction:column;gap:4px;margin:0 0 12px}.luf-f .inp{width:100%}.luf-lab{font-size:12px;font-weight:600;color:var(--t2)}',
