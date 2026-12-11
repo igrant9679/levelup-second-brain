@@ -133,6 +133,7 @@ const EXPECT = [
   ['how do I use OpenRouter and pick a model', ['AI Provider Keys']],
   ['can I rename a bookmark and add tags when I save a page', ['Bookmarks']],   // -318
   ['paste a word table into a task note', ['Managing Tasks', 'Notes & Knowledge']], // -318
+  ['how do I reset a teammate password', ['Team']], // -320
 ];
 let hits = 0;
 for (const [q, want] of EXPECT) {

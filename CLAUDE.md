@@ -15,7 +15,7 @@ and update "Current state" below — keep this file short.
 
 ## Current state (2026-12-09)
 
-- **Latest build:** `2026-12-11-319` (LevelUp for Claude: the owner-only MCP connector at `/mcp`). **Next build -320.
+- **Latest build:** `2026-12-11-320` (owner emails a teammate a password reset link). **Next build -321.
   Next migration 0069.** Check what is live with
   `curl -s https://levelupnow.tools/ | grep -o "APP_BUILD='[^']*'"`.
 - Recent: -310..-312 Home "Today across tools" card + AI Daily Focus follow the
@@ -30,6 +30,8 @@ and update "Current state" below — keep this file short.
   -319 **LevelUp for Claude** (`_core/mcp.ts` + `mcpTools.ts`): owner-only remote MCP
   (OAuth for Claude's custom connectors, `fleetAllowed` on every call, Sign Claude out =
   `mcpEpoch`), 14 tools, no delete, no Money.
+  -320 Team page: the owner's **🔑 Send reset link** on a teammate's card
+  (`team.sendPasswordReset` → `issuePasswordReset`; the link only goes into the email).
 - Demo account (idris.a.grant@hotmail.com, persona **Jordan Ellis**) cleaned up
   2026-12-08 (`demoAdmin.cleanup`).
 

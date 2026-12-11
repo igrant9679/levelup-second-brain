@@ -132,6 +132,54 @@ export function loginKeyFor(email: string, ip: string): string {
 const THIRTY_DAYS_MS = 30 * ONE_DAY_MS;
 const RESET_TOKEN_EXPIRY_MS = 60 * 60 * 1000; // 1 hour
 
+/**
+ * Make a fresh reset link for a LOGIN row and email it to that login's own
+ * address. Only the token's hash is stored and earlier unused links stop
+ * working. The live link goes only into the email — never to the caller —
+ * so whoever asked for it (the person, or their workspace owner -320) never
+ * sees or chooses the password. Returns whether the email went out.
+ */
+export async function issuePasswordReset(
+  login: { id: number; email?: string | null; name?: string | null },
+  opts: { sentBy?: string | null; workspaceId?: number | null } = {},
+): Promise<boolean> {
+  const email = String(login.email || '').toLowerCase().trim();
+  if (!email) return false;
+  const token = crypto.randomBytes(32).toString('hex');
+  const expiresAt = new Date(Date.now() + RESET_TOKEN_EXPIRY_MS);
+  const dbConn = await getDb();
+  if (dbConn) {
+    await dbConn.update(passwordResetTokens)
+      .set({ usedAt: new Date() })
+      .where(and(eq(passwordResetTokens.userId, login.id), isNull(passwordResetTokens.usedAt)));
+    await dbConn.insert(passwordResetTokens).values({ token: hashResetToken(token), userId: login.id, expiresAt });
+  }
+  // Built from the app's own origin, never a caller-chosen one.
+  const resetUrl = `${appOrigin()}/?reset_token=${token}`;
+  const why = opts.sentBy
+    ? `<p>${escHtml(opts.sentBy)}, who runs your LevelUp workspace, sent you this link so you can choose a new password.</p>`
+    : `<p>We received a request to reset the password for your LevelUp account.</p>`;
+  const ignore = opts.sentBy
+    ? `This link expires in 1 hour. If you did not expect it, you can ignore this email: your password stays as it is.`
+    : `This link expires in 1 hour. If you did not request a reset, you can safely ignore this email.`;
+  return sendEmail({
+    to: email,
+    subject: 'LevelUp — Password Reset',
+    kind: 'account',
+    ...(opts.workspaceId != null ? { workspaceId: opts.workspaceId } : {}),
+    html: `
+          <div style="font-family:sans-serif;max-width:480px;margin:auto">
+            <h2 style="color:#3B82F6">Reset your password</h2>
+            <p>Hi ${escHtml(login.name || 'there')},</p>
+            ${why}
+            <p style="margin:24px 0">
+              <a href="${resetUrl}" style="background:#3B82F6;color:#fff;padding:12px 24px;border-radius:6px;text-decoration:none;font-weight:600">Reset Password</a>
+            </p>
+            <p style="color:#888;font-size:13px">${ignore}</p>
+          </div>`,
+  } as any).catch(() => false);
+}
+
 export const emailAuthRouter = router({
   /**
    * Login with email + password.
@@ -391,44 +439,9 @@ export const emailAuthRouter = router({
         return { success: true, message: 'If that email is registered, a reset link has been sent.' };
       }
 
-      // Generate a cryptographically secure token. Only its hash is stored,
-      // and any earlier unused tokens for this user stop working.
-      const token = crypto.randomBytes(32).toString('hex');
-      const expiresAt = new Date(Date.now() + RESET_TOKEN_EXPIRY_MS);
-
-      const dbConn = await getDb();
-      if (dbConn) {
-        await dbConn.update(passwordResetTokens)
-          .set({ usedAt: new Date() })
-          .where(and(eq(passwordResetTokens.userId, user.id), isNull(passwordResetTokens.usedAt)));
-        await dbConn.insert(passwordResetTokens).values({
-          token: hashResetToken(token),
-          userId: user.id,
-          expiresAt,
-        });
-      }
-
-      // Build reset URL from the app's own origin. input.origin is accepted
-      // for older clients but ignored: a caller-chosen origin would let the
-      // emailed link point somewhere else.
-      const resetUrl = `${appOrigin()}/?reset_token=${token}`;
-
-      // Try to send directly to the user via the configured SMTP sender.
-      // Fall back to notifyOwner (owner notification) if no sender is configured.
-      const emailSent = await sendEmail({
-        to: email,
-        subject: 'LevelUp — Password Reset',
-        html: `
-          <div style="font-family:sans-serif;max-width:480px;margin:auto">
-            <h2 style="color:#3B82F6">Reset your password</h2>
-            <p>Hi ${escHtml(user.name || 'there')},</p>
-            <p>We received a request to reset the password for your LevelUp account.</p>
-            <p style="margin:24px 0">
-              <a href="${resetUrl}" style="background:#3B82F6;color:#fff;padding:12px 24px;border-radius:6px;text-decoration:none;font-weight:600">Reset Password</a>
-            </p>
-            <p style="color:#888;font-size:13px">This link expires in 1 hour. If you did not request a reset, you can safely ignore this email.</p>
-          </div>`,
-      }).catch(() => false);
+      // A fresh link (only its hash stored, earlier ones cancelled), emailed
+      // to the account's own address from the app's own origin.
+      const emailSent = await issuePasswordReset({ id: user.id, email, name: user.name });
 
       if (!emailSent) {
         // Fallback: tell the owner the email failed. The live link is NOT
@@ -446,8 +459,6 @@ export const emailAuthRouter = router({
       return {
         success: true,
         message: 'If that email is registered, a reset link has been sent.',
-        // In dev mode, expose the token so it can be used directly
-        ...(process.env.NODE_ENV === 'development' ? { devToken: token } : {}),
       };
     }),
 

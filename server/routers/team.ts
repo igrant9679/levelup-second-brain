@@ -48,6 +48,39 @@ export const teamRouter = router({
     }),
 
   /**
+   * Email a teammate a password reset link (-320). Owner only, and only for a
+   * member of the owner's own workspace (not the owner: they use Profile →
+   * Change Password). The link goes to the teammate's own sign-in address and
+   * never to the owner, so the owner never sees or chooses the password. It is
+   * the same link "Forgot password?" sends, under the same limit (3 an hour per
+   * address), and it resets the teammate's login — which every workspace they
+   * belong to shares.
+   */
+  sendPasswordReset: protectedProcedure
+    .input(z.object({ userId: z.number().int() }))
+    .mutation(async ({ ctx, input }) => {
+      await assertOwner(ctx.user);
+      if (ctx.user.id === input.userId) throw new TRPCError({ code: "BAD_REQUEST", message: "Change your own password in Settings → Profile." });
+      await assertSameWorkspace(ctx.user as any, input.userId);
+      const target = await db.getUserById(input.userId);
+      if (!target) throw new TRPCError({ code: "NOT_FOUND", message: "No such member." });
+      if (await isOwner(target as any)) throw new TRPCError({ code: "BAD_REQUEST", message: "The workspace owner changes their password in Settings → Profile." });
+      const login: any = (await db.getAccountRow(target as any)) || target;
+      const email = String(login.email || "").toLowerCase().trim();
+      if (!email) throw new TRPCError({ code: "BAD_REQUEST", message: "This member has no email address to send a link to." });
+      const { rlHit } = await import("../_core/rateLimit");
+      if (!(await rlHit("reset:e:" + email, 3, 3600_000))) {
+        throw new TRPCError({ code: "TOO_MANY_REQUESTS", message: "Three reset links already went to this address in the last hour. Wait an hour, or ask them to use the newest one." });
+      }
+      const { issuePasswordReset } = await import("./emailAuth");
+      const sent = await issuePasswordReset(
+        { id: login.id, email, name: login.name || target.name },
+        { sentBy: (ctx.user as any).name || null, workspaceId: (ctx.user as any).workspaceId ?? null },
+      );
+      return { sent, email };
+    }),
+
+  /**
    * Upload a team member avatar.
    * Accepts a base64 data URL (e.g. "data:image/jpeg;base64,...").
    * Returns the /manus-storage/... URL to store in D.teams member.avatar.

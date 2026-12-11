@@ -331,6 +331,7 @@ describe("two workspaces stay apart (real MySQL)", () => {
     await expect(bo.appData.transferItemOwnership({ ownerUserId: P.aOwner.id, kind: "tasks", itemId: "101" } as any)).rejects.toMatchObject({ code: "NOT_FOUND" });
     await expect(bo.team.setRole({ userId: P.aMember.id, role: "admin" })).rejects.toMatchObject({ code: "NOT_FOUND" });
     await expect(bo.team.deleteMember({ userId: P.aMember.id })).rejects.toMatchObject({ code: "NOT_FOUND" });
+    await expect(bo.team.sendPasswordReset({ userId: P.aMember.id })).rejects.toMatchObject({ code: "NOT_FOUND" }); // -320
     // assigning one of your own items to a person in another company is refused too
     await expect(bo.appData.updateSharedTask({ ownerUserId: P.bMember.id, taskId: "111", patch: { assignees: [P.aMember.id] } } as any)).rejects.toMatchObject({ code: "NOT_FOUND" });
     expect(await fingerprint(1)).toEqual(before);
