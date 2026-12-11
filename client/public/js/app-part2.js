@@ -4827,16 +4827,12 @@ async function attemptForgotPassword(){
   if(successEl){successEl.style.display='none';successEl.textContent='';}
   if(btn){btn.disabled=true;btn.innerHTML='<svg style="display:inline;animation:spin 1s linear infinite;vertical-align:middle;margin-right:6px" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 12a9 9 0 1 1-6.219-8.56"/></svg>Sending…';}
   try{
-    const res=await _trpc('emailAuth.forgotPassword',{email:email.trim().toLowerCase(),origin:window.location.origin},'mutation');
+    await _trpc('emailAuth.forgotPassword',{email:email.trim().toLowerCase(),origin:window.location.origin},'mutation');
     if(successEl){
       successEl.textContent='✓ Reset link sent! Check your email (or the app owner notification).';
       successEl.style.display='block';
     }
     if(btn)btn.style.display='none';
-    // In dev mode, show the token directly
-    if(res&&res.devToken){
-      if(errEl){errEl.style.color='var(--ach)';errEl.textContent='Dev mode: token = '+res.devToken;}
-    }
   } catch(err){
     const msg=(err&&err.message)||'Failed to send reset email';
     if(errEl)errEl.textContent=msg;

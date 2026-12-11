@@ -15,7 +15,7 @@ and update "Current state" below — keep this file short.
 
 ## Current state (2026-12-09)
 
-- **Latest build:** `2026-12-11-320` (owner emails a teammate a password reset link). **Next build -321.
+- **Latest build:** `2026-12-11-321` (Team page tidy-up: Access select no longer clipped). **Next build -322.
   Next migration 0069.** Check what is live with
   `curl -s https://levelupnow.tools/ | grep -o "APP_BUILD='[^']*'"`.
 - Recent: -310..-312 Home "Today across tools" card + AI Daily Focus follow the
