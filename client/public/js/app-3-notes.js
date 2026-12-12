@@ -200,31 +200,7 @@ function assignNoteToFolder(noteId,folderId){
   document.addEventListener('touchcancel',()=>{if(_lpTimer){clearTimeout(_lpTimer);_lpTimer=null;}if(_src){if(_ghost){_ghost.remove();_ghost=null;}_src=null;_lastOver=null;}},{passive:true});
 })();
 
-// ─── Right-rail builders (Mail / Calendar / Clusters) ────────────────
-function _populateMailRail(){
-  const r=document.getElementById('mail-rail');if(!r)return;
-  const inbox=(typeof _getMailItems==='function'?_getMailItems():[]);
-  const unread=inbox.filter(m=>!m.read).length;
-  const todayEvents=_calEventsOn(new Date()).slice(0,5);
-  const senders={};inbox.slice(0,200).forEach(m=>{const f=m.fromName||m.from||m.fromEmail||'(unknown)';senders[f]=(senders[f]||0)+1;});
-  const topSenders=Object.entries(senders).sort((a,b)=>b[1]-a[1]).slice(0,5);
-  r.innerHTML=`
-  <div style="font-size:13px;font-weight:700;margin-bottom:10px">${_icon('barChart',14,'currentColor')} Inbox at a glance</div>
-  <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-bottom:12px">
-    <div style="background:var(--s2);border:1px solid var(--bd1);border-radius:8px;padding:10px;text-align:center"><div style="font-size:20px;font-weight:700;color:var(--ach)">${inbox.length}</div><div style="font-size:11px;color:var(--t3)">Total</div></div>
-    <div style="background:var(--s2);border:1px solid var(--bd1);border-radius:8px;padding:10px;text-align:center"><div style="font-size:20px;font-weight:700;color:${unread?'var(--warn)':'var(--ok)'}">${unread}</div><div style="font-size:11px;color:var(--t3)">Unread</div></div>
-  </div>
-  <div style="background:var(--s2);border:1px solid var(--bd1);border-radius:8px;padding:10px;margin-bottom:10px">
-    <div style="font-size:11px;font-weight:600;margin-bottom:6px">${_icon('calendar',14,'currentColor')} Today's events</div>
-    ${todayEvents.length?todayEvents.map(e=>`<div class="lr" style="padding:4px 0;font-size:11px;cursor:pointer" onclick="${_calChipClick(e)}"><span style="font-size:11px;color:var(--ach);width:42px;flex-shrink:0">${esc(_calEventTimeLabel(e))||'—'}</span><span class="rt" style="font-size:11px">${esc(e.title||'(untitled)')}</span></div>`).join(''):'<div style="font-size:11px;color:var(--t3)">No events today.</div>'}
-  </div>
-  ${topSenders.length?`<div style="background:var(--s2);border:1px solid var(--bd1);border-radius:8px;padding:10px;margin-bottom:10px"><div style="font-size:11px;font-weight:600;margin-bottom:6px">👥 Top senders</div>${topSenders.map(([n,c])=>`<div class="lr" style="padding:3px 0;font-size:11px"><span class="rt">${esc(n.slice(0,32))}</span><span style="font-size:11px;color:var(--t3)">${c}</span></div>`).join('')}</div>`:''}
-  <div style="display:flex;flex-direction:column;gap:6px">
-    <button class="btn btn-p" style="font-size:11px" onclick="openComposeModal()">✏ Compose</button>
-    <button class="btn btn-s" style="font-size:11px" onclick="syncOAuthMail('microsoft')">☁ Sync now</button>
-    <button class="btn btn-s" style="font-size:11px;color:var(--ach)" onclick="aiTriageMail()">✨ AI Triage</button>
-  </div>`;
-}
+// ─── Right-rail builders (Calendar / Clusters) ────────────────
 function _populateCalRail(){
   const r=document.getElementById('cal-rail');if(!r)return;
   const today=_todayStr;

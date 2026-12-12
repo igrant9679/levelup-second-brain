@@ -15,9 +15,9 @@ and update "Current state" below — keep this file short.
 
 ## Current state (2026-12-12)
 
-- **Latest build:** `2026-12-12-325` (several Microsoft + Google accounts, all calendars on one page;
-  migration 0069). **Next build -326 (inbox with LevelUp copies and folders), then -327 (Claude's mail
-  tools); design in the -325 entry. Next migration 0070.** Check what is live with
+- **Latest build:** `2026-12-12-326` (one inbox: LevelUp copies of every mailbox, LevelUp-only folders;
+  migration 0070). **Next build -327 (Claude's mail and calendar tools, owner only). Next migration
+  0071.** Check what is live with
   `curl -s https://levelupnow.tools/ | grep -o "APP_BUILD='[^']*'"`.
 - Recent: -310..-312 Home "Today across tools" card + AI Daily Focus follow the
   day (CF column = only the owner's own Atlas activities); -313 shared projects
@@ -39,6 +39,7 @@ and update "Current state" below — keep this file short.
 ### Owner decisions that stand
 - Mail (-326/-327): copies in LevelUp, LevelUp-only folders, delete = Trash in both places (never
   permanent), message text encrypted / private / out of backups, Claude's replies need the owner's approval.
+- CommunityForce's permission to connect that mailbox: given (the owner is its COO, 2026-12-12).
 - Google accounts are offered only to the operator's workspace until Google reviews the app
   (`GOOGLE_ACCOUNTS_OPEN=1` opens it).
 - Claude access to LevelUp is the **owner's only** (`/mcp`, -319): members never get a
@@ -63,10 +64,10 @@ and update "Current state" below — keep this file short.
 ### Open, the owner's to do
 - Google sign-in (-325): in Google Cloud turn on the Gmail and Calendar APIs, add the redirect
   `https://levelupnow.tools/api/oauth/google/callback`, then enter the client ID and secret in Settings →
-  Accounts (or `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` on Railway). CommunityForce's OK before
-  connecting that mailbox.
+  Accounts (or `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` on Railway). Then Mail → Copy the last 90
+  days, per account.
 - Railway: set **`BACKUP_KEY`** and **`SECRETS_KEY`** (both currently derive from
-  JWT_SECRET — rotating it would make backups and stored secrets unreadable);
+  JWT_SECRET — rotating it would make backups, stored secrets and copied mail unreadable);
   set the healthcheck path **`/api/health`**.
 - Website sign-up end to end: MeYouSocial Accounts plugin live, and
   `MEMBERSHIP_API_SECRET` (≥32 chars) set on Railway and in `wp-config.php`.
@@ -80,7 +81,8 @@ and update "Current state" below — keep this file short.
 ### Not verified anywhere (be honest about these)
 Real iPhone/iPad (swipe, hold-to-preview, floating bulk bar, tab bar), Safari
 on a Mac, a real screen reader, real Stripe (only the fake), a real platform
-alert email, a real Drive trash call, a real interrupted multipart upload.
+alert email, a real Drive trash call, a real interrupted multipart upload, copied mail (-326) against real
+Gmail and Microsoft 365 mailboxes.
 
 ---
 
@@ -94,7 +96,7 @@ alert email, a real Drive trash call, a real interrupted multipart upload.
   classic-script bundles in `client/public/js/`, loaded in this order (the one
   list is `scripts/lib/bundles.mjs`; the index.html loader must match):
   `vendor/purify.min.js`, `app-1-core`, `app-2-home-tasks`, `app-3-notes`,
-  `app-4-work`, `app-5-life`, `app-6-review`, `app-7-team-help`, `app-part2`,
+  `app-4-work`, `app-5-life`, `app-6-review`, `app-7-team-help`, `app-mail`, `app-part2`,
   `app-agent`, `app-coach`, `app-pm`, `app-workspace`, `app-shell`, `app-fleet`.
   ~62k lines in all — find code with `grep -n "function name(" client/public/js/app-*.js`.
 - **Deploy:** Railway project `0e14aeac-378a-469e-a5ca-292839f1e7ce`, service
@@ -173,6 +175,8 @@ alert email, a real Drive trash call, a real interrupted multipart upload.
   claim a period in the send ledger (`claimSend`) so restarts don't resend.
 - **Mail:** `sendEmail({…, kind:'account'|'content', workspaceId})` — content
   mail never uses another workspace's mailbox. Escape anything user-written.
+- **Copied mail** (`_core/mailStore.ts`, -326): always by `ctx.user.id`, never `scopeIds`; text only through
+  `sealJson` / `openJson`; filing (folder, archive) stays in LevelUp, deleting = Trash at the provider first.
 - **Files:** uploads go through `workspaceFiles.putForMember` (per-workspace
   store, private by default, served by `/api/files/…`).
 - **Outbound fetches** to user-given addresses go through `netGuard`.

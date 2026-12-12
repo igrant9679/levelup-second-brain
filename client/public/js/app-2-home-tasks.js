@@ -1441,7 +1441,7 @@ const LU_PAGES=[
   {id:'money',    label:'Money',           group:'life',  nav:true,  core:false, rail:true },
   {id:'coach',    label:'Coach',           group:'life',  nav:true,  core:false, rail:true },
   {id:'journal',  label:'Journal',         group:'life',  nav:true,  core:false, rail:true },
-  {id:'mail',     label:'Mail',            group:'comms', nav:true,  core:false, rail:true },
+  {id:'mail',     label:'Mail',            group:'comms', nav:true,  core:false, rail:false},
   {id:'team',     label:'Team',            group:'comms', nav:true,  core:false, rail:true },
   {id:'contacts', label:'Contacts',        group:'comms', nav:true,  core:false, rail:true },
   {id:'reports',  label:'Reports',         group:'other', nav:true,  core:false, rail:false},

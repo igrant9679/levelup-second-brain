@@ -1,6 +1,6 @@
 import { bigint, customType, index, int, mediumtext, mysqlEnum, mysqlTable, primaryKey, text, timestamp, tinyint, unique, varchar } from "drizzle-orm/mysql-core";
 import { sql } from "drizzle-orm";
-import { decryptSecret, encryptSecret } from "../server/_core/secrets";
+import { decryptSecret, encryptSecret, openJson, sealJson } from "../server/_core/secrets";
 
 /**
  * A TEXT column holding a secret (audit F25): encrypted on the way into the
@@ -13,6 +13,16 @@ const secretText = customType<{ data: string; driverData: string }>({
   dataType() { return "text"; },
   toDriver(v: string) { return encryptSecret(v); },
   fromDriver(v: string) { return decryptSecret(v); },
+});
+
+/**
+ * A JSON value stored compressed and encrypted (build -326: what an email says). A value no
+ * configured key can open reads back as null.
+ */
+const sealedJson = customType<{ data: any; driverData: Buffer }>({
+  dataType() { return "mediumblob"; },
+  toDriver(v: any) { return sealJson(v); },
+  fromDriver(v: Buffer) { return openJson(v); },
 });
 
 /**
@@ -1509,3 +1519,70 @@ export const rateLimits = mysqlTable("rate_limits", {
   pk: primaryKey({ name: "rate_limits_pk", columns: [t.bucket, t.windowStart] }),
   idxWindow: index("idx_rate_limits_window").on(t.windowStart),
 }));
+
+/**
+ * Mail copied into LevelUp (migration 0070, build -326; server/_core/mailStore.ts). Each row is one
+ * member's own. `box` says where the ORIGINAL is (inbox | sent | archive | trash); `folderId` and
+ * `archived` say how the person filed LevelUp's copy, which never changes the mailbox's folders.
+ * The sealed columns, mail_bodies and mail_drafts are left out of backups.
+ */
+export const mailMessages = mysqlTable("mail_messages", {
+  id: bigint("id", { mode: "number" }).autoincrement().primaryKey(),
+  userId: int("userId").notNull(),
+  acct: varchar("acct", { length: 16 }).notNull(),
+  extKey: varchar("extKey", { length: 40 }).notNull(),
+  extId: varchar("extId", { length: 512 }).notNull(),
+  threadKey: varchar("threadKey", { length: 40 }).notNull(),
+  src: varchar("src", { length: 40 }),
+  box: varchar("box", { length: 8 }).notNull(),
+  prevBox: varchar("prevBox", { length: 8 }),
+  folderId: int("folderId"),
+  archived: tinyint("archived").notNull().default(0),
+  at: bigint("at", { mode: "number" }).notNull(),
+  isRead: tinyint("isRead").notNull().default(0),
+  flagged: tinyint("flagged").notNull().default(0),
+  hasAtt: tinyint("hasAtt").notNull().default(0),
+  goneAt: bigint("goneAt", { mode: "number" }),
+  head: sealedJson("head"),
+}, (t) => ({
+  uqExt: unique("uq_mail_messages_ext").on(t.userId, t.acct, t.extKey),
+  idxView: index("idx_mail_messages_view").on(t.userId, t.box, t.at),
+  idxFolder: index("idx_mail_messages_folder").on(t.userId, t.folderId, t.at),
+  idxThread: index("idx_mail_messages_thread").on(t.userId, t.threadKey),
+}));
+export const mailBodies = mysqlTable("mail_bodies", {
+  messageId: bigint("messageId", { mode: "number" }).primaryKey(),
+  userId: int("userId").notNull(),
+  body: sealedJson("body"),
+}, (t) => ({ idxUser: index("idx_mail_bodies_user").on(t.userId) }));
+export const mailFolders = mysqlTable("mail_folders", {
+  id: int("id").autoincrement().primaryKey(),
+  userId: int("userId").notNull(),
+  name: varchar("name", { length: 80 }).notNull(),
+  createdAt: timestamp("createdAt").defaultNow().notNull(),
+}, (t) => ({ idxUser: index("idx_mail_folders_user").on(t.userId) }));
+export const mailSync = mysqlTable("mail_sync", {
+  id: int("id").autoincrement().primaryKey(),
+  userId: int("userId").notNull(),
+  acct: varchar("acct", { length: 16 }).notNull(),
+  email: varchar("email", { length: 320 }),
+  sinceAt: bigint("sinceAt", { mode: "number" }).notNull(),
+  state: mediumtext("state"),
+  done: tinyint("done").notNull().default(0),
+  lastAt: bigint("lastAt", { mode: "number" }),
+  error: varchar("error", { length: 500 }),
+  createdAt: timestamp("createdAt").defaultNow().notNull(),
+}, (t) => ({ uqAcct: unique("uq_mail_sync_acct").on(t.userId, t.acct) }));
+/** status: draft | sending | unsure (the provider never answered: it may have gone out). author: me | claude. */
+export const mailDrafts = mysqlTable("mail_drafts", {
+  id: int("id").autoincrement().primaryKey(),
+  userId: int("userId").notNull(),
+  acct: varchar("acct", { length: 16 }).notNull(),
+  mode: varchar("mode", { length: 10 }).notNull().default("new"),
+  replyTo: bigint("replyTo", { mode: "number" }),
+  author: varchar("author", { length: 16 }).notNull().default("me"),
+  status: varchar("status", { length: 10 }).notNull().default("draft"),
+  error: varchar("error", { length: 300 }),
+  content: sealedJson("content"),
+  updatedAt: bigint("updatedAt", { mode: "number" }).notNull(),
+}, (t) => ({ idxUser: index("idx_mail_drafts_user").on(t.userId) }));

@@ -491,6 +491,13 @@
       "when": 1792001900000,
       "tag": "0069_account_tenant",
       "breakpoints": true
+    },
+    {
+      "idx": 70,
+      "version": "5",
+      "when": 1792002000000,
+      "tag": "0070_mail_copies",
+      "breakpoints": true
     }
   ]
 }

@@ -21,6 +21,7 @@
  * Nothing here ever logs a secret value.
  */
 import crypto from "crypto";
+import zlib from "zlib";
 
 export const SECRET_PREFIX = "enc:v1:";
 
@@ -88,6 +89,33 @@ export function decryptSecret(v: string): string {
     console.error("[secrets] a stored secret could not be decrypted — SECRETS_KEY / JWT_SECRET changed? The integration must be reconnected.");
   }
   return "";
+}
+
+/**
+ * A JSON value compressed, then encrypted, as bytes: 0x01 | iv(12) | tag(16) | ciphertext (build
+ * -326, copied mail). Unlike a short secret there is no plaintext fallback: without a key it throws.
+ */
+export function sealJson(v: unknown): Buffer {
+  const { enc } = keys();
+  if (!enc) throw new Error("Set SECRETS_KEY (or JWT_SECRET) before storing mail.");
+  const iv = crypto.randomBytes(12);
+  const c = crypto.createCipheriv("aes-256-gcm", enc, iv);
+  const ct = Buffer.concat([c.update(zlib.deflateRawSync(Buffer.from(JSON.stringify(v), "utf8"))), c.final()]);
+  return Buffer.concat([Buffer.from([1]), iv, c.getAuthTag(), ct]);
+}
+/** null when no configured key opens it. */
+export function openJson(v: Buffer | string | null | undefined): any {
+  if (v == null) return null;
+  const buf = Buffer.isBuffer(v) ? v : Buffer.from(v as string, "binary");
+  if (buf.length < 30 || buf[0] !== 1) return null;
+  for (const k of keys().dec) {
+    try {
+      const d = crypto.createDecipheriv("aes-256-gcm", k, buf.subarray(1, 13));
+      d.setAuthTag(buf.subarray(13, 29));
+      return JSON.parse(zlib.inflateRawSync(Buffer.concat([d.update(buf.subarray(29)), d.final()])).toString("utf8"));
+    } catch { /* try the next key */ }
+  }
+  return null;
 }
 
 /** system_settings keys whose value is a secret (stored encrypted). */

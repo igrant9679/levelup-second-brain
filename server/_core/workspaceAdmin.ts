@@ -67,6 +67,7 @@ export async function dumpWorkspace(wsId: number): Promise<WorkspaceDump> {
   const [ws] = await db.select().from(workspaces).where(eq(workspaces.id, n)).limit(1);
   const tables: WorkspaceDump["tables"] = {};
   for (const t of await workspaceTables(db)) {
+    if (/^mail_/.test(t.name)) continue; // a member's copied mail is theirs alone (-326), not the workspace owner's to export
     const where = whereFor(t.by, n, members);
     if (!where) { tables[t.name] = { count: 0, rows: [] }; continue; }
     let rows = rowsOf(await db.execute(sql.raw("SELECT * FROM `" + t.name + "` WHERE " + where))).map((row) => redactRow(t.name, row));
@@ -80,7 +81,7 @@ export async function dumpWorkspace(wsId: number): Promise<WorkspaceDump> {
   }
   return {
     version: 1, workspaceId: n, name: String(ws?.name || ""), createdAt: new Date().toISOString(),
-    note: "Everything stored for this workspace. Secret values (passwords, tokens, API keys) are redacted. Uploaded files are listed in the files table; download them with the links there.",
+    note: "Everything stored for this workspace. Secret values (passwords, tokens, API keys) are redacted. Copies of members' email are left out: they are private, and the originals are in their mailboxes. Uploaded files are listed in the files table; download them with the links there.",
     tables,
   };
 }

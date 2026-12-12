@@ -16,6 +16,7 @@ export const BUNDLES = [
   'app-5-life.js',
   'app-6-review.js',
   'app-7-team-help.js',
+  'app-mail.js',
   'app-part2.js',
   'app-agent.js',
   'app-coach.js',

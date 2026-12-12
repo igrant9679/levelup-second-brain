@@ -99,6 +99,8 @@ export const AUDITED: Record<string, Spec> = {
   "emailAuth.setPassword": { action: "account.password_set" },
   "auth.signOutEverywhere": { action: "account.sign_out_everywhere" },
   "emailAuth.updateEmail": { action: "account.email_change", target: (i) => ({ targetType: "user", detail: { newEmail: i?.newEmail ?? null } }) },
+  "mail.start": { action: "mail.copy_start", target: (i) => ({ targetType: "mailbox", targetId: i?.slot ?? null }) },
+  "mail.stop": { action: "mail.copy_stop", target: (i) => ({ targetType: "mailbox", targetId: i?.slot ?? null }) },
   // system mail, AI keys, bank link
   "oauthSync.setNotificationSender": { action: "mail.set_system_sender", target: (i) => ({ detail: { sender: i?.senderKey ?? null } }) },
   "oauthSync.adminSaveSmtpImapAccount": { action: "mail.save_user_smtp", target: (i) => ({ targetUserId: i?.userId ?? null, targetType: "smtp", detail: { email: i?.email ?? null } }) },

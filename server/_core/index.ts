@@ -308,6 +308,7 @@ async function startServer() {
   registerBookmarkletRoutes(app, sdk);
   (await import("./fleetApi")).registerFleetRoutes(app); // Mission Control (build -295)
   (await import("./mcp")).registerMcpRoutes(app); // LevelUp for Claude, owner only (build -319)
+  (await import("./mailFiles")).registerMailFileRoutes(app); // attachments of copied mail (build -326)
   (await import("./recipientConfirm")).registerRecipientConfirmRoutes(app);
 
   // ---- Public bookmark share endpoint: GET /api/share/:token ----
@@ -414,6 +415,8 @@ async function startServer() {
       setTimeout(purge, 10 * 60 * 1000);
       setInterval(purge, 24 * 60 * 60 * 1000);
     } catch (e) { console.error('[startup] workspace purge job failed:', e); }
+    // -326: copy new mail of the accounts people chose to copy, every 5 minutes.
+    void import('./mailSync').then((m) => m.startMailJob()).catch(e => console.error('[startup] mail job failed:', e));
     // File moves between a workspace's storages (-283): a stored job worked through in slices, resumed after a restart.
     try { void import('./workspaceFiles').then((m) => m.startFileMoveJob()).catch(e => console.error('[startup] file-move job failed:', e)); } catch (e) { console.error('[startup] file-move job failed:', e); }
     // Daily (-279): trial / failed-payment reminders to owners, seat counts of per-seat plans, stale sign-up requests.

@@ -6091,9 +6091,8 @@ function updateSidebarBadges(){
   // Coach: sum of overdue + habits pending (actionable items)
   const coachCount=overdueCount+habitsPending;
   setBadge('badge-coach',coachCount>0?coachCount:null);
-  // Mail: unread inbox count (real data); falls back to total inbox length if no read flag exists.
-  const inbox=(D&&D.mail&&Array.isArray(D.mail.inbox))?D.mail.inbox:[];
-  const unreadMail=inbox.filter(m=>m&&m.read!==true&&m.isRead!==true).length;
+  // Mail: unread inbox count (real data); counted by the server.
+  const unreadMail=typeof _mailUnread==='number'?_mailUnread:0; // app-mail.js (-326)
   setBadge('badge-mail',unreadMail);
   // Update notification badge — only count unread (not yet seen) notifs
   const _allNotifs=buildNotifs();

@@ -97,6 +97,17 @@ export function redactRow(table: string, row: Record<string, any>): Record<strin
   return out;
 }
 
+/**
+ * Copied mail (build -326): what messages say is never in a backup or an export. The tables below
+ * are dumped without it; mail_messages keeps how each message is filed, and mail_sync loses its
+ * position, so after a restore the text is copied from the mailbox again into the same folders.
+ */
+export const MAIL_TEXT_TABLES = new Set(["mail_bodies", "mail_drafts"]);
+const BACKUP_COLUMNS: Record<string, string> = {
+  mail_messages: "`id`,`userId`,`acct`,`extKey`,`extId`,`threadKey`,`src`,`box`,`prevBox`,`folderId`,`archived`,`at`,`isRead`,`flagged`,`hasAtt`,`goneAt`",
+  mail_sync: "`id`,`userId`,`acct`,`email`,`sinceAt`,`createdAt`",
+};
+
 export async function dumpAllTables(db?: any): Promise<BackupDump> {
   db = db || (await getDb());
   if (!db) throw new Error("Database unavailable");
@@ -105,7 +116,8 @@ export async function dumpAllTables(db?: any): Promise<BackupDump> {
   const names = list.map((r) => String(Object.values(r)[0])).filter((n) => /^[A-Za-z0-9_]+$/.test(n)).sort();
   const tables: BackupDump["tables"] = {};
   for (const name of names) {
-    const r: any = await db.execute(sql.raw("SELECT * FROM `" + name + "`"));
+    if (MAIL_TEXT_TABLES.has(name)) continue;
+    const r: any = await db.execute(sql.raw("SELECT " + (BACKUP_COLUMNS[name] || "*") + " FROM `" + name + "`"));
     const rows = (Array.isArray(r?.[0]) ? r[0] : Array.isArray(r) ? r : []).map((row: any) => redactRow(name, row));
     tables[name] = { count: rows.length, hash: tableHash(rows), rows };
   }

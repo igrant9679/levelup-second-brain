@@ -38,6 +38,7 @@ import { publicConnectTarget } from "../_core/netGuard";
 import { ACCOUNT_SLOTS, MS_SLOTS, GOOGLE_SCOPES, familyOf, getValidAccessToken, listAccounts, resolveApp } from "../_core/connectedAccounts";
 import { operatorWorkspaceId } from "../_core/mailTrust";
 import { pullGoogle, writeGoogle } from "../_core/googleCalendar";
+import { sendViaSmtp, smtpAccountOf } from "../_core/smtpSend";
 // @ts-ignore - mailparser has no @types package
 import { simpleParser } from "mailparser";
 
@@ -287,6 +288,7 @@ export const oauthSyncRouter = router({
       // the same Google app, and file storage and backups on Drive may run on it.
       // LevelUp's copies go too; nothing changes in the account itself.
       if (token) await db.deleteCalendarEventsOf(ctx.user.id, input.provider);
+      await (await import("../_core/mailStore")).forgetAccount(ctx.user.id, input.provider).catch((e) => console.error("[mail] could not remove the copies of", input.provider, e));
       return { success: true };
     }),
 
@@ -1107,45 +1109,15 @@ export const oauthSyncRouter = router({
     .mutation(async ({ input, ctx }) => {
       if (input.via === "smtp") {
         // Send via SMTP/IMAP account — use specific account if smtpAccountId provided
-        const account = input.smtpAccountId
-          ? await db.getSmtpImapAccountById(ctx.user.id, input.smtpAccountId)
-          : await db.getSmtpImapAccount(ctx.user.id);
+        const account = await smtpAccountOf(ctx.user.id, input.smtpAccountId);
         if (!account) {
           throw new TRPCError({
             code: "PRECONDITION_FAILED",
             message: "No SMTP/IMAP account configured. Please add one in Settings \u2192 Accounts.",
           });
         }
-        // Port-aware TLS mode — see testSmtpConnection: 465 = implicit TLS,
-        // 587 = STARTTLS, regardless of the stored encryption label.
-        const smtpPort = Number(account.smtpPort) || 587;
-        const smtpSecure = smtpPort === 465 ? true : smtpPort === 587 ? false : account.smtpEncryption === 'ssl';
-        let target: { connectHost: string; servername?: string };
-        try { target = await publicConnectTarget(account.smtpHost); } // audit F21
+        try { await sendViaSmtp(account, { to: input.to, cc: input.cc, bcc: input.bcc, subject: input.subject, html: input.body }); }
         catch (e: any) { throw new TRPCError({ code: "BAD_REQUEST", message: String(e?.message || e) }); }
-        const transporter = nodemailer.createTransport({
-          host: target.connectHost,
-          port: smtpPort,
-          secure: smtpSecure,
-          requireTLS: !smtpSecure && account.smtpEncryption !== 'none',
-          auth: { user: account.smtpUsername, pass: account.smtpPassword },
-          tls: { ...mailTlsOptions(), ...(target.servername ? { servername: target.servername } : {}) },
-          connectionTimeout: 15000,
-          greetingTimeout: 15000,
-          socketTimeout: 20000,
-        });
-        try {
-          await transporter.sendMail({
-            from: account.displayName ? `"${account.displayName}" <${account.email}>` : account.email,
-            to: input.to,
-            cc: input.cc || undefined,
-            bcc: input.bcc || undefined,
-            subject: input.subject,
-            html: input.body,
-          });
-        } finally {
-          transporter.close();
-        }
         return { success: true, provider: "smtp", fromEmail: account.email };
       }
 

@@ -484,7 +484,7 @@ function renderSettingsHTML(){
       <button id="btn-ms-refresh" class="btn" style="font-size:11px;padding:4px 10px;display:none" onclick="refreshOAuthToken('microsoft')">🔄 Refresh Token</button>
       <button id="btn-ms-test" class="btn btn-s" style="font-size:11px;padding:4px 10px;display:none" onclick="testOAuthConnection('microsoft')">🔌 Test Connection</button>
       <button id="btn-ms-sync-cal" class="btn" style="font-size:11px;padding:4px 10px;display:none" onclick="syncOAuthCalendar('microsoft')">📅 Sync Calendar</button>
-      <button id="btn-ms-sync-mail" class="btn" style="font-size:11px;padding:4px 10px;display:none" onclick="syncOAuthMail('microsoft')">✉ Sync Mail</button>
+      <button id="btn-ms-sync-mail" class="btn" style="font-size:11px;padding:4px 10px;display:none" onclick="mailSyncNow()">✉ Sync Mail</button>
       <button id="btn-ms-sync-contacts" class="btn" style="font-size:11px;padding:4px 10px;display:none" onclick="openContactsImportPicker('microsoft')">👥 Import Contacts</button>
     </div>
   </div>
@@ -956,7 +956,7 @@ function renderSettingsHTML(){
       </div>
       <div style="display:flex;gap:4px">
         <button class="btn" style="font-size:11px;padding:3px 8px" onclick="syncOAuthCalendar('microsoft')">📅 Cal</button>
-        <button class="btn" style="font-size:11px;padding:3px 8px" onclick="syncOAuthMail('microsoft')">✉ Mail</button>
+        <button class="btn" style="font-size:11px;padding:3px 8px" onclick="mailSyncNow()">✉ Mail</button>
         <button class="btn" style="font-size:11px;padding:3px 8px" onclick="openContactsImportPicker('microsoft')">👥 Contacts</button>
       </div>
     </div>
@@ -3920,7 +3920,6 @@ function buildSearchIndex(){
   D.journal.forEach(j=>items.push({type:'Journal',icon:'✏️',label:j.title,meta:j.date,tags:'',body:j.body||'',action:()=>{nav('journal');setTimeout(()=>openDrawer('journal',D.journal.find(x=>x.id===j.id)),120)}}));
   D.habits.forEach(h=>items.push({type:'Habit',icon:h.icon||'✅',label:h.name||h.title,meta:(h.cadence||h.frequency||'')+' · '+(h.streak||0)+'d streak',tags:'',body:'',action:()=>nav('habits')}));
   (D.contacts||[]).forEach(c=>items.push({type:'Contact',icon:'👤',label:c.name,meta:(c.role||c.title||'')+' · '+(c.company||''),tags:(c.tags||[]).join(' '),body:c.notes||'',action:()=>{nav('contacts');setTimeout(()=>openContactDetail(c.id),120)}}));
-  (D.mail||[]).forEach(m=>items.push({type:'Mail',icon:'✉️',label:m.subject||'(no subject)',meta:m.from+' · '+m.date,tags:'',body:m.body||'',action:()=>{nav('mail');setTimeout(()=>openMailItem&&openMailItem(m.id),120)}}));
   (_calEvents||[]).forEach(ev=>items.push({type:'Event',icon:'📅',label:ev.title,meta:ev.dateStr+' '+ev.start,tags:'',body:ev.location||ev.desc||'',action:()=>{nav('calendar');}}));
   (D.ideas||[]).forEach(i=>items.push({type:'Idea',icon:'💡',label:i.title,meta:i.status||'',tags:(i.tags||[]).join(' '),body:i.body||'',action:()=>{nav('ideas');setTimeout(()=>openIdeaDetail&&openIdeaDetail(i.id),120)}}));
   // External tasks from Smartsheet (CF) + NiftyPM (LSI). Cmd+K opens the
@@ -5251,6 +5250,7 @@ async function doLogout(){
   await new Promise(r=>setTimeout(r,350));
   localStorage.removeItem('lu_session');
   try{_luWipeLocalCache();}catch(_){}
+  try{mailForget();}catch(_){}
   // Clear the JWT session cookie via tRPC
   try{await _trpc('auth.logout',{},'mutation');}catch(e){console.warn('Logout endpoint error:',e);}
   const ov=document.getElementById('login-overlay');
@@ -9537,7 +9537,7 @@ async function syncAllProviders(){
   try{
     const status=await _trpc('oauthSync.status',undefined,'query');
     if(status?.microsoft?.connected){
-      promises.push(syncOAuthMail('microsoft').catch(()=>{}));
+      promises.push(mailSyncNow(true).catch(()=>{}));
       promises.push(syncOAuthContacts('microsoft').catch(()=>{}));
     }
     for(const acc of await _calAccounts(true))promises.push(syncOAuthCalendar(acc.slot,{silent:true}));
@@ -10419,7 +10419,7 @@ async function disconnectOAuth(provider){
   const providerLabel=(acc&&acc.email)||(provider.startsWith('google')?'Google':'Microsoft 365');
   const confirmed=await showConfirmModal(
     'Disconnect '+esc(providerLabel)+'?',
-    'LevelUp removes its copies of this account\'s calendar events. Nothing changes in the account itself. You can connect it again at any time.',
+    'LevelUp removes its copies of this account\'s calendar events and mail, including which folders you filed that mail in. Nothing changes in the account itself. If you only need to sign in again, choose Reconnect instead: that keeps everything.',
     'Disconnect',
     'Cancel'
   );
@@ -10429,6 +10429,7 @@ async function disconnectOAuth(provider){
     _calForgetAccount(provider);
     if(provider==='microsoft'||provider==='google')_updateOAuthCard(provider,{connected:false});
     toast('✓ '+providerLabel+' disconnected');
+    if(typeof mailOverview==='function')mailOverview();
     renderMailAccounts();
   }catch(e){
     toast('⚠️ '+e.message);
@@ -10494,7 +10495,7 @@ function _mailAcctFormHtml(){
       '<div style="display:flex;gap:6px;margin-top:10px"><button type="button" class="btn btn-p"'+_act('_mailAcctSaveApp',['google'])+'>Save and connect</button>'+cancel+'</div>');
   }
   const slot=m.free.microsoft;if(!slot)return '';
-  if(slot==='microsoft')return wrap('<b>Connect Microsoft 365</b><p style="font-size:11px;color:var(--t2);margin:4px 0">This becomes your first Microsoft account. It is also used for contacts and Mail.</p><div style="display:flex;gap:6px;margin-top:8px"><button type="button" class="btn btn-p"'+_act('connectMailAccount',['microsoft'])+'>Continue to Microsoft</button>'+cancel+'</div>');
+  if(slot==='microsoft')return wrap('<b>Connect Microsoft 365</b><p style="font-size:11px;color:var(--t2);margin:4px 0">This becomes your first Microsoft account. It is also used for contacts.</p><div style="display:flex;gap:6px;margin-top:8px"><button type="button" class="btn btn-p"'+_act('connectMailAccount',['microsoft'])+'>Continue to Microsoft</button>'+cancel+'</div>');
   return wrap('<b>Connect another Microsoft account</b>'+
     '<label style="display:flex;gap:6px;align-items:flex-start;margin-top:8px"><input type="checkbox" id="ma-other"> <span>It belongs to a different organization than my first account</span></label>'+
     '<p style="font-size:11px;color:var(--t2);margin:6px 0 0">That organization\'s administrator may have to approve LevelUp before the sign-in works.</p>'+
@@ -10820,32 +10821,6 @@ async function _calSyncOne(provider,opts){
     }
     if(!silent)toast('⚠️ '+msg);
     return {error:msg,added:0,updated:0,removed:0};
-  }
-}
-
-async function syncOAuthMail(provider){
-  toast('⏳ Syncing '+provider+' mail...');
-  try{
-    const result=await _trpc('oauthSync.syncMail',{provider,limit:20},'mutation');
-    const messages=result?.messages||[];
-    if(!messages.length){toast('No messages found.');return;}
-    // Merge into D.mail.inbox
-    if(!D.mail)D.mail={inbox:[],sent:[],drafts:[]};
-    if(!D.mail.inbox)D.mail.inbox=[];
-    let added=0;
-    messages.forEach(m=>{
-      if(!m)return;
-      const exists=D.mail.inbox.find(x=>x.subject===m.subject&&x.from===m.from);
-      if(!exists){
-        D.mail.inbox.push({id:Date.now()+Math.random(),from:m.from,fromEmail:m.fromEmail,subject:m.subject,preview:m.preview,date:m.date,read:m.read,body:m.preview,source:provider});
-        added++;
-      }
-    });
-    save('mail');
-    if(typeof renderMail==='function')renderMail();
-    toast('✓ Synced '+added+' new messages from '+provider);
-  }catch(e){
-    toast('⚠️ '+e.message);
   }
 }
 
