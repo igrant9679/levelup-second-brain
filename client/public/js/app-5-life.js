@@ -1541,6 +1541,86 @@ function _calSeriesOn(e,dt){
   Object.keys(ov).forEach(k=>{const o=ov[k];if(k!==ymd&&o&&o.dateStr===ymd&&ex.indexOf(k)<0&&_calNaturalOn(e,k))out.push(_calOccurrence(e,k,o));});
   return out;
 }
+// ── Events from connected accounts (build -325) ─────────────────────────────
+// Rows pulled from Outlook or Google: source = 'microsoft' | 'google' (the kind), acct = the
+// account's slot (missing on older rows = the first Microsoft account), calKey / calName = which
+// calendar (a Google account has several). Colours and hidden calendars: D.prefs.calSources
+// {colors:{calKey:hex}, hidden:[calKey]}, so they follow you to every device.
+function _calIsExt(row){return !!(row&&(row.source==='microsoft'||(row.source==='google'&&row.acct)));}
+function _calAcct(row){return String(row.acct||row.source||'');}
+function _calKey(row){return String(row.calKey||_calAcct(row));}
+function _calProv(row){return row&&row.source==='google'?'Google Calendar':'Outlook';}
+const _CAL_SRC_COLORS=['#3b82f6','#10b981','#f59e0b','#a855f7','#ec4899','#14b8a6','#ef4444','#84cc16'];
+function _calSrcPrefs(){const p=D&&D.prefs&&D.prefs.calSources;return {colors:(p&&p.colors)||{},hidden:Array.isArray(p&&p.hidden)?p.hidden:[]};}
+// Every connected calendar that has events here, in account order.
+function _calSources(){
+  const by={};
+  (_calEvents||[]).forEach(e=>{if(!_calIsExt(e))return;const k=_calKey(e);const s=by[k]||(by[k]={key:k,acct:_calAcct(e),prov:_calProv(e),name:''});if(e.calName)s.name=e.calName;});
+  return Object.values(by).map(s=>Object.assign(s,{name:s.name||s.prov})).sort((a,b)=>(a.acct.startsWith('google')?1:0)-(b.acct.startsWith('google')?1:0)||a.acct.localeCompare(b.acct)||(a.key===a.acct?0:1)-(b.key===b.acct?0:1)||a.name.localeCompare(b.name));
+}
+// Give each new calendar a colour of its own: Google's for its extra calendars, else the next free one.
+function _calAssignColors(suggest){
+  const p=_calSrcPrefs(),colors=Object.assign({},p.colors);let n=0;
+  _calSources().forEach(s=>{
+    if(colors[s.key])return;
+    const g=suggest&&suggest[s.key],used=Object.values(colors);
+    colors[s.key]=/^#[0-9a-f]{6}$/i.test(g||'')?g:(_CAL_SRC_COLORS.find(c=>used.indexOf(c)<0)||_CAL_SRC_COLORS[used.length%_CAL_SRC_COLORS.length]);n++;
+  });
+  if(n){D.prefs=D.prefs||{};D.prefs.calSources={colors,hidden:p.hidden};save('prefs');}
+}
+// One day's rows as they should be seen: hidden calendars left out, each calendar in its colour,
+// and a meeting that sits in two accounts shown once (_also = the other calendars it is on).
+// Server twin: calShownRows in server/_core/calRecur.ts.
+function _calShownRows(rows){
+  if(!rows.some(_calIsExt))return rows;
+  const p=_calSrcPrefs(),hide=new Set(p.hidden),first={},out=[];
+  rows.forEach(e=>{
+    if(!_calIsExt(e)){out.push(e);return;}
+    const key=_calKey(e);if(hide.has(key))return;
+    const c=Object.assign({},e,{color:p.colors[key]||e.color||'var(--ach)'});
+    const same=[String(e.title||'').trim().toLowerCase(),e.dateStr,_calIsAllDay(e)?'day':e.start+'-'+e.end].join('|');
+    const was=first[same];
+    if(was&&was.keys.indexOf(key)<0){
+      was.keys.push(key);
+      // Show the copy you can change; the other one is named when you open it.
+      if(out[was.i].editable!==true&&e.editable===true){c._also=(out[was.i]._also||[]).concat(out[was.i].calName||_calProv(out[was.i]));out[was.i]=c;}
+      else out[was.i]._also=(out[was.i]._also||[]).concat(e.calName||_calProv(e));
+      return;
+    }
+    if(!was)first[same]={i:out.length,keys:[key]};
+    out.push(c);
+  });
+  return out;
+}
+function toggleCalSource(key){
+  const p=_calSrcPrefs(),i=p.hidden.indexOf(key),hidden=p.hidden.slice();
+  if(i<0)hidden.push(key);else hidden.splice(i,1);
+  D.prefs=D.prefs||{};D.prefs.calSources={colors:p.colors,hidden};save('prefs');renderCal();
+}
+function setCalSourceColor(key,color){
+  if(!/^#[0-9a-f]{6}$/i.test(color||''))return;
+  const p=_calSrcPrefs();D.prefs=D.prefs||{};
+  D.prefs.calSources={colors:Object.assign({},p.colors,{[key]:color}),hidden:p.hidden};save('prefs');renderCal();
+}
+(function(){if(document.getElementById('lu-calsrc-css'))return;const s=document.createElement('style');s.id='lu-calsrc-css';s.textContent=
+'.cal-srcs{display:flex;flex-wrap:wrap;gap:6px;margin:0 0 10px;align-items:center}'+
+'.cal-src{display:inline-flex;align-items:center;border:1px solid var(--bd1);border-radius:14px;background:var(--s2);max-width:100%;min-height:26px}'+
+'.cal-src input[type=color]{width:16px;height:16px;padding:0;border:0;border-radius:50%;background:none;cursor:pointer;margin:0 0 0 8px;flex:none}'+
+'.cal-src input[type=color]::-webkit-color-swatch-wrapper{padding:0}.cal-src input[type=color]::-webkit-color-swatch{border:0;border-radius:50%}'+
+'.cal-src button{border:0;background:none;color:var(--t1);font-size:11px;padding:4px 10px 4px 6px;cursor:pointer;max-width:210px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-height:26px;border-radius:14px}'+
+'.cal-src.off{background:none;border-style:dashed}.cal-src.off button{color:var(--t2);text-decoration:line-through}'+
+'.cal-src-warn{border:1px solid var(--warn);border-radius:14px;background:none;color:var(--t1);font-size:11px;padding:4px 10px;cursor:pointer;min-height:26px;text-align:left}'+
+'@media(max-width:700px){.cal-srcs{flex-wrap:nowrap;overflow-x:auto;padding-bottom:4px}.cal-src,.cal-src-warn{flex:none}.cal-src-warn{order:-1}}';
+(document.head||document.documentElement).appendChild(s);})();
+function _calSourcesHtml(){
+  const list=_calSources(),p=_calSrcPrefs(),errs=typeof _calAcctErr!=='undefined'?_calAcctErr:{};
+  const bad=Object.keys(errs);
+  if(!list.length&&!bad.length)return '';
+  return `<div class="cal-srcs" role="group" aria-label="Connected calendars">${list.map(s=>{
+    const off=p.hidden.indexOf(s.key)>=0,c=p.colors[s.key]||'#3b82f6';
+    return `<span class="cal-src${off?' off':''}"><input type="color" value="${esc(c)}" aria-label="${esc('Color for '+s.name)}" title="Change color" data-k="${esc(s.key)}" onchange="setCalSourceColor(this.dataset.k,this.value)"><button type="button" aria-pressed="${!off}" title="${esc(s.name+' · '+s.prov+(off?' · hidden, click to show':' · click to hide'))}"${_act('toggleCalSource',[s.key])}>${esc(s.name)}</button></span>`;
+  }).join('')}${bad.map(k=>`<button type="button" class="cal-src-warn" title="${esc(errs[k].msg)}"${_act('openAccountsSettings',[])}>⚠ ${esc(errs[k].name)} isn't syncing</button>`).join('')}</div>`;
+}
 // Every grid event on a local date, repeating ones expanded. All readers of
 // "events on a day" go through this (directly or via _calEventsOn).
 function _calLocalEventsOn(dt){
@@ -1549,8 +1629,10 @@ function _calLocalEventsOn(dt){
     if(!e||e._pendingDelete)return;
     if(_calRule(e))out.push(..._calSeriesOn(e,dt));
     else if(_calLocalOn(e,dt))out.push(e);
+    // A trip or holiday of several days shows on each of them (-325).
+    else if(e.spanDays>1&&e.dateStr&&_calIsAllDay(e)){const n=_calDn(_ymd(dt))-_calDn(e.dateStr);if(n>0&&n<e.spanDays)out.push(Object.assign({},e,{_cont:true}));}
   });
-  return out;
+  return _calShownRows(out);
 }
 // Grid events between two local dates (inclusive), each with its date.
 function _calLocalBetween(fromYmd,toYmd){
@@ -1985,11 +2067,13 @@ function openCalEvent(id){
   const ruleText=hit&&_calRule(hit.row)?_calRuleText(hit.row):(ev.recurrence&&ev.recurrence!=='none'?({'daily':'Daily','weekly':'Weekly','biweekly':'Every 2 weeks','monthly':'Monthly','yearly':'Yearly'}[ev.recurrence]||ev.recurrence):(!ev.dateStr&&/^weekly$/i.test(String(ev.repeat||''))?'Every week':''));
   const noteBtn=`<button class="btn btn-s" style="height:26px;font-size:11px;color:var(--ach);font-weight:600" onclick="openMeetingNote('${_jsAttr(String(id))}','${_jsAttr(ev.dateStr||'')}')" title="${mtgNote?'Open the meeting note linked to this event':'Create a meeting note linked to this event'}">📝 ${mtgNote?'Open notes':'Take notes'}</button>`;
   const orow=hit&&hit.row;
-  const outlook=!!(orow&&orow.source==='microsoft');
+  const outlook=_calIsExt(orow),prov=outlook?_calProv(orow):'';
+  // The same meeting in another connected calendar (-325).
+  const also=outlook?(_calEvents||[]).filter(x=>x!==orow&&_calIsExt(x)&&!x._pendingDelete&&_calKey(x)!==_calKey(orow)&&x.dateStr===orow.dateStr&&String(x.title||'').trim().toLowerCase()===String(orow.title||'').trim().toLowerCase()&&(_calIsAllDay(x)?_calIsAllDay(orow):x.start===orow.start&&x.end===orow.end)):[];
   const outlookRO=outlook&&orow.editable!==true;
-  const openOutlook=outlook&&orow.webLink?`<button class="btn btn-s" style="height:26px;font-size:11px"${_act('_luOpenUrl',[orow.webLink])} title="Open this event in Outlook">↗ Outlook</button>`:'';
+  const openOutlook=outlook&&orow.webLink?`<button class="btn btn-s" style="height:26px;font-size:11px"${_act('_luOpenUrl',[orow.webLink])} title="${esc('Open this event in '+prov)}">↗ ${esc(prov)}</button>`:'';
   const actions=noteBtn+openOutlook+(outlookRO
-    ?`<span style="font-size:11px;color:var(--t3);padding:3px 8px;background:var(--s3);border-radius:10px;white-space:normal" title="It has other attendees (or someone else organises it), so changing it here would email them — change it in Outlook">☁ Outlook meeting · change it in Outlook</span>`
+    ?`<span style="font-size:11px;color:var(--t3);padding:3px 8px;background:var(--s3);border-radius:10px;white-space:normal" title="It has other attendees (or someone else organises it), so it can only be changed there">☁ Change it in ${esc(prov)}</span>`
     :isSynced
     ?`<span style="font-size:11px;color:var(--t3);padding:3px 8px;background:var(--s3);border-radius:10px" title="Synced from Office 365 — edit in Outlook">☁ Synced from Office 365</span>`
     :`<button class="btn btn-s" style="height:26px;font-size:11px" onclick="openEditCalEvent('${_jsAttr(String(id))}')" title="Edit event">✏️ Edit</button>
@@ -2002,6 +2086,7 @@ function openCalEvent(id){
   <div style="display:flex;gap:8px;align-items:center"><span style="font-size:16px">🕒</span><div><div style="font-size:12px;font-weight:500">${esc(timeDisplay)}</div><div style="font-size:11px;color:var(--t3)">${esc(dateDisplay)}</div></div></div>
   <div style="display:flex;gap:8px;align-items:center"><span style="font-size:16px">📍</span><div style="font-size:12px">${esc(ev.location||'No location')}</div></div>
   <div style="display:flex;gap:8px;align-items:flex-start"><span style="font-size:16px">📝</span><div style="font-size:12px;color:var(--t2);line-height:1.5">${esc(ev.desc||ev.description||'No description')}</div></div>
+  ${outlook?`<div style="display:flex;gap:8px;align-items:center"><span style="font-size:16px">🗓</span><div style="font-size:12px;color:var(--t2)">${esc((orow.calName||prov)+(also.length?' · also on '+also.map(x=>x.calName||_calProv(x)).join(', '):''))}</div></div>`:''}
   ${ruleText?`<div style="display:flex;gap:8px;align-items:center"><span style="font-size:16px">🔁</span><div style="font-size:12px;color:var(--t2)">${esc(ruleText)}</div></div>`:''}
   ${ev.attendees&&ev.attendees.length?`<div style="display:flex;gap:8px;align-items:flex-start"><span style="font-size:16px">👥</span><div><div style="font-size:11px;color:var(--t3);margin-bottom:4px">Attendees</div><div style="display:flex;flex-wrap:wrap;gap:4px">${ev.attendees.map(a=>`<span style="font-size:11px;background:var(--s3);padding:2px 6px;border-radius:10px">${esc(a)}</span>`).join('')}</div></div></div>`:''}
   </div>
@@ -2038,7 +2123,7 @@ function openEditCalEvent(id){
   </div>
   <div class="field"><label for="cev-loc">Location</label><input class="inp" id="cev-loc" value="${esc(ev.location||'')}"></div>
   <div class="field"><label for="cev-desc">Description</label><textarea class="inp" id="cev-desc" style="min-height:60px">${esc(ev.desc||ev.description||'')}</textarea></div>
-  ${row.source==='microsoft'?`<div style="font-size:11px;color:var(--t3);background:var(--s2);border-radius:6px;padding:6px 8px">☁ Saving updates this event in Outlook.${row.seriesMasterId?' It is one date of an Outlook series — change the whole series in Outlook.':''}</div>`:_calRepeatEditor('cev',row)}
+  ${_calIsExt(row)?`<div style="font-size:11px;color:var(--t3);background:var(--s2);border-radius:6px;padding:6px 8px">☁ Saving updates this event in ${_calProv(row)}.${row.seriesMasterId?' It is one date of a series; change the whole series in '+_calProv(row)+'.':''}</div>`:_calRepeatEditor('cev',row)}
   </div>
   <div style="display:flex;gap:8px;margin-top:12px">
   <button class="btn btn-p" onclick="saveEditCalEvent('${_jsAttr(String(id))}')">&#10003; Save Changes</button>
@@ -2082,6 +2167,9 @@ async function saveEditCalEvent(id){
     // An undated weekly row made into a series starts from when it was made,
     // so earlier weeks keep showing it.
     if(!row.dateStr&&rule&&Number(row.id)>1e12){const c=_calDn(_ymd(new Date(Number(row.id)))),k=_calDn(dateVal);if(c<k)start=_calYmdOf(k-Math.floor((k-c)/7)*7);}
+    // A new end time or all-day setting replaces a length that ran past midnight (-325).
+    const wasEnd=_calHM(row.end,Number.isFinite(row.endHour)?row.endHour:10),wasDay=_calIsAllDay(row);
+    if(!!isAllDay!==wasDay||(!wasDay&&endTime!==wasEnd)){delete row.spanMins;delete row.spanDays;}
     _calApplyEdit(row,null,Object.assign({},fields,{dateStr:start}),rule,'all');
     row.dateStr=row.dateStr||start;
     row.day=(new Date(_calDn(row.dateStr)*86400000).getUTCDay()+6)%7;
@@ -2089,8 +2177,8 @@ async function saveEditCalEvent(id){
   _calPersist();
   // An Outlook event goes back to Outlook (-237); other synced rows keep
   // their server copy current.
-  if(row.source==='microsoft'&&row.extId){
-    if(row.editable===true&&typeof _calQueuePush==='function'){_calQueuePush(row,'update');msg+=' · sending to Outlook';}
+  if(_calIsExt(row)&&row.extId){
+    if(row.editable===true&&typeof _calQueuePush==='function'){_calQueuePush(row,'update');msg+=' · sending to '+_calProv(row);}
   }else if(row.dbId&&!_calRule(row)){
     try{
       await _trpc('oauthSync.updateCalendarEvent',{id:row.dbId,title,start:new Date(row.dateStr+'T'+startTime+':00'),end:new Date(row.dateStr+'T'+endTime+':00'),location,description:desc,isAllDay},'mutate');
@@ -2112,7 +2200,7 @@ async function deleteCalEvent(id){
     removeRow=_calApplyDelete(row,hit.occ,scope);
     if(!removeRow)msg=scope==='one'?'✓ This occurrence deleted':'✓ This and later occurrences deleted';
     else if(scope!=='all')msg='✓ Series deleted';
-  }else if(row.source==='microsoft'&&row.extId){if(!confirm('Delete "'+row.title+'" from Outlook too? This cannot be undone.'))return;}
+  }else if(_calIsExt(row)&&row.extId){if(!confirm('Delete "'+row.title+'" from '+_calProv(row)+' too ('+(row.calName||_calAcct(row))+')? This cannot be undone.'))return;}
   else{
     // A one-off event of your own: gone at once, with Undo (-265).
     const idx=_calEvents.indexOf(row);if(idx>-1)_calEvents.splice(idx,1);
@@ -2121,10 +2209,10 @@ async function deleteCalEvent(id){
     if(row.dbId){try{await _trpc('oauthSync.deleteCalendarEvent',{id:row.dbId},'mutate');}catch(e){console.warn('Server delete failed:',e.message);}}
     return;
   }
-  if(removeRow&&row.source==='microsoft'&&row.extId&&typeof _calQueuePush==='function'){
+  if(removeRow&&_calIsExt(row)&&row.extId&&typeof _calQueuePush==='function'){
     // Hidden now, removed once Outlook confirms (-237).
     _calQueuePush(row,'delete');
-    toast('✓ Event deleted · removing it from Outlook');
+    toast('✓ Event deleted · removing it from '+_calProv(row));
     closeModal();renderCal();
     return;
   }
@@ -2191,7 +2279,7 @@ function openNewCalEventModal(prefillDay,prefillHour,prefillTitle,prefillDuratio
   <div class="field"><label>Attendees</label><input class="inp" id="nev-att" placeholder="Names, comma separated..."></div>
   <div class="field"><label>Description</label><textarea class="inp" id="nev-desc" style="min-height:60px" placeholder="Event details..."></textarea></div>
   ${_calRepeatEditor('nev',null)}
-  <label id="nev-outlook-row" style="display:none;align-items:center;gap:6px;font-size:12px;color:var(--t2)"><input type="checkbox" id="nev-outlook"> ☁ Also add to my Outlook calendar <span style="font-size:11px;color:var(--t3)">(no invitations are sent)</span></label>
+  <div id="nev-outlook-row" style="display:none;align-items:center;gap:6px;font-size:12px;color:var(--t2);flex-wrap:wrap"><label style="display:inline-flex;align-items:center;gap:6px"><input type="checkbox" id="nev-outlook"> ☁ Also add to</label><select class="inp" id="nev-acct" aria-label="Which calendar" style="width:auto;max-width:240px;height:28px;font-size:12px"></select><span style="font-size:11px;color:var(--t3)">(no invitations are sent)</span></div>
   </div>
   <div style="display:flex;gap:8px;margin-top:12px">
   <button class="btn btn-p" onclick="saveNewCalEvent()">✓ Add Event</button>
@@ -2199,7 +2287,7 @@ function openNewCalEventModal(prefillDay,prefillHour,prefillTitle,prefillDuratio
   </div>`;
   document.getElementById('modal-capture').classList.add('show');
   _calRepeatUi(document.getElementById('nev-freq'));
-  if(typeof _calOutlookReady==='function')_calOutlookReady().then(ok=>{const r=document.getElementById('nev-outlook-row');if(!ok||!r)return;r.style.display='flex';const c=document.getElementById('nev-outlook');if(c)c.checked=localStorage.getItem('lu_cal_push_new')==='1';});
+  if(typeof _calAccounts==='function')_calAccounts().then(list=>{const r=document.getElementById('nev-outlook-row');if(!list.length||!r)return;r.style.display='flex';const sel=document.getElementById('nev-acct'),last=localStorage.getItem('lu_cal_push_acct');if(sel)sel.innerHTML=list.map(a=>`<option value="${esc(a.slot)}"${a.slot===last?' selected':''}>${esc((a.email||a.displayName||a.slot)+(a.family==='google'?' (Google)':' (Outlook)'))}</option>`).join('');const c=document.getElementById('nev-outlook');if(c)c.checked=localStorage.getItem('lu_cal_push_new')==='1';});
   setTimeout(()=>document.getElementById('nev-title')?.focus(),100);
 }
 // Default date for the new-event form: an explicit date, else the chosen
@@ -2235,7 +2323,12 @@ function saveNewCalEvent(){
   const ob=document.getElementById('nev-outlook'),orow=document.getElementById('nev-outlook-row');
   const toOutlook=!!(ob&&orow&&orow.style.display!=='none'&&ob.checked);
   if(orow&&orow.style.display!=='none'){try{localStorage.setItem('lu_cal_push_new',toOutlook?'1':'0');}catch(_){}}
-  if(toOutlook){ev.source='microsoft';ev.editable=true;}
+  if(toOutlook){
+    const a=document.getElementById('nev-acct'),slot=(a&&a.value)||'microsoft';
+    ev.source=slot.startsWith('google')?'google':'microsoft';ev.acct=ev.calKey=slot;ev.editable=true;
+    const info=(_calAcctsCache||[]).find(x=>x.slot===slot);if(info&&info.email)ev.calName=info.email;
+    try{localStorage.setItem('lu_cal_push_acct',slot);}catch(_){}
+  }
   _calEvents.push(ev);
   if(typeof _calPersist==='function')_calPersist();
   if(toOutlook&&typeof _calQueuePush==='function')_calQueuePush(ev,'create');
@@ -2258,17 +2351,17 @@ function renderCal(){
 function _calViewTabs(){
   const showTasks=!(D&&D.prefs&&D.prefs.calShowTasks===false);
   const n=showTasks?_scheduledTaskEvents().length:0;
-  // Outlook auto-sync switch (-237), once Outlook is known to be connected.
-  const ol=typeof _calOutlookConnected!=='undefined'&&_calOutlookConnected===true;
+  // Auto-sync switch (-237), once a connected calendar is known.
+  const ol=typeof _calAcctsCache!=='undefined'&&!!(_calAcctsCache&&_calAcctsCache.length);
   const auto=!(D&&D.prefs&&D.prefs.calAutoSync===false);
-  const lastPull=+(localStorage.getItem('lu_cal_pull_microsoft')||0);
-  const olBtn=ol?`<button class="btn btn-s" style="height:24px;font-size:11px;white-space:normal;color:${auto?'var(--ach)':'var(--t3)'}" onclick="toggleCalAutoSync()" title="${auto?'Outlook is pulled every 15–20 minutes while LevelUp is open, and your changes to your own events go back to it':'Outlook syncs only when you press ☁ Sync O365'}${lastPull?' · last pulled '+esc(new Date(lastPull).toLocaleTimeString([],{hour:'numeric',minute:'2-digit'})):''}">☁ Outlook ${auto?'auto':'manual'}</button>`:'';
+  const lastPull=ol?Math.min(..._calAcctsCache.map(a=>+(localStorage.getItem('lu_cal_pull_'+a.slot)||0))):0;
+  const olBtn=ol?`<button class="btn btn-s" style="height:24px;font-size:11px;white-space:normal;color:${auto?'var(--ach)':'var(--t3)'}" onclick="toggleCalAutoSync()" title="${auto?'Your connected calendars are pulled every 15–20 minutes while LevelUp is open, and your changes to your own events go back to them':'Your connected calendars sync only when you press ☁ Sync'}${lastPull?' · last pulled '+esc(new Date(lastPull).toLocaleTimeString([],{hour:'numeric',minute:'2-digit'})):''}">☁ Auto-sync ${auto?'on':'off'}</button>`:'';
   return `<div class="tabs" style="margin-bottom:10px;align-items:center">
     <div class="tab ${_calView==='week'?'on':''}" onclick="_calView='week';renderCal()">Week</div>
     <div class="tab ${_calView==='day'?'on':''}" onclick="_calView='day';renderCal()">Day</div>
     <div class="tab ${_calView==='month'?'on':''}" onclick="_calView='month';renderCal()">Month</div>
     <button class="btn btn-s" style="margin-left:auto;height:24px;font-size:11px;white-space:normal;background:${showTasks?'var(--acs)':''};color:${showTasks?'var(--ach)':'var(--t3)'}" onclick="toggleCalShowTasks()" title="Tasks that have both a date and a start time appear on the grid alongside events">${showTasks?'▢ Tasks shown':'▢ Tasks hidden'}${showTasks&&n?` · ${n}`:''}</button>${olBtn}
-  </div>`;
+  </div>${_calSourcesHtml()}`;
 }
 
 function renderCalWeek(){
@@ -2300,7 +2393,7 @@ function renderCalWeek(){
   const _hours=Array.from({length:_hTo-_hFrom+1},(_,i)=>_hFrom+i);
   const _hLabel=_luHourLabel;
   const _allDayRow=_allDay.some(l=>l.length)?`<div class="cal-tl" style="font-size:10px">All day</div>${_allDay.map((l,d)=>`<div class="cal-c" data-drop="cal" data-drop-v="${weekDayStrs[d]}|allday">${l.map(e=>_calChip(e)).join('')}</div>`).join('')}`:'';
-  $('cal-main').innerHTML=`<div class="ph-r" style="margin-bottom:12px"><div><h1 style="font-size:22px;font-weight:700;display:inline-flex;align-items:center;gap:8px">${_icon('calendar',22,'var(--page-accent)')}Calendar</h1><p style="font-size:12px;color:var(--t2)">${weekRangeLabel}</p></div><div style="display:flex;gap:4px;align-items:center"><button class="btn btn-s" style="height:28px;width:28px;padding:0;font-size:14px" onclick="_calWeekOffset--;renderCal()" title="Previous week">‹</button><button class="btn btn-s" style="height:28px;font-size:11px" onclick="_calWeekOffset=0;renderCal()">Today</button><button class="btn btn-s" style="height:28px;width:28px;padding:0;font-size:14px" onclick="_calWeekOffset++;renderCal()" title="Next week">›</button>${_calAIMenu('cal-ai-week',[{label:'💬 NL Event',fn:'aiCalNLP()',c:'var(--ach)'},{label:'✨ Optimize',fn:'aiScheduleOptimize()',c:'var(--purp)'},{label:'📝 Prep Brief',fn:'aiMeetingPrepBrief()',c:'var(--grn)'}])}<button class="btn btn-s" id="cal-sync-btn-week" style="height:28px;font-size:11px" onclick="syncCalendarO365(this)" title="Sync Office 365 calendar">☁ Sync O365</button><button class="btn btn-p" onclick="openNewCalEventModal()">+ Event</button></div></div>
+  $('cal-main').innerHTML=`<div class="ph-r" style="margin-bottom:12px"><div><h1 style="font-size:22px;font-weight:700;display:inline-flex;align-items:center;gap:8px">${_icon('calendar',22,'var(--page-accent)')}Calendar</h1><p style="font-size:12px;color:var(--t2)">${weekRangeLabel}</p></div><div style="display:flex;gap:4px;align-items:center"><button class="btn btn-s" style="height:28px;width:28px;padding:0;font-size:14px" onclick="_calWeekOffset--;renderCal()" title="Previous week">‹</button><button class="btn btn-s" style="height:28px;font-size:11px" onclick="_calWeekOffset=0;renderCal()">Today</button><button class="btn btn-s" style="height:28px;width:28px;padding:0;font-size:14px" onclick="_calWeekOffset++;renderCal()" title="Next week">›</button>${_calAIMenu('cal-ai-week',[{label:'💬 NL Event',fn:'aiCalNLP()',c:'var(--ach)'},{label:'✨ Optimize',fn:'aiScheduleOptimize()',c:'var(--purp)'},{label:'📝 Prep Brief',fn:'aiMeetingPrepBrief()',c:'var(--grn)'}])}<button class="btn btn-s" id="cal-sync-btn-week" style="height:28px;font-size:11px" onclick="syncCalendarO365(this)" title="Bring in the latest from every connected calendar">☁ Sync</button><button class="btn btn-p" onclick="openNewCalEventModal()">+ Event</button></div></div>
 ${_calViewTabs()}
 <div style="overflow-x:auto"><div class="cal-grid" style="min-width:600px"><div></div>${weekDays.map((wd,i)=>`<div class="cal-hd" style="${wd.isToday?'color:var(--ach);font-weight:700;background:var(--acs);border-radius:4px':''};padding:2px 4px">${wd.label}</div>`).join('')}
 ${_allDayRow}${_hours.map(h=>`<div class="cal-tl">${_hLabel(h)}</div>${weekDays.map((wd,d)=>{
@@ -2368,7 +2461,7 @@ function renderCalDay(){
       </div>
     </div>`;
   }).join('');
-  $('cal-main').innerHTML=`<div class="ph-r" style="margin-bottom:12px"><div><h1 style="font-size:22px;font-weight:700;display:inline-flex;align-items:center;gap:8px">${_icon('calendar',22,'var(--page-accent)')}Calendar</h1><p style="font-size:12px;color:var(--t2)">${dayLabel}</p></div><div style="display:flex;gap:4px;align-items:center"><button class="btn btn-s" style="height:28px;width:28px;padding:0;font-size:14px" onclick="_calDayOffset--;renderCal()" title="Previous day">‹</button><button class="btn btn-s" style="height:28px;font-size:11px" onclick="_calDayOffset=0;renderCal()">Today</button><button class="btn btn-s" style="height:28px;width:28px;padding:0;font-size:14px" onclick="_calDayOffset++;renderCal()" title="Next day">›</button>${_calAIMenu('cal-ai-day',[{label:'💬 NL Event',fn:'aiCalNLP()',c:'var(--ach)'},{label:'📝 Prep Brief',fn:'aiMeetingPrepBrief()',c:'var(--grn)'},{label:'✓ Extract Actions',fn:'aiExtractActions()',c:'var(--purp)'}])}<button class="btn btn-s" id="cal-sync-btn-day" style="height:28px;font-size:11px" onclick="syncCalendarO365(this)" title="Sync Office 365 calendar">☁ Sync O365</button><button class="btn btn-p" onclick="openNewCalEventModal()">+ Event</button></div></div>
+  $('cal-main').innerHTML=`<div class="ph-r" style="margin-bottom:12px"><div><h1 style="font-size:22px;font-weight:700;display:inline-flex;align-items:center;gap:8px">${_icon('calendar',22,'var(--page-accent)')}Calendar</h1><p style="font-size:12px;color:var(--t2)">${dayLabel}</p></div><div style="display:flex;gap:4px;align-items:center"><button class="btn btn-s" style="height:28px;width:28px;padding:0;font-size:14px" onclick="_calDayOffset--;renderCal()" title="Previous day">‹</button><button class="btn btn-s" style="height:28px;font-size:11px" onclick="_calDayOffset=0;renderCal()">Today</button><button class="btn btn-s" style="height:28px;width:28px;padding:0;font-size:14px" onclick="_calDayOffset++;renderCal()" title="Next day">›</button>${_calAIMenu('cal-ai-day',[{label:'💬 NL Event',fn:'aiCalNLP()',c:'var(--ach)'},{label:'📝 Prep Brief',fn:'aiMeetingPrepBrief()',c:'var(--grn)'},{label:'✓ Extract Actions',fn:'aiExtractActions()',c:'var(--purp)'}])}<button class="btn btn-s" id="cal-sync-btn-day" style="height:28px;font-size:11px" onclick="syncCalendarO365(this)" title="Bring in the latest from every connected calendar">☁ Sync</button><button class="btn btn-p" onclick="openNewCalEventModal()">+ Event</button></div></div>
 ${_calViewTabs()}
 ${(()=>{const ad=[..._calLocalEventsOn(viewDay).filter(_calIsAllDay),..._syncedEventsOn(viewDay).filter(_calIsAllDay)];return ad.length?`<div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin-bottom:8px"><span style="font-size:11px;color:var(--t3);font-weight:600">All day</span>${ad.map(e=>_calChip(e)).join('')}</div>`:'';})()}<div style="background:var(--s2);border:1px solid var(--bd1);border-radius:8px;overflow:hidden">${rows}</div>`;
 }
@@ -2402,12 +2495,13 @@ function _calMoveEvent(id,dateStr,startMins,endMins){
   _calPersist();
   return hit;
 }
-// After a drag or resize: an Outlook event goes back to Outlook (-237).
-function _calAfterMove(id){const hit=_calResolve(id);if(hit&&hit.occ==null&&hit.row.source==='microsoft'&&hit.row.extId&&hit.row.editable===true&&typeof _calQueuePush==='function')_calQueuePush(hit.row,'update');}
-// May this event be dragged or resized? Not an Outlook meeting with other
-// attendees (moving it here would email them) — those move in Outlook.
-function _calCanMove(e){return !!e&&!e._task&&!e._finBill&&!(e.source==='microsoft'&&e.editable!==true);}
-function _calMoveBlocked(e){toast({type:'info',title:'Move it in Outlook',msg:'"'+(e&&e.title||'This meeting')+'" has other attendees, so changing it here would email them.',duration:4500});}
+// After a drag or resize: an event from a connected account goes back to it (-237).
+function _calAfterMove(id){const hit=_calResolve(id);if(hit&&hit.occ==null&&_calIsExt(hit.row)&&hit.row.extId&&hit.row.editable===true&&typeof _calQueuePush==='function')_calQueuePush(hit.row,'update');}
+// May this event be dragged or resized? Not a connected account's meeting with
+// other attendees (moving it here would email them), nor the later days of a
+// several-day event (drag its first day).
+function _calCanMove(e){return !!e&&!e._task&&!e._finBill&&!e._cont&&!(_calIsExt(e)&&e.editable!==true);}
+function _calMoveBlocked(e){const p=_calProv(e);toast({type:'info',title:'Move it in '+p,msg:'"'+(e&&e.title||'This event')+'" has other guests, or is on a calendar you can only view.',duration:4500});}
 // ── Drag on the Week and Month views (build -238) ──
 // Chips carry data-drag (calev = a grid event or one occurrence, caltask = a
 // scheduled task); Week cells are data-drop="cal" "<ymd>|<hour or allday>",
@@ -2530,6 +2624,7 @@ function calResizeEnd(){
   const hit=_calResolve(id);
   if(!hit||ne==null)return;
   const {s}=_calEvMins(hit.ev);
+  delete hit.row.spanMins; // a new end replaces one that ran past midnight
   _calMoveEvent(id,null,s,ne);
   if(typeof _calAfterMove==='function')_calAfterMove(id);
   renderCal();
@@ -2587,7 +2682,7 @@ function renderCalMonth(){
       ${evDots}${moreCount}
     </div>`;
   }).join('');
-  $('cal-main').innerHTML=`<div class="ph-r" style="margin-bottom:12px"><div><h1 style="font-size:22px;font-weight:700;display:inline-flex;align-items:center;gap:8px">${_icon('calendar',22,'var(--page-accent)')}Calendar</h1><p style="font-size:12px;color:var(--t2)">${monthLabel}</p></div><div style="display:flex;gap:4px;align-items:center"><button class="btn btn-s" style="height:28px;width:28px;padding:0;font-size:14px" onclick="_calMonthOffset--;renderCal()" title="Previous month">‹</button><button class="btn btn-s" style="height:28px;font-size:11px" onclick="_calMonthOffset=0;renderCal()">Today</button><button class="btn btn-s" style="height:28px;width:28px;padding:0;font-size:14px" onclick="_calMonthOffset++;renderCal()" title="Next month">›</button>${_calAIMenu('cal-ai-month',[{label:'💬 NL Event',fn:'aiCalNLP()',c:'var(--ach)'},{label:'✨ Optimize',fn:'aiScheduleOptimize()',c:'var(--purp)'}])}<button class="btn btn-s" id="cal-sync-btn-month" style="height:28px;font-size:11px" onclick="syncCalendarO365(this)" title="Sync Office 365 calendar">☁ Sync O365</button><button class="btn btn-p" onclick="openNewCalEventModal()">+ Event</button></div></div>
+  $('cal-main').innerHTML=`<div class="ph-r" style="margin-bottom:12px"><div><h1 style="font-size:22px;font-weight:700;display:inline-flex;align-items:center;gap:8px">${_icon('calendar',22,'var(--page-accent)')}Calendar</h1><p style="font-size:12px;color:var(--t2)">${monthLabel}</p></div><div style="display:flex;gap:4px;align-items:center"><button class="btn btn-s" style="height:28px;width:28px;padding:0;font-size:14px" onclick="_calMonthOffset--;renderCal()" title="Previous month">‹</button><button class="btn btn-s" style="height:28px;font-size:11px" onclick="_calMonthOffset=0;renderCal()">Today</button><button class="btn btn-s" style="height:28px;width:28px;padding:0;font-size:14px" onclick="_calMonthOffset++;renderCal()" title="Next month">›</button>${_calAIMenu('cal-ai-month',[{label:'💬 NL Event',fn:'aiCalNLP()',c:'var(--ach)'},{label:'✨ Optimize',fn:'aiScheduleOptimize()',c:'var(--purp)'}])}<button class="btn btn-s" id="cal-sync-btn-month" style="height:28px;font-size:11px" onclick="syncCalendarO365(this)" title="Bring in the latest from every connected calendar">☁ Sync</button><button class="btn btn-p" onclick="openNewCalEventModal()">+ Event</button></div></div>
   <div style="display:grid;grid-template-columns:repeat(7,1fr);gap:3px">
   ${dayNames.map(d=>`<div style="text-align:center;font-size:11px;font-weight:600;color:var(--t3);padding:4px 0">${d}</div>`).join('')}
   ${cellsHtml}

@@ -296,13 +296,14 @@ export type FileRow = typeof files.$inferSelect;
 export const oauthTokens = mysqlTable("oauth_tokens", {
   id: int("id").autoincrement().primaryKey(),
   userId: int("userId").notNull(),
-  provider: varchar("provider", { length: 32 }).notNull(), // 'microsoft' | 'google'
+  provider: varchar("provider", { length: 32 }).notNull(), // an account SLOT: _core/connectedAccounts.ts
   accessToken: secretText("accessToken").notNull(),
   refreshToken: secretText("refreshToken"),
   expiresAt: timestamp("expiresAt").notNull(),
   scope: text("scope"),
   email: varchar("email", { length: 320 }),
   displayName: text("displayName"),
+  tenantId: varchar("tenantId", { length: 128 }), // the Microsoft tenant endpoint this account signed in through (-325)
   lastSyncedAt: timestamp("lastSyncedAt"), // Last time calendar/mail was synced from this provider
   autoSyncEnabled: tinyint("autoSyncEnabled").default(1).notNull(), // 1 = enabled, 0 = disabled
   syncFrequency: mysqlEnum("syncFrequency", ["manual", "every5min", "every15min", "every30min", "hourly"]).default("manual").notNull(),

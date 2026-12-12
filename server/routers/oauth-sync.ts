@@ -20,7 +20,7 @@ import { assertOperator, assertSameWorkspace, getSettingFor, sameWorkspace, scop
 import { signOAuthState } from "../_core/oauthState";
 import { sendEmail } from "../_core/sendEmail";
 import { refreshOAuthTokenSilently, forceRefreshOAuthToken } from "../_core/refreshOAuthToken";
-import { graphEventOut, graphEventBody, graphWritable, type GraphEvent } from "../_core/outlookCalendar";
+import { sameNotes, graphEventOut, graphEventBody, graphWritable, type GraphEvent } from "../_core/outlookCalendar";
 import nodemailer from "nodemailer";
 
 // Microsoft Graph returns calendar times in UTC with NO zone suffix
@@ -35,7 +35,9 @@ function graphUtc(v?: { dateTime?: string; timeZone?: string } | null): string {
 import Imap from "imap";
 import { mailTlsOptions } from "../_core/mailTrust";
 import { publicConnectTarget } from "../_core/netGuard";
-import { exchangeMsRefreshToken, MS_TOKEN_TIMEOUT_MS } from "../_core/msToken";
+import { ACCOUNT_SLOTS, MS_SLOTS, GOOGLE_SCOPES, familyOf, getValidAccessToken, listAccounts, resolveApp } from "../_core/connectedAccounts";
+import { operatorWorkspaceId } from "../_core/mailTrust";
+import { pullGoogle, writeGoogle } from "../_core/googleCalendar";
 // @ts-ignore - mailparser has no @types package
 import { simpleParser } from "mailparser";
 
@@ -131,7 +133,7 @@ const DEFAULT_MS_SCOPES = [
   "Notes.Read",
 ];
 
-function getMsAuthUrl(origin: string, state: string, clientId: string, tenantId?: string | null, customScopes?: string | null): string {
+function getMsAuthUrl(origin: string, state: string, clientId: string, tenantId?: string | null, customScopes?: string | null, pickAccount = false): string {
   // Use custom scopes if provided, otherwise use defaults
   // Always include offline_access and User.Read as required base scopes
   let scopeList = DEFAULT_MS_SCOPES;
@@ -149,82 +151,30 @@ function getMsAuthUrl(origin: string, state: string, clientId: string, tenantId?
     scope: scopes,
     response_mode: "query",
     state,
+    // An extra account: always show the account picker, or Microsoft silently reuses the first one.
+    ...(pickAccount ? { prompt: "select_account" } : {}),
   });
   const tenant = tenantId?.trim() || "common";
   return `https://login.microsoftonline.com/${tenant}/oauth2/v2.0/authorize?${params}`;
 }
 
-/** Build the Microsoft token endpoint URL (tenant-specific or /common) */
-function getMsTokenUrl(tenantId?: string | null): string {
-  const tenant = tenantId?.trim() || "common";
-  return `https://login.microsoftonline.com/${tenant}/oauth2/v2.0/token`;
-}
-
-// Google OAuth removed — replaced with SMTP/IMAP secondary account
-
-async function refreshMsToken(token: { refreshToken: string | null; userId: number }): Promise<string | null> {
-  if (!token.refreshToken) return null;
-  const clientId = await resolveClientId(token.userId, "microsoft");
-  const clientSecret = await resolveClientSecret(token.userId, "microsoft");
-  if (!clientId || !clientSecret) return null;
-  // Tenant-specific endpoint for single-tenant apps; the shared exchange
-  // (server/_core/msToken.ts, audit F72) — user tenant → MS_TENANT_ID → common,
-  // no scope param (all consented scopes come back), 20 s timeout.
-  const userCred = await db.getUserOauthCredential(token.userId, "microsoft");
-  const data = await exchangeMsRefreshToken({ refreshToken: token.refreshToken, clientId, clientSecret, tenantId: userCred?.tenantId });
-  if (!data) return null;
-  const expiresAt = new Date(Date.now() + data.expires_in * 1000);
-  await db.upsertOAuthToken({
-    userId: token.userId,
-    provider: "microsoft",
-    accessToken: data.access_token,
-    refreshToken: data.refresh_token ?? token.refreshToken,
-    expiresAt,
-  });
-  return data.access_token;
-}
-
-async function refreshGoogleToken(token: { refreshToken: string | null; userId: number }): Promise<string | null> {
-  if (!token.refreshToken) return null;
-  const clientId = await resolveClientId(token.userId, "google");
-  const clientSecret = await resolveClientSecret(token.userId, "google");
-  if (!clientId || !clientSecret) return null;
-  const resp = await fetch("https://oauth2.googleapis.com/token", {
-    method: "POST",
-    headers: { "Content-Type": "application/x-www-form-urlencoded" },
-    body: buildFormBody({
-      client_id: clientId,
-      client_secret: clientSecret,
-      refresh_token: token.refreshToken,
-      grant_type: "refresh_token",
-    }),
-    signal: AbortSignal.timeout(MS_TOKEN_TIMEOUT_MS),
-  });
-  if (!resp.ok) return null;
-  const data = await resp.json() as { access_token: string; expires_in: number };
-  const expiresAt = new Date(Date.now() + data.expires_in * 1000);
-  await db.upsertOAuthToken({
-    userId: token.userId,
-    provider: "google",
-    accessToken: data.access_token,
-    refreshToken: token.refreshToken,
-    expiresAt,
-  });
-  return data.access_token;
-}
-
-export async function getValidAccessToken(userId: number, provider: "microsoft" | "google"): Promise<string | null> {
-  const token = await db.getOAuthToken(userId, provider);
-  if (!token) return null;
-  // If token expires within 5 minutes, refresh it
-  if (token.expiresAt.getTime() - Date.now() < 5 * 60 * 1000) {
-    if (provider === "microsoft") return refreshMsToken(token);
-    if (provider === "google") return refreshGoogleToken(token);
-  }
-  return token.accessToken;
-}
+// Tokens live in _core/connectedAccounts.ts (-325); re-exported for the callers that import them from here.
+export { getValidAccessToken };
 
 // ---- Router ----
+
+/**
+ * Who may connect a Google account with LevelUp's OWN Google app registration. Reading Gmail needs
+ * Google's review of the app; until then Google blocks anyone who isn't a listed test user, so only
+ * the operator's workspace is offered it (GOOGLE_ACCOUNTS_OPEN=1 opens it to everyone). A member who
+ * saved their own Google registration can always use it.
+ */
+async function googleOpenFor(user: { id: number }): Promise<boolean> {
+  if (process.env.GOOGLE_ACCOUNTS_OPEN === "1") return true;
+  if ((await db.getUserOauthCredential(user.id, "google"))?.clientId) return true;
+  const [mine, op] = [await wsIdOf(user as any), await operatorWorkspaceId()];
+  return op != null && mine === op;
+}
 
 export const oauthSyncRouter = router({
   status: protectedProcedure.query(async ({ ctx }) => {
@@ -280,16 +230,69 @@ export const oauthSyncRouter = router({
       throw new Error("Google OAuth has been removed. Use SMTP/IMAP for secondary email accounts.");
     }),
 
-  disconnect: protectedProcedure
-    .input(z.object({ provider: z.enum(["microsoft", "google"]) }))
+  /** Every connected mail / calendar account, and which sign-ins are set up (-325). Tokens never leave the server. */
+  accounts: protectedProcedure.query(async ({ ctx }) => {
+    const uid = ctx.user.id;
+    const [accounts, ms, google, ownMs2, ownMs3] = await Promise.all([
+      listAccounts(uid), resolveApp(uid, "microsoft"), resolveApp(uid, "google"),
+      db.getUserOauthCredential(uid, "microsoft2"), db.getUserOauthCredential(uid, "microsoft3"),
+    ]);
+    const used = new Set<string>(accounts.map((a) => a.slot));
+    return {
+      accounts,
+      ready: { microsoft: !!ms, google: !!google && await googleOpenFor(ctx.user) },
+      ownApp: { microsoft2: !!ownMs2?.clientId, microsoft3: !!ownMs3?.clientId },
+      free: { microsoft: MS_SLOTS.find((s) => !used.has(s)) ?? null, google: (["google", "google2"] as const).find((s) => !used.has(s)) ?? null },
+    };
+  }),
+
+  /**
+   * Where to send the browser to connect (or reconnect) one account (-325). `otherOrg`: the
+   * Microsoft account belongs to a different organization than the app registration, so it signs in
+   * at the "organizations" endpoint (the registration must allow accounts from any organization).
+   */
+  connectUrl: protectedProcedure
+    .input(z.object({ slot: z.enum(ACCOUNT_SLOTS), origin: z.string().url().max(200), otherOrg: z.boolean().optional() }))
     .mutation(async ({ input, ctx }) => {
+      const family = familyOf(input.slot);
+      const app = await resolveApp(ctx.user.id, input.slot);
+      if (!app) throw new TRPCError({ code: "PRECONDITION_FAILED", message: `${family === "google" ? "Google" : "Microsoft"} sign-in isn't set up yet. Add its Client ID and Secret first.` });
+      if (family === "google" && !(await googleOpenFor(ctx.user))) throw new TRPCError({ code: "PRECONDITION_FAILED", message: "Google accounts aren't open to this workspace yet." });
+      if (family === "microsoft") {
+        // Reconnecting goes back to the organization the account signed in through.
+        const prev = await db.getOAuthToken(ctx.user.id, input.slot);
+        // An app registration with its own tenant is always used there.
+        const fixed = input.slot === "microsoft" || app.own ? app.tenantId : null;
+        const tenantId = fixed || (input.otherOrg ? "organizations" : prev?.tenantId || app.tenantId);
+        const msScopes = input.slot === "microsoft" ? (await db.getUserOauthCredential(ctx.user.id, "microsoft"))?.msScopes ?? null : null;
+        const state = signOAuthState({ userId: ctx.user.id, origin: input.origin, tenantId, slot: input.slot });
+        return { url: getMsAuthUrl(input.origin, state, app.clientId, tenantId, msScopes, input.slot !== "microsoft") };
+      }
+      const state = signOAuthState({ userId: ctx.user.id, origin: input.origin, slot: input.slot });
+      const q = new URLSearchParams({
+        client_id: app.clientId, response_type: "code", redirect_uri: `${input.origin}/api/oauth/google/callback`,
+        scope: GOOGLE_SCOPES.join(" "), state,
+        access_type: "offline", // a refresh token…
+        prompt: "consent select_account", // …which Google only sends when it asks again
+      });
+      return { url: `https://accounts.google.com/o/oauth2/v2/auth?${q}` };
+    }),
+
+  disconnect: protectedProcedure
+    .input(z.object({ provider: z.enum(ACCOUNT_SLOTS) }))
+    .mutation(async ({ input, ctx }) => {
+      const token = await db.getOAuthToken(ctx.user.id, input.provider);
       await db.deleteOAuthToken(ctx.user.id, input.provider);
+      // The sign-in is deleted, not revoked at Google: revoking withdraws EVERYTHING that person gave
+      // the same Google app, and file storage and backups on Drive may run on it.
+      // LevelUp's copies go too; nothing changes in the account itself.
+      if (token) await db.deleteCalendarEventsOf(ctx.user.id, input.provider);
       return { success: true };
     }),
 
   syncCalendar: protectedProcedure
     .input(z.object({
-      provider: z.enum(["microsoft", "google"]),
+      provider: z.enum(ACCOUNT_SLOTS),
       daysAhead: z.number().default(30),
       // The client's local window (build -237); defaults to now → daysAhead.
       fromISO: z.string().max(40).optional(),
@@ -297,7 +300,9 @@ export const oauthSyncRouter = router({
     }))
     .mutation(async ({ input, ctx }) => {
       const accessToken = await getValidAccessToken(ctx.user.id, input.provider);
-      if (!accessToken) throw new Error("Not connected to " + input.provider);
+      const account = await db.getOAuthToken(ctx.user.id, input.provider);
+      if (!account) throw new Error("Not connected to " + input.provider);
+      if (!accessToken) throw new Error(`${account.email || "This account"} needs you to sign in again: Settings → Accounts → Reconnect.`);
 
       let now = input.fromISO ? new Date(input.fromISO) : new Date();
       if (isNaN(now.getTime())) now = new Date();
@@ -305,13 +310,14 @@ export const oauthSyncRouter = router({
       if (isNaN(end.getTime()) || end <= now) end = new Date(now.getTime() + input.daysAhead * 24 * 60 * 60 * 1000);
       if (end.getTime() - now.getTime() > 200 * 86400000) end = new Date(now.getTime() + 200 * 86400000);
 
-      if (input.provider === "microsoft") {
+      if (familyOf(input.provider) === "microsoft") {
         // Every page (it used to read only the first 50 events of the window).
         const raw: GraphEvent[] = [];
         let url: string | null = `https://graph.microsoft.com/v1.0/me/calendarView?startDateTime=${now.toISOString()}&endDateTime=${end.toISOString()}&$top=100&$select=id,subject,start,end,location,bodyPreview,organizer,isAllDay,showAs,isOrganizer,isCancelled,seriesMasterId,type,webLink,onlineMeeting,attendees,responseStatus`;
         let pages = 0;
         while (url && pages < 15) {
           const resp = await fetch(url, { headers: { Authorization: `Bearer ${accessToken}` } });
+          if (resp.status === 401 || resp.status === 403) throw new Error(`${account.email || "This account"} hasn't given LevelUp calendar access: Settings → Accounts → Reconnect.`);
           if (!resp.ok) throw new Error("Microsoft Graph calendar fetch failed: " + resp.status);
           const data = await resp.json() as { value?: GraphEvent[]; "@odata.nextLink"?: string };
           raw.push(...(data.value || []));
@@ -321,15 +327,15 @@ export const oauthSyncRouter = router({
         const truncated = !!url;
 
         // Update lastSyncedAt timestamp
-        await db.updateOAuthTokenLastSynced(ctx.user.id, "microsoft");
+        await db.updateOAuthTokenLastSynced(ctx.user.id, input.provider);
 
-        const events = raw.filter((e) => !e.isCancelled).map(graphEventOut);
+        const events = raw.filter((e) => !e.isCancelled).map((e) => ({ ...graphEventOut(e), calKey: input.provider as string, calName: account.email || "Outlook", calColor: null as string | null }));
 
         // Persist events to DB (upsert — safe to call on every sync), a few at a time.
         for (let i = 0; i < events.length; i += 20) {
           await Promise.all(events.slice(i, i + 20).map((e) => db.upsertCalendarEvent({
             userId: ctx.user.id,
-            provider: 'microsoft',
+            provider: input.provider,
             eventId: e.id,
             title: e.title,
             start: new Date(e.start),
@@ -342,48 +348,26 @@ export const oauthSyncRouter = router({
           }).catch(() => null)));
         }
 
-        return { provider: "microsoft", events, eventsUpserted: events.length, truncated, window: { from: now.toISOString(), to: end.toISOString() } };
+        return { provider: input.provider, events, eventsUpserted: events.length, truncated, window: { from: now.toISOString(), to: end.toISOString() } };
       }
 
-      // Google
-      const resp = await fetch(
-        `https://www.googleapis.com/calendar/v3/calendars/primary/events?timeMin=${now.toISOString()}&timeMax=${end.toISOString()}&maxResults=50&singleEvents=true&orderBy=startTime`,
-        { headers: { Authorization: `Bearer ${accessToken}` } }
-      );
-      if (!resp.ok) throw new Error("Google Calendar fetch failed: " + resp.status);
-      const data = await resp.json() as { items: Array<{ id?: string; summary?: string; start: { dateTime?: string; date?: string }; end: { dateTime?: string; date?: string }; location?: string; description?: string; organizer?: { displayName?: string }; status?: string }> };
-
-      const googleEvents = (data.items || []).map(e => ({
-        id: e.id ?? '',
-        title: e.summary ?? "(No title)",
-        start: e.start.dateTime ?? e.start.date ?? "",
-        end: e.end.dateTime ?? e.end.date ?? "",
-        location: e.location ?? "",
-        notes: e.description ?? "",
-        organizer: e.organizer?.displayName ?? "",
-        isAllDay: !e.start.dateTime ? 1 : 0,
-        status: e.status ?? "confirmed",
-      }));
-
-      // Persist Google events to DB
-      for (const e of googleEvents) {
-        if (!e.id) continue;
-        await db.upsertCalendarEvent({
-          userId: ctx.user.id,
-          provider: 'google',
-          eventId: e.id,
-          title: e.title,
-          start: new Date(e.start),
-          end: new Date(e.end),
-          location: e.location || null,
-          description: e.notes || null,
-          organizer: e.organizer || null,
-          isAllDay: e.isAllDay,
-          status: e.status,
-        });
+      // Google (-325): every calendar ticked in the person's Google Calendar, every page.
+      let pulled: Awaited<ReturnType<typeof pullGoogle>>;
+      try { pulled = await pullGoogle(accessToken, input.provider, account.email, now, end); }
+      catch (e: any) {
+        if (e?.status === 401 || e?.status === 403) throw new Error(`${account.email || "This account"} hasn't given LevelUp calendar access (or the Google Calendar API is off): Settings → Accounts → Reconnect.`);
+        throw e;
       }
-
-      return { provider: "google", events: googleEvents, eventsUpserted: googleEvents.length };
+      await db.updateOAuthTokenLastSynced(ctx.user.id, input.provider);
+      const { events } = pulled;
+      for (let i = 0; i < events.length; i += 20) {
+        await Promise.all(events.slice(i, i + 20).map((e) => db.upsertCalendarEvent({
+          userId: ctx.user.id, provider: input.provider, eventId: e.id.slice(0, 512), title: e.title,
+          start: new Date(e.start), end: new Date(e.end), location: e.location || null, description: e.notes || null,
+          organizer: e.organizer.slice(0, 320) || null, isAllDay: e.isAllDay, status: e.status,
+        }).catch(() => null)));
+      }
+      return { provider: input.provider, events, eventsUpserted: events.length, truncated: pulled.truncated, window: { from: now.toISOString(), to: end.toISOString() } };
     }),
 
   /**
@@ -480,7 +464,7 @@ export const oauthSyncRouter = router({
    */
   calendarWrite: protectedProcedure
     .input(z.object({
-      provider: z.literal("microsoft"),
+      provider: z.enum(ACCOUNT_SLOTS),
       op: z.enum(["create", "update", "delete"]),
       extId: z.string().min(1).max(1024).optional(),
       timeZone: z.string().max(64).default("UTC"),
@@ -502,8 +486,9 @@ export const oauthSyncRouter = router({
       }).optional(),
     }))
     .mutation(async ({ input, ctx }) => {
-      const accessToken = await getValidAccessToken(ctx.user.id, "microsoft");
-      if (!accessToken) throw new TRPCError({ code: "PRECONDITION_FAILED", message: "Not connected to Microsoft 365" });
+      const accessToken = await getValidAccessToken(ctx.user.id, input.provider);
+      if (!accessToken) throw new TRPCError({ code: "PRECONDITION_FAILED", message: `Not connected to ${familyOf(input.provider) === "google" ? "Google" : "Microsoft 365"}` });
+      if (familyOf(input.provider) === "google") return writeGoogle(accessToken, input.op, input.extId, input.event, input.timeZone);
       const auth = { Authorization: `Bearer ${accessToken}` };
       const base = "https://graph.microsoft.com/v1.0/me/events";
       const fail = async (resp: Response) => { const t = await resp.text().catch(() => ""); return { ok: false as const, status: resp.status, error: `${resp.status} ${t.slice(0, 200)}` }; };
@@ -519,7 +504,7 @@ export const oauthSyncRouter = router({
       if (!input.extId) throw new TRPCError({ code: "BAD_REQUEST", message: "extId required" });
       const url = `${base}/${encodeURIComponent(input.extId)}`;
       // Check it is safe to change without notifying anyone.
-      const head = await fetch(`${url}?$select=id,isOrganizer,attendees`, { headers: auth });
+      const head = await fetch(`${url}?$select=id,isOrganizer,attendees,bodyPreview`, { headers: auth });
       if (head.status === 404) return { ok: input.op === "delete", status: 404, gone: true as const, error: input.op === "delete" ? undefined : "Event no longer exists in Outlook" };
       if (!head.ok) return fail(head);
       const cur = await head.json() as GraphEvent;
@@ -532,7 +517,9 @@ export const oauthSyncRouter = router({
         return { ok: true as const, id: input.extId };
       }
       if (!input.event) throw new TRPCError({ code: "BAD_REQUEST", message: "event required" });
-      const resp = await fetch(url, { method: "PATCH", headers: { ...auth, "Content-Type": "application/json" }, body: JSON.stringify(graphEventBody(input.event, input.timeZone, false)) });
+      const patch = graphEventBody(input.event, input.timeZone, false);
+      if (sameNotes(input.event.body, cur.bodyPreview)) delete patch.body;
+      const resp = await fetch(url, { method: "PATCH", headers: { ...auth, "Content-Type": "application/json" }, body: JSON.stringify(patch) });
       if (!resp.ok) return fail(resp);
       return { ok: true as const, id: input.extId };
     }),
@@ -658,7 +645,7 @@ export const oauthSyncRouter = router({
   /** Save (or update) the user's own OAuth app Client ID + Secret for a provider */
   saveCredentials: protectedProcedure
     .input(z.object({
-      provider: z.enum(["microsoft", "google"]),
+      provider: z.enum(ACCOUNT_SLOTS), // an extra slot = that account's own app registration (-325)
       clientId: z.string().min(1),
       clientSecret: z.string().min(1),
       // Optional Azure AD Tenant ID (Directory ID) for single-tenant app registrations
@@ -719,7 +706,7 @@ export const oauthSyncRouter = router({
 
   /** Delete the user's stored credentials for a provider */
   deleteCredentials: protectedProcedure
-    .input(z.object({ provider: z.enum(["microsoft", "google"]) }))
+    .input(z.object({ provider: z.enum(ACCOUNT_SLOTS) }))
     .mutation(async ({ input, ctx }) => {
       await db.deleteUserOauthCredential(ctx.user.id, input.provider);
       await db.insertCredentialAuditLog({
@@ -845,7 +832,8 @@ export const oauthSyncRouter = router({
     await assertOwner(ctx.user);
     // Accounts connected by members of THIS workspace only (-278).
     const scope = await scopeIds(ctx.user as any);
-    const oauthAccounts = await db.getAllConnectedOAuthAccounts(scope);
+    // Extra and Google accounts (-325) are personal inboxes, not system senders.
+    const oauthAccounts = (await db.getAllConnectedOAuthAccounts(scope)).filter((a) => a.provider === "microsoft");
     const smtpAccounts = await db.getAllSmtpAccounts(scope);
     // Tag each account with its provider type for the UI dropdown.
     const accounts = [

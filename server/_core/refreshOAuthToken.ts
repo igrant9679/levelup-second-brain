@@ -106,7 +106,7 @@ export async function refreshOAuthTokenSilently(
 
     // Use tenant-specific endpoint for Microsoft single-tenant apps
     const userCred = await getUserOauthCredential(userId, provider);
-    const tenantId = provider === "microsoft" ? (userCred?.tenantId ?? null) : null;
+    const tenantId = provider === "microsoft" ? (token.tenantId ?? userCred?.tenantId ?? null) : null;
 
     const result = await exchangeRefreshToken(
       provider,
@@ -165,7 +165,7 @@ export async function forceRefreshOAuthToken(
     }
 
     const userCred = await getUserOauthCredential(userId, provider);
-    const tenantId = provider === "microsoft" ? (userCred?.tenantId ?? null) : null;
+    const tenantId = provider === "microsoft" ? (token.tenantId ?? userCred?.tenantId ?? null) : null;
 
     const result = await exchangeRefreshToken(
       provider,

@@ -15,8 +15,9 @@ and update "Current state" below — keep this file short.
 
 ## Current state (2026-12-12)
 
-- **Latest build:** `2026-12-12-324` (Process → Getting old; Claude sees created dates). **Next build -325.
-  Next migration 0069.** Check what is live with
+- **Latest build:** `2026-12-12-325` (several Microsoft + Google accounts, all calendars on one page;
+  migration 0069). **Next build -326 (inbox with LevelUp copies and folders), then -327 (Claude's mail
+  tools); design in the -325 entry. Next migration 0070.** Check what is live with
   `curl -s https://levelupnow.tools/ | grep -o "APP_BUILD='[^']*'"`.
 - Recent: -310..-312 Home "Today across tools" card + AI Daily Focus follow the
   day (CF column = only the owner's own Atlas activities); -313 shared projects
@@ -36,6 +37,10 @@ and update "Current state" below — keep this file short.
   2026-12-08 (`demoAdmin.cleanup`).
 
 ### Owner decisions that stand
+- Mail (-326/-327): copies in LevelUp, LevelUp-only folders, delete = Trash in both places (never
+  permanent), message text encrypted / private / out of backups, Claude's replies need the owner's approval.
+- Google accounts are offered only to the operator's workspace until Google reviews the app
+  (`GOOGLE_ACCOUNTS_OPEN=1` opens it).
 - Claude access to LevelUp is the **owner's only** (`/mcp`, -319): members never get a
   Claude connector to the apps.
 - Atlas (CommunityForce resource planner) is the **owner's only**; CF counts on
@@ -56,6 +61,10 @@ and update "Current state" below — keep this file short.
   leaked 71 of the owner's tasks to the demo account).
 
 ### Open, the owner's to do
+- Google sign-in (-325): in Google Cloud turn on the Gmail and Calendar APIs, add the redirect
+  `https://levelupnow.tools/api/oauth/google/callback`, then enter the client ID and secret in Settings →
+  Accounts (or `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` on Railway). CommunityForce's OK before
+  connecting that mailbox.
 - Railway: set **`BACKUP_KEY`** and **`SECRETS_KEY`** (both currently derive from
   JWT_SECRET — rotating it would make backups and stored secrets unreadable);
   set the healthcheck path **`/api/health`**.

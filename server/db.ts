@@ -193,14 +193,17 @@ export async function updateUserName(userId: number, newName: string): Promise<v
 export async function upsertOAuthToken(token: InsertOAuthToken): Promise<void> {
   const db = await getDb();
   if (!db) { console.warn('[Database] Cannot upsert oauth token'); return; }
+  // A field left out (undefined) keeps its stored value (-325). A token renewal passes only the
+  // token: it used to blank the account's email, name and permissions every time.
   await db.insert(oauthTokens).values(token).onDuplicateKeyUpdate({
     set: {
       accessToken: token.accessToken,
-      refreshToken: token.refreshToken ?? null,
+      refreshToken: token.refreshToken,
       expiresAt: token.expiresAt,
-      scope: token.scope ?? null,
-      email: token.email ?? null,
-      displayName: token.displayName ?? null,
+      scope: token.scope,
+      email: token.email,
+      displayName: token.displayName,
+      tenantId: token.tenantId,
     },
   });
 }
@@ -454,6 +457,8 @@ export async function getAllExpiringTokens(withinDays = 3, userIds?: number[] | 
   if (!db) return [];
   if (userIds && !userIds.length) return [];
   const cutoff = new Date(Date.now() + withinDays * 24 * 60 * 60 * 1000);
+  // Extra accounts (-325) renew themselves and say so in Settings when they can't; no daily mail about each.
+  const due = and(lte(oauthTokens.expiresAt, cutoff), eq(oauthTokens.provider, "microsoft"));
   // tenancy: pass the workspace's member ids; unscoped = the background notifier, which mails each person about their OWN connection only
   return db.select({
     userId: oauthTokens.userId,
@@ -466,7 +471,7 @@ export async function getAllExpiringTokens(withinDays = 3, userIds?: number[] | 
   })
   .from(oauthTokens)
   .innerJoin(users, eq(users.id, oauthTokens.userId))
-  .where(userIds ? and(lte(oauthTokens.expiresAt, cutoff), inArray(oauthTokens.userId, userIds)) : lte(oauthTokens.expiresAt, cutoff));
+  .where(userIds ? and(due, inArray(oauthTokens.userId, userIds)) : due);
 }
 
 // Get all connected OAuth accounts across all users (for owner notification sender picker)
@@ -930,6 +935,14 @@ export async function upsertCalendarEvent(input: {
   } catch (err) {
     console.warn('[Database] Failed to upsert calendar event:', err);
   }
+}
+
+/** Remove LevelUp's copies of one account's events (when it is disconnected). */
+export async function deleteCalendarEventsOf(userId: number, provider: string): Promise<void> {
+  const db = await getDb();
+  if (!db) return;
+  const { calendarEvents } = await import("../drizzle/schema");
+  await db.delete(calendarEvents).where(and(eq(calendarEvents.userId, userId), eq(calendarEvents.provider, provider)));
 }
 
 /**

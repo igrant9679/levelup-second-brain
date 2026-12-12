@@ -484,6 +484,13 @@
       "when": 1792001800000,
       "tag": "0068_ai_usage",
       "breakpoints": true
+    },
+    {
+      "idx": 69,
+      "version": "5",
+      "when": 1792001900000,
+      "tag": "0069_account_tenant",
+      "breakpoints": true
     }
   ]
 }

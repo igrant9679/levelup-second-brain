@@ -122,6 +122,7 @@ t('product questions detected', missed.length === 0, missed.join('; ') || `all $
 // Each case lists EVERY acceptable article — a keyword retriever choosing a
 // different-but-correct one is not a regression.
 const EXPECT = [
+  ['how do I see my google calendar and outlook together', ['Using the Calendar']],
   ['how do I run a weekly review?', ['weekly review']],
   ['what should I do every day', ['daily routine']],          // 'display' must not match 'day'
   ['I am overwhelmed, too many pages', ['stops working', 'Hiding and showing']],

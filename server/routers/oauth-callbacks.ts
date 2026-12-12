@@ -3,7 +3,7 @@
  * Registered in server/_core/index.ts
  *
  * GET /api/oauth/microsoft/callback
- * (Google OAuth removed — replaced with SMTP/IMAP secondary account)
+ * GET /api/oauth/google/callback   (Gmail + Calendar, -325)
  */
 
 import type { Express, Request, Response } from "express";
@@ -13,6 +13,7 @@ import { ENV } from "../_core/env";
 import { DRIVE_STORAGE_SOURCE, resetDriveTokenCache, storageSelfTest } from "../storage";
 import { signOAuthState, verifyOAuthState, type OAuthStatePayload } from "../_core/oauthState";
 import { isOperator } from "../_core/workspace";
+import { accountCan, familyOf, isAccountSlot, listAccounts, resolveApp, slotForSignIn, type AccountSlot } from "../_core/connectedAccounts";
 
 function getQueryParam(req: Request, key: string): string | undefined {
   const value = req.query[key];
@@ -45,10 +46,12 @@ async function stateForRequest(req: Request, state: string | undefined): Promise
 }
 const STATE_REJECTED = "This sign-in link is invalid or has expired, or you are signed in to LevelUp as someone else in this browser. Go back to LevelUp, sign in, and try connecting again.";
 
-// Additional Microsoft accounts (OneNote multi-account) are stored under slot
-// provider values so the primary 'microsoft' row — which powers mail/calendar/
-// contacts sync — is never overwritten by a second consent.
-const MS_PROVIDER_SLOTS = ["microsoft", "microsoft2", "microsoft3"];
+// Additional accounts are stored under slot provider values so the primary
+// 'microsoft' row is never overwritten by a second consent: _core/connectedAccounts.ts.
+/** The slot named in a verified state, if it belongs to this provider. */
+function stateSlot(st: OAuthStatePayload, family: "microsoft" | "google"): AccountSlot {
+  return isAccountSlot(st.slot) && familyOf(st.slot) === family ? st.slot : family;
+}
 
 export function registerProviderOAuthCallbacks(app: Express) {
   // ---- Google Drive file storage (app-wide) — admin/owner reconnect ----
@@ -244,12 +247,13 @@ export function registerProviderOAuthCallbacks(app: Express) {
       return;
     }
 
-    // Use per-user credentials if available, otherwise fall back to env vars
-    const userCred = await db.getUserOauthCredential(stateData.userId, "microsoft");
-    const clientId = (userCred?.clientId || process.env.MS_CLIENT_ID) ?? "";
-    const clientSecret = (userCred?.clientSecret || process.env.MS_CLIENT_SECRET) ?? "";
+    // The same app registration the sign-in started with (-325: one resolver)
+    const wanted = stateSlot(stateData, "microsoft");
+    const appCreds = await resolveApp(stateData.userId, wanted);
+    const clientId = appCreds?.clientId ?? "";
+    const clientSecret = appCreds?.clientSecret ?? "";
     // Use tenant-specific endpoint if tenantId was encoded in state (single-tenant apps)
-    const tenantId = (stateData.tenantId?.trim() || userCred?.tenantId?.trim() || process.env.MS_TENANT_ID) ?? "common";
+    const tenantId = stateData.tenantId?.trim() || appCreds?.tenantId?.trim() || "common";
     const tokenEndpoint = `https://login.microsoftonline.com/${tenantId}/oauth2/v2.0/token`;
     const redirectUri = `${stateData.origin}/api/oauth/microsoft/callback`;
 
@@ -303,7 +307,8 @@ export function registerProviderOAuthCallbacks(app: Express) {
         ? await profileResp.json() as { displayName?: string; mail?: string; userPrincipalName?: string }
         : {};
 
-      const slot = MS_PROVIDER_SLOTS.includes(stateData.slot ?? "") ? (stateData.slot as string) : "microsoft";
+      const email = profile.mail ?? profile.userPrincipalName ?? null;
+      const slot = slotForSignIn(wanted, email, await listAccounts(stateData.userId));
       await db.upsertOAuthToken({
         userId: stateData.userId,
         provider: slot,
@@ -311,19 +316,64 @@ export function registerProviderOAuthCallbacks(app: Express) {
         refreshToken: tokenData.refresh_token ?? null,
         expiresAt: new Date(Date.now() + tokenData.expires_in * 1000),
         scope: tokenData.scope,
-        email: profile.mail ?? profile.userPrincipalName ?? null,
+        email,
         displayName: profile.displayName ?? null,
+        tenantId,
       });
 
-      res.redirect("/?oauth_success=microsoft");
+      res.redirect(slot === "microsoft" ? "/?oauth_success=microsoft" : "/?oauth_success=account");
     } catch (err) {
       console.error("[MS OAuth] Callback error:", err);
       res.redirect("/?oauth_error=microsoft_server");
     }
   });
 
-  // ---- Google ----
-  // Google OAuth removed — replaced with SMTP/IMAP secondary account
+  // ---- Google: Gmail + Calendar (-325) ----
+  // The app registration must list {origin}/api/oauth/google/callback as an
+  // authorized redirect URI, with the Gmail and Google Calendar APIs turned on.
+  app.get("/api/oauth/google/callback", async (req: Request, res: Response) => {
+    const code = getQueryParam(req, "code");
+    if (getQueryParam(req, "error")) { res.redirect("/?oauth_error=google_denied"); return; }
+    const st = await stateForRequest(req, getQueryParam(req, "state"));
+    if (!code || !st) { res.status(400).send(STATE_REJECTED); return; }
+    const wanted = stateSlot(st, "google");
+    try {
+      const creds = await resolveApp(st.userId, wanted);
+      const tokenResp = creds && await fetch("https://oauth2.googleapis.com/token", {
+        method: "POST",
+        headers: { "Content-Type": "application/x-www-form-urlencoded" },
+        body: buildFormBody({ client_id: creds.clientId, client_secret: creds.clientSecret, code, redirect_uri: `${st.origin}/api/oauth/google/callback`, grant_type: "authorization_code" }),
+        signal: AbortSignal.timeout(20_000),
+      });
+      if (!tokenResp || !tokenResp.ok) {
+        const body = tokenResp ? await tokenResp.text().catch(() => "") : "no app registration";
+        console.error("[Google OAuth] Token exchange failed:", body.slice(0, 300));
+        let why = "token_exchange_failed";
+        try { const j = JSON.parse(body); why = String(j.error_description || j.error || why); } catch { /* not JSON */ }
+        res.redirect(`/?oauth_error=google_token&ms_err=${encodeURIComponent(why.slice(0, 120).replace(/[^a-zA-Z0-9 _:.-]/g, " "))}`);
+        return;
+      }
+      const tok = await tokenResp.json() as { access_token: string; refresh_token?: string; expires_in: number; scope?: string };
+      // Google lets a person untick single permissions on its consent page.
+      const can = accountCan(wanted, tok.scope || "none");
+      if (!can.calendar && !can.mail) { res.redirect("/?oauth_error=google_scopes"); return; }
+      const who = await fetch("https://openidconnect.googleapis.com/v1/userinfo", { headers: { Authorization: `Bearer ${tok.access_token}` }, signal: AbortSignal.timeout(20_000) });
+      const profile = who.ok ? await who.json() as { email?: string; name?: string } : {};
+      const email = profile.email ?? null;
+      const slot = slotForSignIn(wanted, email, await listAccounts(st.userId));
+      await db.upsertOAuthToken({
+        userId: st.userId, provider: slot,
+        accessToken: tok.access_token,
+        ...(tok.refresh_token ? { refreshToken: tok.refresh_token } : {}),
+        expiresAt: new Date(Date.now() + tok.expires_in * 1000),
+        scope: tok.scope ?? null, email, displayName: profile.name ?? null,
+      });
+      res.redirect("/?oauth_success=account");
+    } catch (err) {
+      console.error("[Google OAuth] Callback error:", err);
+      res.redirect("/?oauth_error=google_server");
+    }
+  });
 
   // ---- Nifty ----
   // Nifty uses authorization-code OAuth 2.0. Consent at https://nifty.pm/authorize,

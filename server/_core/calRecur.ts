@@ -74,6 +74,28 @@ function hhmm(e: any, k: "start" | "end"): string {
   return h != null && h !== "" ? `${String(h).padStart(2, "0")}:00` : "";
 }
 
+/**
+ * The calendar rows a reader should see (-325). The same meeting often sits in two connected
+ * accounts (an invitation to both, or one calendar shared into the other); it counts once. Rows of
+ * calendars the person hid are left out when `hidden` is given. The client does the same in
+ * _calShownRows (app-5-life.js).
+ */
+export function calShownRows(grid: any[], hidden?: unknown): any[] {
+  const hide = new Set(Array.isArray(hidden) ? hidden.map(String) : []);
+  const seen = new Map<string, string>();
+  return (Array.isArray(grid) ? grid : []).filter((e) => {
+    const ext = e && (e.source === "microsoft" || (e.source === "google" && e.acct));
+    if (!ext || e._pendingDelete) return !!e;
+    const key = String(e.calKey || e.acct || e.source);
+    if (hide.has(key)) return false;
+    const same = [String(e.title || "").trim().toLowerCase(), e.dateStr, e.isAllDay ? "day" : `${e.start}-${e.end}`].join("|");
+    const was = seen.get(same);
+    if (was !== undefined && was !== key) return false;
+    seen.set(same, key);
+    return true;
+  });
+}
+
 /** Every grid event between two local dates (inclusive), repeats expanded. */
 export function calOccurrencesBetween(grid: any[], from: string, to: string): CalOccurrence[] {
   const out: CalOccurrence[] = [];

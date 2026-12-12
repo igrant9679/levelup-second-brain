@@ -15,6 +15,7 @@
  * Dates are the owner's local days (prefs.coach.tz), never the server's UTC day.
  */
 
+import { calOccurrencesBetween, calShownRows } from "./calRecur";
 import { dayIn, DEFAULT_TZ } from "./userTime";
 
 export const TASK_STATUSES = ["Not Started", "Pending", "Scheduled", "In Progress", "Done", "Someday"] as const;
@@ -276,13 +277,14 @@ function dueMatch(t: any, due: string, today: string): boolean {
 
 function calendarDays(from: string, to: string, events: any[], grid: any[], tasks: any[]): string[] {
   const out: string[] = [];
+  const shown = calShownRows(grid);
   for (let day = from; day <= to; day = addDays(day, 1)) {
     const items: Array<{ at: string; text: string }> = [];
     for (const e of events) if (e && dayOf(e.start) === day) items.push({ at: String(e.start).slice(11, 16) || "", text: `${clip(e.title || e.subject || "(untitled)", 120)}${e.end ? `–${String(e.end).slice(11, 16)}` : ""}${e.location ? ` · ${clip(e.location, 60)}` : ""}` });
-    for (const e of grid) {
-      if (!e || e._pendingDelete) continue;
-      const on = e.dateStr ? e.dateStr === day : (Number(e.day) === (dowOf(day) + 6) % 7 && /^weekly$/i.test(String(e.repeat || "")));
-      if (on) items.push({ at: e.start || (typeof e.hour === "number" ? `${String(e.hour).padStart(2, "0")}:00` : ""), text: `${clip(e.title || "(untitled)", 120)}${e.end ? `–${e.end}` : ""}` });
+    // Repeating events are expanded and a meeting held in two connected accounts shows once (-325).
+    for (const o of calOccurrencesBetween(shown, day, day)) {
+      const e = o.row, allDay = !!(e.isAllDay || e.allDay);
+      items.push({ at: allDay ? "" : o.start, text: `${allDay ? "all day: " : ""}${clip(o.title || "(untitled)", 120)}${!allDay && o.end ? `–${o.end}` : ""}${e.calName ? ` · ${clip(e.calName, 60)}` : ""}` });
     }
     for (const t of tasks) if (topLevel(t) && isOpen(t) && t.startTime && (dayOf(t.startDate) === day || (!dayOf(t.startDate) && dayOf(t.due) === day))) items.push({ at: t.startTime, text: `task #${t.id} ${clip(t.title, 100)}` });
     items.sort((a, b) => (a.at || "99").localeCompare(b.at || "99"));

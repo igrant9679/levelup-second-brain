@@ -261,7 +261,8 @@ async function resolveSenderCandidates(wsId: number | null): Promise<Array<{
     if (db) {
       const tokens = await db.select().from(oauthTokens).where(inArray(oauthTokens.userId, Array.from(owners)));
       for (const t of tokens) {
-        if ((t.provider === "google" || t.provider === "microsoft") && t.email && t.refreshToken) {
+        // A Gmail connected for mail and calendar (-325) has no SMTP permission, and a person's own inbox is not a system sender.
+        if (((t.provider === "google" && /mail\.google\.com/.test(t.scope ?? "")) || t.provider === "microsoft") && t.email && t.refreshToken) {
           push(t.provider, t.userId);
         }
       }

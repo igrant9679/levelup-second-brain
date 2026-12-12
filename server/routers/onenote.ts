@@ -20,7 +20,7 @@ import * as db from "../db";
 import { getDb } from "../db";
 import { onenoteImportJobs } from "../../drizzle/schema";
 import { signOAuthState } from "../_core/oauthState";
-import { exchangeMsRefreshToken } from "../_core/msToken";
+import { accountCan, getValidAccessToken, resolveApp } from "../_core/connectedAccounts";
 
 // ─── Microsoft Graph helpers ──────────────────────────────────────────────────
 
@@ -46,13 +46,13 @@ export type MsAccountSlot = (typeof MS_ACCOUNT_SLOTS)[number];
 const EXTRA_SLOT_SCOPES = ["offline_access", "User.Read", "Notes.Read"].join(" ");
 const slotSchema = z.enum(MS_ACCOUNT_SLOTS).default("microsoft");
 
-export function getOnenoteAuthUrl(origin: string, state: string, slot: MsAccountSlot = "microsoft", clientId?: string, tenantId?: string | null): string {
+export function getOnenoteAuthUrl(origin: string, state: string, slot: MsAccountSlot = "microsoft", clientId?: string, tenantId?: string | null, full = slot === "microsoft"): string {
   const cid = clientId || process.env.MICROSOFT_CLIENT_ID || process.env.MS_CLIENT_ID || "";
   const params = new URLSearchParams({
     client_id: cid,
     response_type: "code",
     redirect_uri: `${origin}/api/oauth/microsoft/callback`,
-    scope: slot === "microsoft" ? ONENOTE_SCOPES : EXTRA_SLOT_SCOPES,
+    scope: full ? ONENOTE_SCOPES : EXTRA_SLOT_SCOPES,
     response_mode: "query",
     state,
     // Extra accounts: always show the account picker so the user can pick a
@@ -66,38 +66,8 @@ export function getOnenoteAuthUrl(origin: string, state: string, slot: MsAccount
   return `https://login.microsoftonline.com/${tenant}/oauth2/v2.0/authorize?${params}`;
 }
 
-async function refreshMsToken(token: { refreshToken: string | null; userId: number; scope?: string | null }, slot: MsAccountSlot): Promise<string | null> {
-  if (!token.refreshToken) return null;
-  // Same app registration + tenant the connect flow used (the user's saved
-  // Microsoft credential, else the env app; tenant → user's, else
-  // MS_TENANT_ID). The exchange is the shared one (audit F72) — it used to
-  // hardcode /common and the env app only, which fails for single-tenant or
-  // per-user registrations.
-  const userCred = await db.getUserOauthCredential(token.userId, "microsoft");
-  // (the callback that redeemed the code — oauth-callbacks.ts — resolves the
-  // client the same way: saved credential, else MS_CLIENT_ID).
-  const clientId = (userCred?.clientId || process.env.MS_CLIENT_ID || process.env.MICROSOFT_CLIENT_ID) ?? "";
-  const clientSecret = (userCred?.clientSecret || process.env.MS_CLIENT_SECRET || process.env.MICROSOFT_CLIENT_SECRET) ?? "";
-  const data = await exchangeMsRefreshToken({ refreshToken: token.refreshToken, clientId, clientSecret, tenantId: userCred?.tenantId });
-  if (!data) return null;
-  await db.upsertOAuthToken({
-    userId: token.userId,
-    provider: slot,
-    accessToken: data.access_token,
-    refreshToken: data.refresh_token ?? token.refreshToken,
-    expiresAt: new Date(Date.now() + data.expires_in * 1000),
-  });
-  return data.access_token;
-}
-
-async function getValidMsToken(userId: number, slot: MsAccountSlot = "microsoft"): Promise<string | null> {
-  const token = await db.getOAuthToken(userId, slot);
-  if (!token) return null;
-  if (token.expiresAt.getTime() - Date.now() < 5 * 60 * 1000) {
-    return refreshMsToken(token, slot);
-  }
-  return token.accessToken;
-}
+// Tokens, app registration and tenant come from the one shared place (-325).
+const getValidMsToken = (userId: number, slot: MsAccountSlot = "microsoft") => getValidAccessToken(userId, slot);
 
 async function graphGet<T>(accessToken: string, path: string): Promise<T> {
   const resp = await fetch(`https://graph.microsoft.com/v1.0${path}`, {
@@ -363,11 +333,15 @@ export const onenoteRouter = router({
       const slot = input.slot ?? "microsoft";
       // Mirror the main flow's credential + tenant resolution so both connect
       // paths land on the same Azure app registration and token endpoint.
-      const userCred = await db.getUserOauthCredential(ctx.user.id, "microsoft");
-      const clientId = (userCred?.clientId || process.env.MICROSOFT_CLIENT_ID || process.env.MS_CLIENT_ID) ?? "";
-      const tenantId = userCred?.tenantId || process.env.MS_TENANT_ID || null;
+      const app = await resolveApp(ctx.user.id, slot);
+      const prev = await db.getOAuthToken(ctx.user.id, slot);
+      const clientId = app?.clientId ?? "";
+      const tenantId = prev?.tenantId || app?.tenantId || null;
       const state = signOAuthState({ userId: ctx.user.id, origin: input.origin, slot, tenantId });
-      return { url: getOnenoteAuthUrl(input.origin, state, slot, clientId, tenantId) };
+      // An extra account already used for mail and calendar (-325) asks for everything again:
+      // a OneNote-only token would replace it.
+      const full = slot === "microsoft" || (!!prev && accountCan(slot, prev.scope).calendar);
+      return { url: getOnenoteAuthUrl(input.origin, state, slot, clientId, tenantId, full) };
     }),
 
   /** All Microsoft account slots + their connection state, for the panel. */

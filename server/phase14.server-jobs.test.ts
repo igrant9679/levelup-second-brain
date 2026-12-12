@@ -73,9 +73,10 @@ describe("Microsoft token refresh (F72)", () => {
     const fs = await import("fs");
     const src = fs.readFileSync(require("path").join(__dirname, "routers/onenote.ts"), "utf8");
     expect(src).not.toContain("login.microsoftonline.com/common/oauth2/v2.0/token");
-    expect(src).toContain("exchangeMsRefreshToken");
+    expect(src).toContain("getValidAccessToken"); // -325: one shared renewal, _core/connectedAccounts.ts
     const sync = fs.readFileSync(require("path").join(__dirname, "routers/oauth-sync.ts"), "utf8");
-    expect(sync).toContain("exchangeMsRefreshToken");
+    expect(sync).not.toContain("common/oauth2/v2.0/token");
+    expect(fs.readFileSync(require("path").join(__dirname, "_core/connectedAccounts.ts"), "utf8")).toContain("exchangeMsRefreshToken");
   });
 });
 

@@ -519,6 +519,26 @@ describe("two workspaces stay apart (real MySQL)", () => {
     expect(ser(await bo.activityFeed.getTeamFeed({ limit: 200 }))).not.toContain("ALPHA-SECRET");
   });
 
+  it("connected accounts (-325): each slot is its own row, a renewal keeps the address, and they are the member's alone", async () => {
+    const dbm = await import("./db");
+    const uid = P.aOwner.id, base = { userId: uid, provider: "microsoft2", accessToken: "t1", refreshToken: "r1", expiresAt: new Date(Date.now() + 3600_000) };
+    await dbm.upsertOAuthToken({ ...base, email: "second-ALPHA-SECRET@mail.test", displayName: "Second", scope: "Calendars.ReadWrite Mail.ReadWrite", tenantId: "organizations" });
+    await dbm.upsertOAuthToken({ ...base, accessToken: "t2", refreshToken: "r2" }); // what a renewal sends
+    expect(await dbm.getOAuthToken(uid, "microsoft2")).toMatchObject({ accessToken: "t2", refreshToken: "r2", email: "second-ALPHA-SECRET@mail.test", displayName: "Second", scope: "Calendars.ReadWrite Mail.ReadWrite", tenantId: "organizations" });
+    const ao = (await callerFor(P.aOwner)).caller, bo = (await callerFor(P.bOwner)).caller;
+    const mine = await ao.oauthSync.accounts();
+    expect(mine.accounts.map((x: any) => x.slot)).toContain("microsoft2");
+    expect(ser(mine)).not.toMatch(/"t2"|"r2"/);
+    expect(ser(await bo.oauthSync.accounts())).not.toContain("ALPHA-SECRET");
+    // the copies of one account's events go when it is disconnected; another account's and another person's stay
+    const ev = (userId: number, provider: string) => dbm.upsertCalendarEvent({ userId, provider, eventId: "e-" + provider, title: "ALPHA-SECRET event", start: new Date(), end: new Date(), location: null, description: null, organizer: null, isAllDay: 0, status: "busy" } as any);
+    await ev(uid, "microsoft2"); await ev(uid, "google"); await ev(P.aMember?.id ?? P.bOwner.id, "microsoft2");
+    await ao.oauthSync.disconnect({ provider: "microsoft2" });
+    expect(await dbm.getOAuthToken(uid, "microsoft2")).toBeUndefined();
+    expect((await q("SELECT userId, provider FROM calendar_events WHERE eventId IN ('e-microsoft2','e-google') ORDER BY provider")).map((r: any) => r.provider)).toEqual(["google", "microsoft2"]);
+    await conn.query("DELETE FROM calendar_events WHERE eventId IN ('e-microsoft2','e-google')");
+  });
+
   it("platform tools are the operator's: another company's owner is refused; the operator's views carry no content", async () => {
     const bo = (await callerFor(P.bOwner)).caller;
     await expect(bo.ops.errors({})).rejects.toMatchObject({ code: "FORBIDDEN" });

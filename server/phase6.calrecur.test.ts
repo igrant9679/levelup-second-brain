@@ -27,10 +27,10 @@ function line(src: string, prefix: string): string {
 }
 const CLIENT = [
   grabFrom(CORE, "_pd"), grabFrom(CORE, "_ymd"),
-  line(LIFE, "const _CAL_FREQS="), line(LIFE, "const _calLastMemo="), line(LIFE, "const _CAL_DOW="), line(LIFE, "const _CAL_EV_FIELDS="),
+  line(LIFE, "const _CAL_FREQS="), line(LIFE, "const _calLastMemo="), line(LIFE, "const _CAL_DOW="), line(LIFE, "const _CAL_EV_FIELDS="), line(LIFE, "const _calIsAllDay="),
   ...["_calDn", "_calYmdOf", "_calRule", "_calRuleHits", "_calRuleLast", "_calNaturalOn", "_calCountBefore", "_calOccurrence",
     "_calSeriesOn", "_calLocalOn", "_calLocalEventsOn", "_calLocalBetween", "_calResolve", "_calRuleText",
-    "_calMigrateRecurrence", "_calApplyEdit", "_calApplyDelete"].map((n) => grabFrom(LIFE, n)),
+    "_calMigrateRecurrence", "_calApplyEdit", "_calApplyDelete", "_calShownRows", "_calIsExt", "_calSrcPrefs", "_calKey", "_calAcct", "_calProv"].map((n) => grabFrom(LIFE, n)),
 ].join("\n");
 
 function device(rows: any[]) {

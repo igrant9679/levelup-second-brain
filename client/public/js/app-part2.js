@@ -448,12 +448,13 @@ function renderSettingsHTML(){
   </div>
   </div>
   <!-- Accounts --><div id="sp-4" class="sp" style="display:none"><h3 style="font-size:14px;font-weight:600;margin-bottom:8px">Connected Accounts</h3>
-  <p style="font-size:11px;color:var(--t3);margin-bottom:12px">Connect your Microsoft 365 account to enable two-way Calendar, Mail, and Contacts sync. Tokens are stored securely on the server — never in your browser.</p>
+  <p style="font-size:11px;color:var(--t3);margin-bottom:12px">Connect your mail and calendar accounts. Sign-ins are stored securely on the server — never in your browser.</p>
+  <div id="lu-mail-accts"></div>
   <div id="oauth-ms-card" style="background:var(--s2);border-radius:8px;padding:12px;margin-bottom:10px">
     <div class="lr" style="margin-bottom:8px">
       <div style="display:flex;align-items:center;gap:8px">
         <div style="width:32px;height:32px;background:#0078d4;border-radius:6px;display:flex;align-items:center;justify-content:center;font-size:12px;font-weight:700;color:#fff">M</div>
-        <div><div style="font-size:12px;font-weight:600">Microsoft 365</div><div style="font-size:11px;color:var(--t3)">Outlook · Calendar · Contacts</div></div>
+        <div><div style="font-size:12px;font-weight:600">Microsoft 365, first account</div><div style="font-size:11px;color:var(--t3)">Details and setup · Outlook · Calendar · Contacts</div></div>
       </div>
       <div id="oauth-ms-badge" style="font-size:11px;padding:2px 8px;border-radius:10px;background:var(--s3);color:var(--t3)">Not connected</div>
     </div>
@@ -702,7 +703,7 @@ function renderSettingsHTML(){
   <!-- Calendar Integration -->
   <div style="padding:12px;background:var(--s2);border-radius:8px;border:1px solid var(--brd);margin-bottom:12px">
     <div style="font-size:12px;font-weight:600;margin-bottom:4px">📅 Calendar Integrations</div>
-    <p style="font-size:11px;color:var(--t3);margin-bottom:8px">Calendar sync is managed via your Connected Accounts (Settings → Accounts). Once connected, use the ☁ Sync O365 button in the Calendar view to pull events.</p>
+    <p style="font-size:11px;color:var(--t3);margin-bottom:8px">Calendar sync is managed via your Connected Accounts (Settings → Accounts). Once connected, use the ☁ Sync button in the Calendar view to pull events.</p>
     <div style="display:flex;gap:8px">
       <button class="btn btn-s" style="font-size:11px" onclick="nav('settings');setTimeout(()=>{document.querySelectorAll('.sp').forEach(x=>x.style.display='none');document.getElementById('sp-4').style.display='';document.querySelectorAll('.si').forEach((x,i)=>{x.classList.toggle('on',i===4)});loadOAuthStatus()},50)">→ Go to Accounts</button>
       <button class="btn btn-s" style="font-size:11px" onclick="nav('mail')">→ Open Calendar</button>
@@ -5065,6 +5066,10 @@ function doLoginSuccess(member){
           },600);
         },300);
       },500);
+    }else if(_prov==='account'){
+      // An extra Microsoft account or a Google one (-325).
+      toast({type:'success',title:'✓ Account connected',msg:'Bringing in its calendar…',duration:4000});
+      setTimeout(()=>{openAccountsSettings();setTimeout(()=>{_calSyncAll().then(()=>{if(typeof renderMailAccounts==='function')renderMailAccounts();});},900);},500);
     }else{
       const _provLabel=_prov==='microsoft'?'Microsoft 365':'Google Workspace';
       toast('\u2713 '+_provLabel+' connected \u2014 running connection test\u2026');
@@ -5088,7 +5093,10 @@ function doLoginSuccess(member){
     const _detail=window._pendingOAuthErrorDetail;
     window._pendingOAuthError=null;
     window._pendingOAuthErrorDetail=null;
-    const _msg=(_err==='microsoft_token'||_err==='nifty_token'||_err==='nifty_server'||_err==='nifty_db')&&_detail
+    const _msg=_err==='google_scopes'?'⚠️ Google connected without calendar or mail access. Connect again and leave those boxes ticked.'
+      :_err==='google_denied'||_err==='microsoft_denied'?'Sign-in cancelled. Nothing was connected.'
+      :(_err==='google_token'&&_detail)?'⚠️ Google error: '+_detail
+      :(_err==='microsoft_token'||_err==='nifty_token'||_err==='nifty_server'||_err==='nifty_db')&&_detail
       ?`⚠️ ${_err.startsWith('nifty')?'Nifty':'Microsoft'} error: ${_detail}`
       :'⚠️ OAuth error: '+_err.replace(/_/g,' ');
     toast(_msg,'error',20000);
@@ -9193,6 +9201,7 @@ function _updateOAuthCard(provider,status){
 }
 
 async function loadOAuthStatus(){
+  renderMailAccounts();
   try{
     const status=await _trpc('oauthSync.status',undefined,'query');
     if(status){
@@ -9528,14 +9537,10 @@ async function syncAllProviders(){
   try{
     const status=await _trpc('oauthSync.status',undefined,'query');
     if(status?.microsoft?.connected){
-      promises.push(syncOAuthCalendar('microsoft').catch(()=>{}));
       promises.push(syncOAuthMail('microsoft').catch(()=>{}));
       promises.push(syncOAuthContacts('microsoft').catch(()=>{}));
     }
-    if(status?.google?.connected){
-      promises.push(syncOAuthCalendar('google').catch(()=>{}));
-      // Google mail sync removed — only Office 365 is supported for mail
-    }
+    for(const acc of await _calAccounts(true))promises.push(syncOAuthCalendar(acc.slot,{silent:true}));
     await Promise.all(promises);
     toast('✓ Sync complete');
     loadSyncPanel();
@@ -10410,22 +10415,118 @@ async function connectOAuth(provider){
 
 async function disconnectOAuth(provider){
   // Show confirmation modal instead of native confirm()
-  const providerLabel=provider==='microsoft'?'Microsoft 365':'Google Workspace';
+  const acc=((_mailAccts&&_mailAccts.accounts)||[]).find(x=>x.slot===provider);
+  const providerLabel=(acc&&acc.email)||(provider.startsWith('google')?'Google':'Microsoft 365');
   const confirmed=await showConfirmModal(
-    'Disconnect '+providerLabel+'?',
-    'Your synced calendar, mail, and contacts data will stop updating. You can reconnect at any time from Settings → Accounts.',
+    'Disconnect '+esc(providerLabel)+'?',
+    'LevelUp removes its copies of this account\'s calendar events. Nothing changes in the account itself. You can connect it again at any time.',
     'Disconnect',
     'Cancel'
   );
   if(!confirmed)return;
   try{
     await _trpc('oauthSync.disconnect',{provider},'mutation');
-    _updateOAuthCard(provider,{connected:false});
+    _calForgetAccount(provider);
+    if(provider==='microsoft'||provider==='google')_updateOAuthCard(provider,{connected:false});
     toast('✓ '+providerLabel+' disconnected');
+    renderMailAccounts();
   }catch(e){
     toast('⚠️ '+e.message);
   }
 }
+// Take a disconnected account's events off the calendar (its own calendar is untouched).
+function _calForgetAccount(slot){
+  const q=_calPushQ();
+  for(let i=_calEvents.length-1;i>=0;i--){const x=_calEvents[i];if(_calIsExt(x)&&_calAcct(x)===slot){delete q[String(x.id)];_calEvents.splice(i,1);}}
+  _calSetPushQ(q);
+  _calAcctsCache=(_calAcctsCache||[]).filter(x=>x.slot!==slot);
+  delete _calAcctErr[slot];
+  try{localStorage.removeItem('lu_cal_pull_'+slot);}catch(_){}
+  const p=_calSrcPrefs(),of=k=>k===slot||k.startsWith(slot+'|');
+  D.prefs=D.prefs||{};D.prefs.calSources={colors:Object.fromEntries(Object.entries(p.colors).filter(([k])=>!of(k))),hidden:p.hidden.filter(k=>!of(k))};
+  save('prefs');_calPersist();
+}
+
+// ── Settings → Accounts: every mail and calendar account (build -325) ───────
+let _mailAccts=null,_mailAcctForm='';
+function openAccountsSettings(){
+  nav('settings');
+  setTimeout(()=>{
+    const b=Array.from(document.querySelectorAll('.si')).find(x=>x.textContent.trim()==='Accounts');if(b)b.click();
+    setTimeout(()=>{const c=document.getElementById('lu-mail-accts');if(c)c.scrollIntoView({behavior:'smooth',block:'start'});},300);
+  },300);
+}
+async function renderMailAccounts(){
+  const box=document.getElementById('lu-mail-accts');if(!box)return;
+  try{_mailAccts=await _trpc('oauthSync.accounts',undefined,'query');}
+  catch(e){box.innerHTML='<div style="font-size:12px;color:var(--t2)">Could not load your accounts: '+esc(e.message||'no answer')+'</div>';return;}
+  if(!_mailAccts||!Array.isArray(_mailAccts.accounts)){box.innerHTML='';return;}
+  _calAcctsCache=_mailAccts.accounts.filter(x=>x.can&&x.can.calendar);
+  _mailAcctsDraw();
+}
+function _mailAcctsDraw(){
+  const box=document.getElementById('lu-mail-accts'),m=_mailAccts;if(!box||!m)return;
+  const btn=(label,fn,args,cls)=>'<button type="button" class="btn '+(cls||'btn-s')+'" style="font-size:11px;padding:4px 10px"'+_act(fn,args)+'>'+label+'</button>';
+  const rows=m.accounts.map(a=>{
+    const g=a.family==='google',err=_calAcctErr[a.slot],ok=a.can.calendar&&a.can.mail;
+    const uses=[a.can.calendar?'Calendar':'',a.can.mail?'Mail':'',a.can.notes?'OneNote':''].filter(Boolean).join(' · ')||'No access given';
+    return '<div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;padding:10px 0;border-top:1px solid var(--bd1)">'+
+      '<div aria-hidden="true" style="width:30px;height:30px;border-radius:6px;display:flex;align-items:center;justify-content:center;font-size:13px;font-weight:700;color:#fff;background:'+(g?'#b3261e':'#0067b8')+'">'+(g?'G':'M')+'</div>'+
+      '<div style="flex:1;min-width:170px"><div style="font-size:12px;font-weight:600;overflow-wrap:anywhere">'+esc(a.email||a.displayName||(g?'Google':'Microsoft 365'))+'</div>'+
+      '<div style="font-size:11px;color:var(--t2)">'+(g?'Google':'Microsoft 365')+' · '+esc(uses)+(a.lastSyncedAt?' · synced '+esc(_pd(a.lastSyncedAt).toLocaleString([],{month:'short',day:'numeric',hour:'numeric',minute:'2-digit'})):'')+'</div>'+
+      (err?'<div style="font-size:11px;color:var(--t1)">⚠ '+esc(err.msg)+'</div>':!ok?'<div style="font-size:11px;color:var(--t1)">⚠ Connect it again to allow '+(a.can.calendar?'mail':a.can.mail?'calendar':'mail and calendar')+'.</div>':'')+'</div>'+
+      '<div style="display:flex;gap:6px;flex-wrap:wrap">'+(a.can.calendar?btn('📅 Sync','_mailAcctSync',[a.slot]):'')+btn('🔗 Reconnect','connectMailAccount',[a.slot],err||!ok?'btn-p':'btn-s')+btn('✕ Disconnect','disconnectOAuth',[a.slot],'btn-d')+'</div></div>';
+  }).join('');
+  const f=m.free,add=(f.google?btn('＋ Google account','_mailAcctAdd',['google']):'')+(f.microsoft?btn('＋ Microsoft account','_mailAcctAdd',['microsoft']):'');
+  box.innerHTML='<div style="background:var(--s2);border-radius:8px;padding:12px;margin-bottom:10px"><div style="font-size:13px;font-weight:600">Mail and calendar accounts</div>'+
+    '<p style="font-size:11px;color:var(--t2);margin:2px 0 8px">Connect up to three Microsoft 365 accounts and two Google accounts. Their calendars appear together on the Calendar page, each in its own color. Only you see them.</p>'+
+    (rows||'<div style="font-size:12px;color:var(--t2);padding:8px 0;border-top:1px solid var(--bd1)">No account connected yet.</div>')+
+    '<div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:8px">'+add+'</div><div id="lu-mail-acct-form">'+_mailAcctFormHtml()+'</div></div>';
+}
+function _mailAcctFormHtml(){
+  const m=_mailAccts,k=_mailAcctForm;if(!m||!k)return '';
+  const inp=(id,label,type,ph)=>'<label for="'+id+'" style="font-size:11px;color:var(--t2);display:block;margin-top:6px">'+label+'</label><input id="'+id+'" class="inp" type="'+type+'" autocomplete="off" placeholder="'+ph+'" style="width:100%;font-size:12px">';
+  const wrap=h=>'<div style="border:1px solid var(--bd1);border-radius:8px;padding:10px 12px;margin-top:10px;font-size:12px">'+h+'</div>';
+  const cancel='<button type="button" class="btn btn-s"'+_act('_mailAcctAdd',[''])+'>Cancel</button>';
+  if(k==='google'){
+    return wrap('<b>Set up Google sign-in</b><p style="font-size:11px;color:var(--t2);margin:4px 0">Google sign-in isn\'t set up for LevelUp yet. In Google Cloud: turn on the Gmail API and the Google Calendar API, create an OAuth client of type Web application, and add this redirect address: <code style="user-select:all;overflow-wrap:anywhere">'+esc(location.origin+'/api/oauth/google/callback')+'</code></p>'+
+      inp('ma-id','Client ID','text','…apps.googleusercontent.com')+inp('ma-secret','Client secret','password','')+
+      '<div style="display:flex;gap:6px;margin-top:10px"><button type="button" class="btn btn-p"'+_act('_mailAcctSaveApp',['google'])+'>Save and connect</button>'+cancel+'</div>');
+  }
+  const slot=m.free.microsoft;if(!slot)return '';
+  if(slot==='microsoft')return wrap('<b>Connect Microsoft 365</b><p style="font-size:11px;color:var(--t2);margin:4px 0">This becomes your first Microsoft account. It is also used for contacts and Mail.</p><div style="display:flex;gap:6px;margin-top:8px"><button type="button" class="btn btn-p"'+_act('connectMailAccount',['microsoft'])+'>Continue to Microsoft</button>'+cancel+'</div>');
+  return wrap('<b>Connect another Microsoft account</b>'+
+    '<label style="display:flex;gap:6px;align-items:flex-start;margin-top:8px"><input type="checkbox" id="ma-other"> <span>It belongs to a different organization than my first account</span></label>'+
+    '<p style="font-size:11px;color:var(--t2);margin:6px 0 0">That organization\'s administrator may have to approve LevelUp before the sign-in works.</p>'+
+    '<details style="margin-top:8px"><summary style="cursor:pointer;font-size:11px;color:var(--t2)">This account needs its own app registration'+(m.ownApp&&m.ownApp[slot]?' (saved)':'')+'</summary>'+
+    '<p style="font-size:11px;color:var(--t2);margin:4px 0">Only if Microsoft says the app isn\'t available to that organization. Redirect address: <code style="user-select:all;overflow-wrap:anywhere">'+esc(location.origin+'/api/oauth/microsoft/callback')+'</code></p>'+
+    inp('ma-id','Application (client) ID','text','')+inp('ma-secret','Client secret (value)','password','')+inp('ma-tenant','Directory (tenant) ID','text','')+
+    '<button type="button" class="btn btn-s" style="margin-top:8px"'+_act('_mailAcctSaveApp',[slot])+'>Save and connect</button></details>'+
+    '<div style="display:flex;gap:6px;margin-top:10px"><button type="button" class="btn btn-p"'+_act('connectMailAccount',[slot])+'>Continue to Microsoft</button>'+cancel+'</div>');
+}
+function _mailAcctAdd(kind){
+  if(kind==='google'&&_mailAccts&&_mailAccts.ready.google){connectMailAccount(_mailAccts.free.google);return;}
+  _mailAcctForm=kind;_mailAcctsDraw();
+  const el=document.querySelector('#lu-mail-acct-form input,#lu-mail-acct-form button');if(el)el.focus();
+}
+async function connectMailAccount(slot){
+  try{
+    const other=document.getElementById('ma-other');
+    const r=await _trpc('oauthSync.connectUrl',{slot,origin:location.origin,otherOrg:!!(other&&other.checked)},'mutation');
+    if(r&&r.url)location.href=r.url;
+  }catch(e){toast({type:'warn',title:'Could not start the sign-in',msg:e.message,duration:6000});}
+}
+async function _mailAcctSaveApp(slot){
+  const v=id=>{const el=document.getElementById(id);return el?el.value.trim():'';};
+  const clientId=v('ma-id'),clientSecret=v('ma-secret'),tenantId=v('ma-tenant');
+  if(!clientId||!clientSecret){toast('⚠ Enter the client ID and the secret');return;}
+  try{await _trpc('oauthSync.saveCredentials',Object.assign({provider:slot,clientId,clientSecret},tenantId?{tenantId}:{}),'mutation');}
+  catch(e){toast('⚠️ '+e.message);return;}
+  const el=document.getElementById('ma-secret');if(el)el.value='';
+  connectMailAccount(slot==='google'&&_mailAccts&&_mailAccts.free.google||slot);
+}
+async function _mailAcctSync(slot){await syncOAuthCalendar(slot);renderMailAccounts();}
+
 /** Generic confirmation modal. Returns a Promise<boolean>. */
 function showConfirmModal(title,message,confirmLabel='Confirm',cancelLabel='Cancel'){
   return new Promise(resolve=>{
@@ -10454,9 +10555,9 @@ function showConfirmModal(title,message,confirmLabel='Confirm',cancelLabel='Canc
 async function syncCalendarO365(btn){
   if(btn){btn.disabled=true;btn.textContent='⏳ Syncing...';}
   try{
-    await syncOAuthCalendar('microsoft');
+    await _calSyncAll();
   }finally{
-    if(btn){btn.disabled=false;btn.textContent='☁ Sync O365';}
+    if(btn){btn.disabled=false;btn.textContent='☁ Sync';}
   }
 }
 
@@ -10472,7 +10573,10 @@ async function syncCalendarO365(btn){
 // can be created in Outlook too ("Also add to my Outlook calendar").
 // The pull runs by itself: after sign-in, when the tab comes back, and every
 // 20 minutes while it is open (at most every 15), for 7 days back → 120 ahead.
-function _calMsId(extId){return 'ms:'+_luHash(String(extId||''));}
+// -325: several accounts. Each is a slot ('microsoft', 'microsoft2', 'google'…); a row's id starts
+// with its slot so the same event in two accounts is two rows (shown once: _calShownRows). The first
+// Microsoft account keeps its old 'ms:' ids.
+function _calExtId(slot,extId){return (slot==='microsoft'?'ms':slot)+':'+_luHash(String(extId||''));}
 function _calPushQ(){try{const q=JSON.parse(localStorage.getItem('lu_cal_pushq')||'{}');return q&&typeof q==='object'?q:{};}catch(_){return {};}}
 function _calSetPushQ(q){try{if(Object.keys(q).length)localStorage.setItem('lu_cal_pushq',JSON.stringify(q));else localStorage.removeItem('lu_cal_pushq');}catch(_){}}
 // Queue entries are 'op#stamp' (-257): a change queued while the same row is
@@ -10492,9 +10596,6 @@ function _calQueuePush(row,op){
   _calPersist();
   setTimeout(()=>{_calPushPending();},0);
 }
-// Is this an Outlook row LevelUp may change?
-function _calIsOutlook(row){return !!(row&&row.source==='microsoft');}
-function _calOutlookEditable(row){return _calIsOutlook(row)&&row.editable===true;}
 // Re-key a row (and the meeting notes linked to it).
 function _calRekey(row,newId){
   const old=String(row.id);if(old===String(newId))return;
@@ -10503,14 +10604,16 @@ function _calRekey(row,newId){
   let n=0;(D.notes||[]).forEach(nt=>{(Array.isArray(nt.meetings)?nt.meetings:[]).forEach(m=>{if(m&&String(m.id)===old){m.id=newId;n++;}});});
   if(n)save('notes');
 }
-// Local wall-clock times for Graph ('YYYY-MM-DDTHH:MM:00' in the browser's zone).
+// Local wall-clock times for the calendar server ('YYYY-MM-DDTHH:MM:00' in the browser's zone).
 function _calOutlookPayload(row){
   const ds=row.dateStr;
   const next=_calYmdOf(_calDn(ds)+1);
   const hm=m=>String(Math.floor(m/60)).padStart(2,'0')+':'+String(m%60).padStart(2,'0');
   const ev={title:String(row.title||'(No title)').slice(0,255),location:row.location||'',body:row.desc||row.description||''};
-  if(_calIsAllDay(row)){ev.start=ds+'T00:00:00';ev.end=next+'T00:00:00';ev.isAllDay=true;}
-  else{const {s,e}=_calEvMins(row);ev.start=ds+'T'+hm(s)+':00';ev.end=e>=1440?next+'T00:00:00':ds+'T'+hm(e)+':00';ev.isAllDay=false;}
+  // spanDays / spanMins = the real length of an event that runs past its first day (-325): the grid
+  // can't show it, and sending the grid's end would cut a week's holiday down to one day.
+  if(_calIsAllDay(row)){ev.start=ds+'T00:00:00';ev.end=(row.spanDays>1?_calYmdOf(_calDn(ds)+row.spanDays):next)+'T00:00:00';ev.isAllDay=true;}
+  else{const {s,e}=_calEvMins(row),end=row.spanMins>0?s+row.spanMins:e;ev.start=ds+'T'+hm(s)+':00';ev.end=_calYmdOf(_calDn(ds)+Math.floor(end/1440))+'T'+hm(end%1440)+':00';ev.isAllDay=false;}
   const r=_calRule(row);
   if(r){const rec={freq:r.freq,interval:r.interval,startDate:row.dateStr};if(r.freq==='weekly'&&r.byDay.length)rec.byDay=r.byDay;if(r.until)rec.until=r.until;else if(r.count)rec.count=r.count;ev.recurrence=rec;}
   return ev;
@@ -10525,31 +10628,33 @@ async function _calPushPending(){
   // made while a request was out used to be wiped by a stale copy of the queue.
   const done=(k,sent)=>{const live=_calPushQ();if(live[k]===sent){delete live[k];_calSetPushQ(live);}};
   const tz=(Intl.DateTimeFormat().resolvedOptions().timeZone)||'UTC';
-  let ok=0,pulled=false;const fails=[];
+  let ok=0;const fails=[],pulled=new Set(),down=new Set(),provs=new Set();
   try{
     for(const k of ids){
       const sent=q[k],op=_calQOp(sent);
       const row=(_calEvents||[]).find(r=>r&&String(r.id)===k);
       if(!row){done(k,sent);continue;}
+      const slot=_calAcct(row)||'microsoft';
+      if(down.has(slot))continue; // that account can't be reached just now; the others still go
       try{
-        const res=await _trpc('oauthSync.calendarWrite',{provider:'microsoft',op,extId:op==='create'?undefined:row.extId,timeZone:tz,event:op==='delete'?undefined:_calOutlookPayload(row)},'mutation');
+        const res=await _trpc('oauthSync.calendarWrite',{provider:slot,op,extId:op==='create'?undefined:row.extId,timeZone:tz,event:op==='delete'?undefined:_calOutlookPayload(row)},'mutation');
         if(res&&res.ok){
-          done(k,sent);ok++;
+          done(k,sent);ok++;provs.add(_calProv(row));
           if(op==='delete'||res.gone){const i=_calEvents.indexOf(row);if(i>-1)_calEvents.splice(i,1);}
           else if(op==='create'){
-            row.source='microsoft';row.extId=res.id;row.editable=true;if(res.webLink)row.webLink=res.webLink;
-            if(_calRule(row))pulled=true; // Outlook's occurrences replace the local series on the next pull
-            else _calRekey(row,_calMsId(res.id));
+            row.extId=res.id;row.editable=true;if(res.webLink)row.webLink=res.webLink;
+            if(_calRule(row))pulled.add(slot); // the account's occurrences replace the local series on the next pull
+            else _calRekey(row,_calExtId(slot,res.id));
           }
         }else if(res&&res.gone){done(k,sent);const i=_calEvents.indexOf(row);if(i>-1)_calEvents.splice(i,1);}
         else if(res&&res.readOnly){
-          // Outlook says it has attendees: keep Outlook's version (the next pull restores it).
+          // It has other guests: keep the account's version (the next pull restores it).
           done(k,sent);row.editable=false;delete row._pendingDelete;
           fails.push(`"${row.title}": ${res.error}`);
         }else fails.push(`"${row.title}": ${(res&&res.error)||'not saved'}`);
       }catch(e){
         fails.push(`"${row.title}": ${e.message}`);
-        if(/not connected|PRECONDITION/i.test(String(e.message)))break;
+        if(/not connected|PRECONDITION/i.test(String(e.message)))down.add(slot);
       }
     }
   }finally{
@@ -10557,53 +10662,80 @@ async function _calPushPending(){
     _calPersist();
     if(typeof curScreen!=='undefined'&&curScreen==='calendar'&&typeof renderCal==='function')renderCal();
   }
-  if(ok&&!fails.length)toast('☁ Outlook updated');
+  if(ok&&!fails.length)toast('☁ '+[...provs].join(' and ')+' updated');
   const left=_calPushQ();
-  if(fails.length)toast({type:'warn',title:'Outlook not updated',msg:fails.slice(0,2).join(' · ')+(Object.keys(left).length?' — will retry on the next sync':''),duration:6000});
+  if(fails.length)toast({type:'warn',title:'Calendar not updated',msg:fails.slice(0,2).join(' · ')+(Object.keys(left).length?' — will retry on the next sync':''),duration:6000});
   // anything queued (or re-queued) while this pass was out goes now
   if(Object.keys(left).some(k=>left[k]!==q[k]))setTimeout(()=>{_calPushPending();},0);
-  if(pulled)setTimeout(()=>syncOAuthCalendar('microsoft',{silent:true,force:true}),1500);
+  pulled.forEach(slot=>setTimeout(()=>syncOAuthCalendar(slot,{silent:true}),1500));
   return ok;
 }
-let _calOutlookConnected=null;
-async function _calOutlookReady(){
-  if(_calOutlookConnected!=null)return _calOutlookConnected;
-  try{const st=await _trpc('oauthSync.status',undefined,'query');_calOutlookConnected=!!(st&&st.microsoft&&st.microsoft.connected);}
-  catch(_){return false;}
-  return _calOutlookConnected;
+// The connected accounts whose calendar LevelUp may use (-325); null until asked once.
+let _calAcctsCache=null;
+// Accounts that could not be synced: {slot:{name,msg}}. Shown on the Calendar page and in Settings,
+// because the background sync has no other way to say that one account has stopped.
+let _calAcctErr={};
+async function _calAccounts(force){
+  if(_calAcctsCache&&!force)return _calAcctsCache;
+  try{const r=await _trpc('oauthSync.accounts',undefined,'query');if(r&&Array.isArray(r.accounts))_calAcctsCache=r.accounts.filter(x=>x.can&&x.can.calendar);}
+  catch(_){/* offline: ask again next time */}
+  return _calAcctsCache||[];
 }
 async function _calAutoSync(force){
   if(D.prefs&&D.prefs.calAutoSync===false)return;
   if(typeof document!=='undefined'&&document.visibilityState==='hidden')return;
   if(!localStorage.getItem('lu_session'))return;
-  const last=+(localStorage.getItem('lu_cal_pull_microsoft')||0);
-  if(!force&&Date.now()-last<15*60*1000)return;
-  if(!(await _calOutlookReady()))return;
-  await syncOAuthCalendar('microsoft',{silent:true});
+  for(const acc of await _calAccounts()){
+    const last=+(localStorage.getItem('lu_cal_pull_'+acc.slot)||0);
+    if(!force&&Date.now()-last<15*60*1000)continue;
+    await syncOAuthCalendar(acc.slot,{silent:true});
+  }
+}
+// ☁ Sync: every connected account, with one message at the end.
+async function _calSyncAll(){
+  const list=await _calAccounts(true);
+  if(!list.length){toast({type:'info',title:'No calendar connected',msg:'Settings → Accounts → connect Google or Microsoft 365.',duration:4500});return;}
+  toast('⏳ Syncing '+(list.length===1?'your calendar':list.length+' calendars')+'…');
+  let added=0,updated=0,removed=0;const bad=[];
+  for(const acc of list){
+    const r=await syncOAuthCalendar(acc.slot,{silent:true});
+    if(r&&!r.error){added+=r.added;updated+=r.updated;removed+=r.removed;}else if(r)bad.push((acc.email||acc.slot)+': '+r.error);
+  }
+  if(bad.length)toast({type:'warn',title:bad.length===list.length?'Calendars not synced':'Some calendars not synced',msg:bad.join(' · '),duration:7000});
+  else toast('✓ Calendars up to date: '+added+' new'+(updated?', '+updated+' updated':'')+(removed?', '+removed+' removed':''));
 }
 function toggleCalAutoSync(){
   D.prefs=D.prefs||{};
   D.prefs.calAutoSync=D.prefs.calAutoSync===false;
   save('prefs');
-  toast(D.prefs.calAutoSync===false?'Outlook auto-sync off — use ☁ Sync O365':'☁ Outlook auto-sync on');
+  toast(D.prefs.calAutoSync===false?'Calendar auto-sync off. Use ☁ Sync when you want the latest.':'☁ Calendar auto-sync on');
   if(D.prefs.calAutoSync!==false)_calAutoSync(true);
   if(typeof renderCal==='function'&&curScreen==='calendar')renderCal();
 }
 document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible')setTimeout(()=>{_calAutoSync().then(()=>_calPushPending());},2500);});
 setInterval(()=>{_calAutoSync();},20*60*1000);
 
-async function syncOAuthCalendar(provider,opts){
+// One account at a time, in turn: two pulls at once would both rewrite _calEvents.
+let _calSyncTail=Promise.resolve();
+const _calSyncWaiting=new Set();
+function syncOAuthCalendar(provider,opts){
   opts=opts||{};
-  const silent=!!opts.silent;
-  if(window._calSyncBusy)return;
-  window._calSyncBusy=true;
-  if(!silent)toast('⏳ Syncing '+provider+' calendar...');
+  if(opts.silent&&_calSyncWaiting.has(provider))return _calSyncTail;
+  _calSyncWaiting.add(provider);
+  const run=_calSyncTail.then(()=>{_calSyncWaiting.delete(provider);return _calSyncOne(provider,opts);});
+  _calSyncTail=run.catch(()=>{});
+  return run;
+}
+async function _calSyncOne(provider,opts){
+  const silent=!!opts.silent,family=provider.startsWith('google')?'google':'microsoft';
+  const mine=x=>_calIsExt(x)&&_calAcct(x)===provider;
+  if(!silent)toast('⏳ Syncing calendar…');
   try{
-    if(provider==='microsoft')await _calPushPending();
+    await _calPushPending();
     const from=new Date();from.setHours(0,0,0,0);from.setDate(from.getDate()-7);
     const to=new Date();to.setHours(0,0,0,0);to.setDate(to.getDate()+121);
     const result=await _trpc('oauthSync.syncCalendar',{provider,daysAhead:120,fromISO:from.toISOString(),toISO:to.toISOString()},'mutation');
-    if(provider==='microsoft')_calOutlookConnected=true;
+    delete _calAcctErr[provider];
     try{localStorage.setItem('lu_cal_pull_'+provider,String(Date.now()));}catch(_){}
     const events=result?.events||[];
     // Merge into _calEvents, keyed by the provider's event id (extId). Start/
@@ -10614,16 +10746,17 @@ async function syncOAuthCalendar(provider,opts){
     const seen=new Set(),masters=new Set();
     const q=_calPushQ();
     const hm=d=>String(d.getHours()).padStart(2,'0')+':'+String(d.getMinutes()).padStart(2,'0');
-    // One row per Outlook event, on the shared id (older rows had random ids).
+    const suggest={};
+    // One row per event, on the shared id (older rows had random ids).
     const byExt={};
     for(let i=_calEvents.length-1;i>=0;i--){
       const x=_calEvents[i];
-      if(!x||x.source!==provider||!x.extId||_calRule(x))continue;
+      if(!x||!mine(x)||!x.extId||_calRule(x))continue;
       const k=String(x.extId);
       // A second copy: its meeting-note links move to the shared id first.
-      if(byExt[k]){_calRekey(x,provider==='microsoft'?_calMsId(k):byExt[k].id);_calEvents.splice(i,1);removed++;continue;}
+      if(byExt[k]){_calRekey(x,_calExtId(provider,k));_calEvents.splice(i,1);removed++;continue;}
       byExt[k]=x;
-      if(provider==='microsoft'&&!q[String(x.id)])_calRekey(x,_calMsId(k));
+      if(!q[String(x.id)])_calRekey(x,_calExtId(provider,k));
     }
     events.forEach(ev=>{
       if(!ev||!ev.start)return;
@@ -10634,28 +10767,32 @@ async function syncOAuthCalendar(provider,opts){
       const hour=allDay?8:s.getHours();
       const endHour=allDay?9:Math.max(hour+1,e.getHours()+(e.getMinutes()>0?1:0)+(_ymd(e)!==dateStr?24:0));
       const fields={title:ev.title||'(No title)',dateStr,day:(s.getDay()+6)%7,hour,minute:allDay?0:s.getMinutes(),endHour:Math.min(endHour,24),start:allDay?'':hm(s),end:allDay?'':hm(e),time:allDay?'':hm(s),desc:ev.notes||'',location:ev.location||'',isAllDay:allDay?1:0,
-        editable:ev.editable===true,seriesMasterId:ev.seriesMasterId||null,webLink:ev.webLink||null,meetingUrl:ev.joinUrl||null,attendees:Array.isArray(ev.attendees)?ev.attendees:[],organizer:ev.organizer||''};
+        editable:ev.editable===true,seriesMasterId:ev.seriesMasterId||null,webLink:ev.webLink||null,meetingUrl:ev.joinUrl||null,attendees:Array.isArray(ev.attendees)?ev.attendees:[],organizer:ev.organizer||'',
+        acct:provider,calKey:ev.calKey||provider,calName:ev.calName||'',
+        spanDays:allDay?Math.max(1,_calDn(String(ev.end||ev.start).slice(0,10))-_calDn(dateStr)):0,
+        spanMins:!allDay&&_ymd(new Date(e.getTime()-1))!==dateStr&&e>s?Math.round((e-s)/60000):0};
+      if(ev.calColor)suggest[fields.calKey]=ev.calColor;
       const extId=ev.id?String(ev.id):'';
       if(extId)seen.add(extId);
       if(ev.seriesMasterId)masters.add(String(ev.seriesMasterId));
       let row=extId?byExt[extId]:null;
       // Rows synced before ids were kept: adopt the same-title same-day one.
-      if(!row)row=_calEvents.find(x=>x.source===provider&&!x.extId&&x.title===fields.title&&x.dateStr===dateStr);
+      if(!row)row=_calEvents.find(x=>x&&x.title===fields.title&&x.dateStr===dateStr&&((mine(x)&&!x.extId&&!q[String(x.id)])||(family==='google'&&x.source==='google'&&!x.acct)));
       if(row){
         if(q[String(row.id)])return; // a local change is still going out
         const before=JSON.stringify([row.title,row.dateStr,row.start,row.end,row.location,row.editable]);
         Object.assign(row,fields,{extId:extId||row.extId||''});
         delete row._pendingDelete;
-        if(provider==='microsoft'&&extId)_calRekey(row,_calMsId(extId));
+        if(extId)_calRekey(row,_calExtId(provider,extId));
         if(before!==JSON.stringify([row.title,row.dateStr,row.start,row.end,row.location,row.editable]))updated++;
       }else{
-        const id=provider==='microsoft'&&extId?_calMsId(extId):Date.now()+Math.random();
-        _calEvents.push(Object.assign({id,extId,color:'var(--ach)',source:provider},fields));
+        const id=extId?_calExtId(provider,extId):Date.now()+Math.random();
+        _calEvents.push(Object.assign({id,extId,color:'var(--ach)',source:family},fields));
         added++;
       }
     });
-    // A series created here and sent to Outlook: Outlook's occurrences take over.
-    for(let i=_calEvents.length-1;i>=0;i--){const x=_calEvents[i];if(x&&x.source===provider&&x.extId&&_calRule(x)&&masters.has(String(x.extId))){_calEvents.splice(i,1);}}
+    // A series created here and sent out: the account's occurrences take over.
+    for(let i=_calEvents.length-1;i>=0;i--){const x=_calEvents[i];if(x&&mine(x)&&x.extId&&_calRule(x)&&masters.has(String(x.extId))){_calEvents.splice(i,1);}}
     // Drop rows the provider no longer returns inside the window it covered
     // (cancelled, deleted, or moved out of it) — never one still going out.
     const win=result&&result.window;
@@ -10664,17 +10801,25 @@ async function syncOAuthCalendar(provider,opts){
     if(!result||!result.truncated){
       for(let i=_calEvents.length-1;i>=0;i--){
         const x=_calEvents[i];
-        if(x&&x.source===provider&&x.extId&&!_calRule(x)&&!q[String(x.id)]&&!seen.has(String(x.extId))&&x.dateStr>=winStart&&x.dateStr<=winEnd){_calEvents.splice(i,1);removed++;}
+        if(x&&mine(x)&&x.extId&&!_calRule(x)&&!q[String(x.id)]&&!seen.has(String(x.extId))&&x.dateStr>=winStart&&x.dateStr<=winEnd){_calEvents.splice(i,1);removed++;}
       }
     }
+    _calAssignColors(suggest);
     _calPersist();
     if(typeof curScreen!=='undefined'&&curScreen==='calendar')renderCal();
-    if(!silent)toast('✓ '+provider+' calendar: '+added+' new'+(updated?', '+updated+' updated':'')+(removed?', '+removed+' removed':''));
+    if(!silent)toast('✓ Calendar: '+added+' new'+(updated?', '+updated+' updated':'')+(removed?', '+removed+' removed':''));
+    return {added,updated,removed};
   }catch(e){
-    if(/not connected/i.test(String(e.message))&&provider==='microsoft')_calOutlookConnected=false;
-    if(!silent)toast('⚠️ '+e.message);
-  }finally{
-    window._calSyncBusy=false;
+    const msg=String(e&&e.message||e),acc=(_calAcctsCache||[]).find(x=>x.slot===provider);
+    if(/^not connected/i.test(msg)){_calAcctsCache=(_calAcctsCache||[]).filter(x=>x.slot!==provider);delete _calAcctErr[provider];}
+    else if(/sign in again|calendar access/i.test(msg)){
+      _calAcctErr[provider]={name:(acc&&acc.email)||provider,msg};
+      // Nothing changes until the person reconnects: don't ask again every time the tab comes back.
+      try{localStorage.setItem('lu_cal_pull_'+provider,String(Date.now()));}catch(_){}
+      if(typeof curScreen!=='undefined'&&curScreen==='calendar')renderCal();
+    }
+    if(!silent)toast('⚠️ '+msg);
+    return {error:msg,added:0,updated:0,removed:0};
   }
 }
 

@@ -76,6 +76,14 @@ export function ruleToGraph(r: RuleIn, timeZone: string) {
 
 export type EventIn = { title: string; start: string; end: string; isAllDay?: boolean; location?: string | null; body?: string | null; recurrence?: RuleIn };
 
+const flat = (s: unknown) => String(s ?? "").replace(/\s+/g, " ").trim();
+/**
+ * Was the description left alone? LevelUp holds a short plain-text version of it, so writing that
+ * back on every move would replace the real one (formatting, meeting links, anything past the
+ * preview). It is only sent when the person changed it (-325).
+ */
+export const sameNotes = (sent: unknown, held: unknown) => flat(sent) === flat(held);
+
 /** The Graph body for a create/update. Never carries attendees. */
 export function graphEventBody(ev: EventIn, timeZone: string, forCreate: boolean) {
   const body: Record<string, unknown> = {
