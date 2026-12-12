@@ -803,15 +803,7 @@ function renderSettingsHTML(){
   </div>
   </div>
   <!-- Teams --><div id="sp-7" class="sp" style="display:none"><h3 style="font-size:14px;font-weight:600;margin-bottom:8px">Teams & Permissions</h3>
-  <p style="font-size:11px;color:var(--t2);margin-bottom:10px">Manage team members and their access rights.</p>
-  ${D.teams.map(team=>`<div class="team-card"><div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:10px"><div style="font-size:14px;font-weight:600">${esc(team.name)}</div><button class="btn btn-p" style="height:26px;font-size:11px" onclick="addTeamMember(${team.id})">+ Add Member</button></div>
-  ${team.members.map(m=>`<div class="member-row"><div class="member-av" style="background:${m.color}">${m.name.split(' ').map(w=>w[0]).join('')}</div><div class="member-info"><div class="member-name">${esc(m.name)}</div><div class="member-role">${esc(m.email)} · ${m.role}</div></div>
-  <select class="inp" style="width:80px;height:24px;font-size:11px" onchange="updateMemberRole(${team.id},${m.id},this.value)"><option ${m.role==='Owner'?'selected':''}>Owner</option><option ${m.role==='Admin'?'selected':''}>Admin</option><option ${m.role==='Member'?'selected':''}>Member</option><option ${m.role==='Viewer'?'selected':''}>Viewer</option></select>
-  <button class="btn btn-s" style="height:24px;font-size:11px" onclick="editTeamMember(${team.id},${m.id})">✏ Edit</button>
-  <button class="btn btn-s" style="height:24px;font-size:11px" onclick="editPerms(${team.id},${m.id})">Permissions</button>
-  ${m.role!=='Owner'?`<button class="btn btn-d" style="height:24px;font-size:11px" onclick="if(confirm('Remove ${m.name} from team?'))removeMember(${team.id},${m.id})">✕ Remove</button>`:''}</div>`).join('')}
-  </div>`).join('')}
-  <button class="btn btn-s" onclick="addTeam()">+ Create Team</button>
+  <div id="set-team">${_setTeamHtml()}</div>
   </div>
   <!-- Word Doc Note Import --><div id="sp-8" class="sp" style="display:none">
   <h3 style="font-size:14px;font-weight:600;margin-bottom:4px">📝 Word Document Note Import</h3>
@@ -1307,6 +1299,7 @@ function showSetTab(el,id){
   if(id==='sp-5'){if(typeof _hydrateAutomationsPanel==='function')_hydrateAutomationsPanel();if(typeof _hydrateAtlasPanel==='function')_hydrateAtlasPanel();}
   if(id==='sp-3'){loadEmailNotifPrefs();if(typeof _hydrateDailyDigestPanel==='function')_hydrateDailyDigestPanel();if(typeof _hydrateWeeklyReviewPanel==='function')_hydrateWeeklyReviewPanel();}
   if(id==='sp-12'){loadAdminDeliveryLog(1);loadScheduledTaskLog();loadLogRetentionDays();}
+  if(id==='sp-7')_setTeamLoad();
   if(id==='sp-8')loadOnenoteStatus();
   if(id==='sp-9')loadSyncPanel();
   if(id==='sp-13'&&typeof _renderWorkspacePanel==='function')_renderWorkspacePanel();
@@ -2661,56 +2654,35 @@ function removeAvatarMember(memberId){
   renderTeam();
   toast('🗑️ Profile photo removed');
 }
-function addTeamMember(teamId){
-  const name=prompt('Member name:');if(!name)return;
-  const email=prompt('Member email:')||'';
-  const team=D.teams.find(t=>t.id===teamId);
-  team.members.push({id:nextId(team.members),userId:null,name,email,role:'Member',color:'#'+Math.floor(Math.random()*16777215).toString(16),perms:{tasks:true,notes:true,projects:true,goals:false,journal:false,settings:false,mail:false,calendar:true,habits:false,coach:false}});
-  save('teams');renderScreen('settings');toast('Member added!');
+// Settings → Teams (-329): the workspace's real accounts. It used to list D.teams, a list in the
+// person's own data from before accounts existed: new members never joined it, and its role,
+// permission and remove buttons changed nothing but that list. Access is managed on the Team page.
+let _setTeamErr=false;
+function _setTeamHtml(){
+  const list=_workspaceMembers||[],me=Number(D.creds&&D.creds.userId),old=_teamNamesOnly();
+  const btn=(label,fn,args,cls)=>'<button type="button" class="btn '+cls+'" style="font-size:11px;padding:4px 10px"'+_act(fn,args)+'>'+label+'</button>';
+  if(!list.length)return '<div class="team-card">'+(_setTeamErr?'<p style="font-size:12px;color:var(--t2);margin:0 0 8px">Could not load the members.</p>'+btn('Try again','_setTeamLoad',[],'btn-s'):'<span class="lu-skel" role="status" aria-label="Loading"><i></i><i></i><i></i></span>')+'</div>';
+  const owner=list.some(u=>u.owner&&Number(u.id)===me);
+  const row=(av,name,sub,end)=>'<div class="member-row">'+av+'<div class="member-info"><div class="member-name" style="overflow-wrap:anywhere">'+name+'</div><div class="member-role" style="overflow-wrap:anywhere">'+sub+'</div></div>'+end+'</div>';
+  const av=(n,c)=>'<div class="member-av" aria-hidden="true" style="background:'+_luFillSafe(c||'#6366f1')+'">'+esc(String(n).split(' ').map(w=>w[0]||'').join('').slice(0,2).toUpperCase())+'</div>';
+  return '<p style="font-size:11px;color:var(--t2);margin-bottom:10px">Everyone who can sign in to this workspace. '+(owner?'Invite people, change their access, send a password reset link or remove someone on the Team page.':'The workspace owner invites people and sets their access.')+'</p>'+
+    '<div class="team-card"><div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-bottom:10px"><div style="font-size:14px;font-weight:600">'+list.length+(list.length===1?' member':' members')+'</div>'+btn(owner?'👥 Manage on the Team page':'👥 Open the Team page','nav',['team'],'btn-p')+'</div>'+
+    list.map(u=>{const n=u.name||u.email||'No name',b=_teamLocalFor(u),seen=u.lastSignedIn?'last seen '+timeAgo(u.lastSignedIn):'never signed in';
+      return row(av(n,b&&b.color),esc(n)+(Number(u.id)===me?' (you)':''),esc(u.email||'No email')+' · '+esc(seen),'<span class="pill" style="font-size:11px;background:var(--s3);color:var(--t1)">'+(u.owner?'Owner':u.role==='admin'?'Admin':'Member')+'</span>');}).join('')+'</div>'+
+    (old.length?'<div class="team-card"><div style="font-size:13px;font-weight:600">Names without an account</div><p style="font-size:11px;color:var(--t2);margin:2px 0 6px">These are only names in your own list. They can\'t sign in or see anything.</p>'+
+      old.map(m=>row(av(m.name,m.color),esc(m.name),esc(m.email||'No email'),btn('✕ Take off the list','_setTeamDropName',[m.id,m.name],'btn-s'))).join('')+'</div>':'');
 }
-function updateMemberRole(teamId,memberId,role){
-  D.teams.find(t=>t.id===teamId).members.find(m=>m.id===memberId).role=role;save('teams');toast('Role updated');
+function _setTeamDraw(){const el=document.getElementById('set-team');if(el)el.innerHTML=_setTeamHtml();}
+async function _setTeamLoad(){
+  _setTeamErr=false;_setTeamDraw();
+  await _loadWorkspaceMembers();
+  _setTeamErr=!(_workspaceMembers||[]).length;_setTeamDraw();
 }
-function editTeamMember(teamId,memberId){
-  const m=D.teams.find(t=>t.id===teamId).members.find(x=>x.id===memberId);
-  const d=document.getElementById('drawer-content');
-  d.innerHTML=`<h2>✏ Edit Member: ${esc(m.name)}<button class="close" onclick="dismissDrawer()">✕</button></h2>
-  <div class="field"><label>Name</label><input class="inp" id="em-name" value="${esc(m.name)}"></div>
-  <div class="field"><label>Email</label><input class="inp" id="em-email" value="${esc(m.email||'')}"></div>
-  <div class="field"><label>Job Title</label><input class="inp" id="em-title" value="${esc(m.jobTitle||'')}"></div>
-  <div class="field"><label>Role</label><select class="inp" id="em-role"><option ${m.role==='Owner'?'selected':''}>Owner</option><option ${m.role==='Admin'?'selected':''}>Admin</option><option ${m.role==='Member'?'selected':''}>Member</option><option ${m.role==='Viewer'?'selected':''}>Viewer</option></select></div>
-  <div class="field"><label>Avatar Color</label><input type="color" class="inp" id="em-color" value="${m.color||'#3B82F6'}" style="height:36px;padding:2px"></div>
-  <div style="display:flex;gap:8px;margin-top:12px" class="admin-only">
-  <button class="btn btn-p" onclick="saveTeamMember(${teamId},${memberId})">Save Changes</button>
-  ${m.role!=='Owner'?`<button class="btn btn-d" onclick="if(confirm('Remove ${_jsAttr(m.name)} from team?')){removeMember(${teamId},${memberId});closeDrawer();}">Remove Member</button>`:''}
-  </div>`;
-  document.getElementById('drawer-ov').classList.add('show');
+function _setTeamDropName(id,name){
+  if(!confirm('Take '+name+' off your list? Tasks that carry the name keep it.'))return;
+  (D.teams||[]).forEach(t=>{t.members=(t.members||[]).filter(m=>!(m&&m.id===id&&m.name===name));});
+  save('teams');_setTeamDraw();toast('✓ '+name+' is off your list');
 }
-function saveTeamMember(teamId,memberId){
-  const m=D.teams.find(t=>t.id===teamId).members.find(x=>x.id===memberId);
-  m.name=document.getElementById('em-name').value.trim()||m.name;
-  m.email=document.getElementById('em-email').value.trim();
-  m.jobTitle=document.getElementById('em-title').value.trim();
-  m.role=document.getElementById('em-role').value;
-  m.color=document.getElementById('em-color').value;
-  save('teams');
-  closeDrawer();
-  renderScreen('settings');
-  toast('✓ Member updated');
-}
-function removeMember(teamId,memberId){
-  const team=D.teams.find(t=>t.id===teamId);team.members=team.members.filter(m=>m.id!==memberId);save('teams');renderScreen('settings');toast('Member removed');
-}
-function editPerms(teamId,memberId){
-  const m=D.teams.find(t=>t.id===teamId).members.find(x=>x.id===memberId);
-  const perms=['tasks','notes','projects','goals','journal','settings','mail','calendar','habits','coach'];
-  const d=document.getElementById('drawer-content');
-  d.innerHTML=`<h2>🔒 Permissions: ${esc(m.name)}<button class="close" onclick="dismissDrawer()">✕</button></h2>
-  <p style="font-size:11px;color:var(--t2);margin-bottom:10px">Toggle access to app sections for this team member.</p>
-  ${perms.map(p=>`<div class="lr" style="padding:6px 0"><span style="font-size:12px;flex:1;text-transform:capitalize">${p}</span><div class="tog ${m.perms[p]?'on':''}" onclick="this.classList.toggle('on');D.teams.find(t=>t.id===${teamId}).members.find(x=>x.id===${memberId}).perms['${_jsAttr(p)}']=this.classList.contains('on');save('teams');toast('Permission updated')"></div></div>`).join('')}`;
-  document.getElementById('drawer-ov').classList.add('show');
-}
-function addTeam(){const n=prompt('Team name:');if(n){D.teams.push({id:nextId(D.teams),name:n,members:[]});save('teams');renderScreen('settings');toast('Team created!')}}
 
 // ====== ONENOTE PDF IMPORT ======
 function _bufToB64(buf){ const bytes=new Uint8Array(buf); let s=''; const chunk=8192; for(let c=0;c<bytes.length;c+=chunk)s+=String.fromCharCode.apply(null,bytes.subarray(c,c+chunk)); return btoa(s); }
@@ -4925,13 +4897,15 @@ function doLoginSuccess(member){
     try{console.warn('[auth] different account than the cached one — wiped '+n+' cached key(s) and reloading');}catch(_){}
     localStorage.setItem('lu_last_uid',String(member.id));
     localStorage.setItem('lu_session',JSON.stringify({memberId:member.id,name:member.name,expires:Date.now()+sessionMs}));
-    localStorage.setItem('lu_creds',JSON.stringify({userName:member.name||'User',email:member.email||'',role:member.role||'Member',color:member.color||'var(--ac)'}));
+    localStorage.setItem('lu_creds',JSON.stringify({userId:member.id,userName:member.name||'User',email:member.email||'',role:member.role||'Member',color:member.color||'var(--ac)'}));
     location.reload();
     return;
   }
   localStorage.setItem('lu_last_uid',String(member.id));
   localStorage.setItem('lu_session',JSON.stringify({memberId:member.id,name:member.name,expires:Date.now()+sessionMs}));
-  // Update creds to reflect logged-in user
+  // Update creds to reflect logged-in user. userId was read all over the app but never set until
+  // -329, so nobody was "the owner" on the Team page (scripts/check-team.mjs guards it).
+  D.creds.userId=member.id;
   D.creds.userName=member.name||'User';
   D.creds.email=member.email||'';
   D.creds.role=member.role||'Member';

@@ -15,8 +15,8 @@ and update "Current state" below — keep this file short.
 
 ## Current state (2026-12-12)
 
-- **Latest build:** `2026-12-12-328` (Claude's mail and calendar tools, owner only; no migration).
-  **Next build -329. Next migration 0071.** Check what is live with
+- **Latest build:** `2026-12-12-329` (the owner's Team page buttons, real members in Settings → Teams; no migration).
+  **Next build -330. Next migration 0071.** Check what is live with
   `curl -s https://levelupnow.tools/ | grep -o "APP_BUILD='[^']*'"`.
 - Recent: -310..-312 Home "Today across tools" card + AI Daily Focus follow the
   day (CF column = only the owner's own Atlas activities); -313 shared projects
@@ -33,6 +33,7 @@ and update "Current state" below — keep this file short.
   outside calendars too (44 tools); Claude only drafts mail, the owner sends.
   -320 Team page: the owner's **🔑 Send reset link** on a teammate's card
   (`team.sendPasswordReset` → `issuePasswordReset`; the link only goes into the email).
+  -329: that button, Invite, Access and Remove were invisible until `D.creds.userId` was set at sign-in.
 - Demo account (idris.a.grant@hotmail.com, persona **Jordan Ellis**) cleaned up
   2026-12-08 (`demoAdmin.cleanup`).
 
@@ -145,6 +146,7 @@ mail / calendar tools (-328) against real Gmail and Microsoft 365 accounts.
 - A `[hidden]` element must not get a display that wins (`[hidden]{display:none!important}` is global).
 - Wording: fixed text naming "CF" / "LSI" / CommunityForce goes through
   `_luWsText` / `_luCF()` / `_luLSI()` so other workspaces see neutral names.
+- A browser test of anything that depends on who is signed in goes through `auth.me` (see `check-team.mjs`); never set `D.creds` by hand.
 - Look at screenshots of new multi-column panels; DOM assertions miss overlap.
   In headless/hidden tabs, wait before measuring colours (transitions crawl).
 
@@ -220,6 +222,7 @@ Guards (all in `pnpm check:all` and CI; browser ones need `vite build` + a local
 | check:screens / check:studio | every route at 375/390/1440: no errors, no sideways scroll |
 | check:a11y | axe WCAG A/AA incl. contrast, dark + light, both widths |
 | check:ai-prompt / ai-knowledge / ai-agent / assistant | assistant limits, Help retrieval, agent tools, docked pane |
+| check:team | owner / admin / member buttons on the Team page after a real sign-in |
 | check:account-switch / paste | shared-browser account switch; rich paste |
 
 For a new feature, also drive the BUILT app in headless Chrome with a scratch

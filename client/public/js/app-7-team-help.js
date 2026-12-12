@@ -1,5 +1,15 @@
 // LevelUp client, file 7 of 7: Team, activity feed, invites, Help Center and tours, Clusters dashboard, Settings page.
 // Plain classic script: its top-level functions and variables are globals shared with the other files, and it must load in the order of scripts/lib/bundles.mjs (index.html loader). Split out of app-part1.js in build -234.
+// The local list (D.teams) from before accounts existed is kept only for a color, a photo, and names
+// that never had an account. An entry belongs to an account by name, email or account id (-329).
+const _teamKey=v=>String(v||'').trim().toLowerCase();
+function _teamIsFor(m,u){return (m.userId!=null&&Number(m.userId)===Number(u.id))||(!!_teamKey(m.name)&&_teamKey(m.name)===_teamKey(u.name))||(!!_teamKey(m.email)&&_teamKey(m.email)===_teamKey(u.email));}
+function _teamLocal(){return (D.teams||[]).flatMap(t=>(t&&t.members)||[]).filter(m=>m&&m.name);}
+function _teamLocalFor(u){const l=_teamLocal();return l.find(m=>_teamKey(m.name)===_teamKey(u.name))||l.find(m=>_teamKey(m.email)&&_teamKey(m.email)===_teamKey(u.email))||null;}
+function _teamNamesOnly(){
+  const seen=new Set();
+  return _teamLocal().filter(m=>{const k=_teamKey(m.name);if(m.role==='Owner'||seen.has(k)||(_workspaceMembers||[]).some(u=>_teamIsFor(m,u)))return false;seen.add(k);return true;});
+}
 function renderTeam(){
   // Keep the owner member's name + email in sync with the logged-in user's
   // actual profile (D.creds) so old seed data like 'idris@levelup.app'
@@ -31,23 +41,15 @@ function renderTeam(){
   // demo/blob roster. Real accounts win for id/email/role; blob supplies
   // color/avatar when present.
   const allMembers=(function(){
-    const blob=D.teams.flatMap(t=>t.members||[]);
-    const byName=new Map();
-    for(const m of blob){ if(m&&m.name)byName.set(String(m.name).trim().toLowerCase(),m); }
-    const out=[]; const seen=new Set();
-    for(const u of (_workspaceMembers||[])){
-      if(!u||!u.name)continue;
-      const k=u.name.trim().toLowerCase(); if(seen.has(k))continue; seen.add(k);
-      const b=byName.get(k)||{};
+    const out=[],accounts=_workspaceMembers||[];
+    // every account gets its own card, two people with one name included (-329)
+    for(const u of accounts){
+      if(!u)continue;
+      const b=_teamLocalFor(u)||{};
       // role from the ACCOUNT (-253): the local team list's 'Admin'/'Owner' labels are stale
-      out.push({...b,id:u.id,userId:u.id,name:u.name,email:u.email||b.email,role:u.owner?'Owner':u.role==='admin'?'Admin':'Member',accountRole:u.role,isOwnerAccount:!!u.owner,color:b.color||'#6366f1',avatar:b.avatar,lastSignedIn:u.lastSignedIn||null});
+      out.push({...b,id:u.id,userId:u.id,name:u.name||u.email||'No name',email:u.email||b.email||'',role:u.owner?'Owner':u.role==='admin'?'Admin':'Member',accountRole:u.role,isOwnerAccount:!!u.owner,color:b.color||'#6366f1',avatar:b.avatar,lastSignedIn:u.lastSignedIn||null});
     }
-    for(const m of blob){
-      if(!m||!m.name)continue;
-      const k=m.name.trim().toLowerCase(); if(seen.has(k))continue; seen.add(k);
-      out.push(m);
-    }
-    return out;
+    return out.concat(accounts.length?_teamNamesOnly():_teamLocal());
   })();
   const today=_todayStr; // local — was UTC toISOString()
   function memberCard(m){
@@ -58,7 +60,7 @@ function renderTeam(){
     // (tagged with _sharedFromUserId). Filtering only D.tasks by name is why
     // every other member showed 0 and the owner's card never matched the totals.
     const _meId=Number(D.creds&&D.creds.userId);
-    const _isMe=(m.userId&&Number(m.userId)===_meId)||(m.name===(D.creds&&D.creds.userName));
+    const _isMe=m.userId&&_meId?Number(m.userId)===_meId:m.name===(D.creds&&D.creds.userName);
     const tasks=_isMe?(Array.isArray(D.tasks)?D.tasks:[])
       :(m.userId&&Array.isArray(D._sharedTasks))?D._sharedTasks.filter(t=>!t._delegated&&Number(t._sharedFromUserId)===Number(m.userId))
       :_taskPool().filter(t=>t.createdBy===m.name);
@@ -95,9 +97,9 @@ function renderTeam(){
           <div style="position:absolute;bottom:0;right:0;width:14px;height:14px;background:var(--ac);border-radius:50%;display:flex;align-items:center;justify-content:center;font-size:9px;cursor:pointer;border:1px solid var(--bg)">📷</div>
           ${removeAvatarBtn}
         </div>
-        <div style="flex:1">
+        <div style="flex:1;min-width:0">
           <div style="font-size:14px;font-weight:600">${esc(m.name)}${activityBadge}</div>
-          <div style="font-size:11px;color:var(--t3)">${m.role} · ${esc(m.email)}</div>
+          <div style="font-size:11px;color:var(--t3);overflow-wrap:anywhere">${m.role} · ${esc(m.email)}</div>
           <div style="font-size:11px;color:var(--t3);margin-top:2px">🕐 Last seen: ${lastSeenStr}</div>
         </div>
         ${(()=>{const r=(m.role||'').toLowerCase();const cfg=r==='owner'?{bg:'var(--purps)',c:'var(--purp)',label:'Owner'}:r==='admin'?{bg:'var(--acs)',c:'var(--ach)',label:'Admin'}:r==='viewer'?{bg:'rgba(100,116,139,.15)',c:'var(--t3)',label:'Viewer'}:{bg:'rgba(100,116,139,.12)',c:'var(--t2)',label:'Member'};return`<span style="font-size:11px;padding:2px 8px;border-radius:10px;background:${cfg.bg};color:${_luAccentText(cfg.c)};font-weight:600;letter-spacing:.3px">${cfg.label}</span>`;})()}
@@ -113,7 +115,7 @@ function renderTeam(){
       <div style="font-size:11px;font-weight:600;margin-bottom:4px">📋 Active Tasks</div>
       ${tasks.filter(t=>t.status!=='Done').slice(0,3).map(t=>`<div class="lr" style="padding:2px 0;font-size:11px" onclick="${t._shared?`_openSharedTaskView(${Number(t._idx)||0})`:`openDrawer('task',D.tasks.find(x=>String(x.id)===String(${_tidLit(t.id)})))`}"><div class="chk ${t.status==='Done'?'on':''}"></div><span class="rt">${esc(t.title)}</span><span class="pill ${pillClass(t.priority)}" style="font-size:9px">${t.priority}</span></div>`).join('') || '<div style="font-size:11px;color:var(--t3);padding:4px 0">No active tasks</div>'}
       ${memberFeedData.length?`<div style="margin-top:10px"><div style="font-size:11px;font-weight:600;margin-bottom:4px">🕐 Recent Activity</div>${memberFeedData.slice(0,3).map(a=>`<div style="display:flex;align-items:center;gap:6px;padding:3px 0;font-size:11px;color:var(--t2)"><span>${getActionIcon(a.action)}</span><span style="flex:1">${getActionLabel(a.action)}${a.entityTitle?' — '+esc(a.entityTitle):''}</span><span style="font-size:11px;color:var(--t3);white-space:nowrap">${timeAgo(a.createdAt)}</span></div>`).join('')}</div>`:''}
-      ${m.userId&&!m.isOwnerAccount&&Number(m.userId)!==Number(D.creds&&D.creds.userId)&&(iAmOwner||iAmAdmin)?`<div style="margin-top:10px;padding-top:8px;border-top:1px solid var(--bd1);display:flex;align-items:center;gap:8px;justify-content:flex-end">${iAmOwner?`<label class="pm-muted" style="font-size:11px;color:var(--t3);margin-right:auto" for="role-${m.userId}">Access</label><select class="inp" id="role-${m.userId}" style="height:26px;font-size:11px;line-height:1.3;padding:2px 24px 2px 8px;width:auto" data-uid="${m.userId}" data-name="${esc(m.name||'')}" onchange="setMemberRole(this)"><option value="user"${m.accountRole!=='admin'?' selected':''}>Member</option><option value="admin"${m.accountRole==='admin'?' selected':''}>Admin</option></select>`:''}${iAmOwner?`<button class="btn btn-s" style="height:24px;font-size:11px" title="Email ${esc(m.name||'them')} a link to choose a new password"${_act('sendMemberReset',[Number(m.userId),String(m.name||'this member'),String(m.email||'')])}>🔑 Send reset link</button>`:''}<button class="btn btn-s" style="height:24px;font-size:11px;color:var(--red);border-color:var(--red)" onclick="deleteTeamMember(${m.userId},'${_jsAttr(m.name||'this member')}')">🗑 Remove</button></div>`:''}
+      ${m.accountRole&&!m.isOwnerAccount&&Number(m.userId)!==Number(D.creds&&D.creds.userId)&&(iAmOwner||iAmAdmin)?`<div style="margin-top:10px;padding-top:8px;border-top:1px solid var(--bd1);display:flex;align-items:center;gap:8px;justify-content:flex-end;flex-wrap:wrap">${iAmOwner?`<label class="pm-muted" style="font-size:11px;color:var(--t3);margin-right:auto" for="role-${m.userId}">Access</label><select class="inp" id="role-${m.userId}" style="height:26px;font-size:11px;line-height:1.3;padding:2px 24px 2px 8px;width:auto" data-uid="${m.userId}" data-name="${esc(m.name||'')}" onchange="setMemberRole(this)"><option value="user"${m.accountRole!=='admin'?' selected':''}>Member</option><option value="admin"${m.accountRole==='admin'?' selected':''}>Admin</option></select>`:''}${iAmOwner?`<button class="btn btn-s" style="height:24px;font-size:11px" title="Email ${esc(m.name||'them')} a link to choose a new password"${_act('sendMemberReset',[Number(m.userId),String(m.name||'this member'),String(m.email||'')])}>🔑 Send reset link</button>`:''}<button class="btn btn-s" style="height:24px;font-size:11px;color:var(--red);border-color:var(--red)" onclick="deleteTeamMember(${m.userId},'${_jsAttr(m.name||'this member')}')">🗑 Remove</button></div>`:''}
     </div>`;
   }
   const teamName=D.teams[0]?D.teams[0].name:'Team';
@@ -310,6 +312,8 @@ function showInvitePanel(){
   const panel=document.getElementById('invite-panel');
   if(!panel)return;
   panel.style.setProperty('display','block','important');
+  panel.scrollIntoView({block:'center'}); // it sits under every card
+  const em=document.getElementById('inv-email');if(em)em.focus({preventScroll:true});
   loadInviteList();
 }
 
@@ -437,6 +441,7 @@ async function setMemberRole(sel){
   try{
     await _trpc('team.setRole',{userId:uid,role},'mutation');
     const u=(_workspaceMembers||[]).find(x=>Number(x.id)===uid);if(u)u.role=role;
+    renderTeam(); // the badge on the card
     toast({type:'success',title:role==='admin'?'Admin access granted':'Admin access removed',
       msg:role==='admin'?name+' can now manage other members’ shared items (never yours).':name+' is a member: they see only what they create or what is assigned or shared with them.'});
   }catch(e){sel.value=prev;toast({type:'error',title:'Could not change access',msg:String(e&&e.message||e).slice(0,160)});}
@@ -457,15 +462,18 @@ async function sendMemberReset(userId,name,email){
 }
 
 async function deleteTeamMember(userId, memberName){
-  if(!confirm(`Remove ${memberName} from the team? This action cannot be undone and will permanently delete their account.`))return;
+  if(!confirm(`Remove ${memberName} from this workspace?\n\nThey lose access right away, and you can't undo it here. To let them back in you would send a new invitation.`))return;
   try{
     await _trpc('team.deleteMember',{userId},'mutate');
     toast('✓ '+memberName+' has been removed from the team');
     // Remove from local D.teams data
-    D.teams.forEach(t=>{
-      t.members=t.members.filter(m=>m.userId!==userId&&m.id!==userId);
-    });
-    save();
+    // (by person: the list's own ids are a different numbering, -329)
+    const gone=(_workspaceMembers||[]).find(u=>Number(u.id)===Number(userId));
+    _workspaceMembers=(_workspaceMembers||[]).filter(u=>u!==gone);
+    if(gone){
+      (D.teams||[]).forEach(t=>{t.members=(t.members||[]).filter(m=>!m||!_teamIsFor(m,gone)||_workspaceMembers.some(u=>_teamIsFor(m,u)));});
+      save('teams');
+    }
     renderTeam();
   }catch(e){
     toast('⚠ '+e.message);
@@ -860,7 +868,7 @@ A bill can repeat **every week, every 2 weeks, twice a month, every month, every
 **⚙ Rules** lists every rule with how many of your transactions it decides. Edit the text or category in place, move rules **↑↓** (the first match wins), and type any payee in the test box to see which rule — if any — would file it. Wrap text in /slashes/ for a pattern, e.g. /^check\\s*\\d+/.
 `},
   {id:67,slug:'atlas-communityforce',catId:10,title:'Atlas (CommunityForce work)',summary:'Where CommunityForce projects, activities and deals show up in LevelUp.',tags:['atlas','communityforce','cf','pipeline','pm'],body:`## Atlas\n\nAtlas is CommunityForce's work system. LevelUp copies it in every hour, and you can refresh it from the **Atlas** page. It replaced the Smartsheet connection in October 2026.\n\n### Who sees it\nOnly the workspace owner. Teammates' accounts never receive the Atlas copy.\n\n### Where it shows up\n- **Atlas page** — projects, activities and the rest of the CommunityForce data, with your own notes on any item (those notes are yours and sync between your devices).\n- **Command Center and Standup** — the **CF** view lists open Atlas activities next to your tasks. They're read-only here; click one to open it in Atlas.\n- **Pipeline** — Atlas opportunities become deals automatically. Atlas owns the name, customer, value, close date, owner and stage; your notes, probability, contact and linked tasks are kept. A deal that disappears from Atlas is marked ⊘, not deleted. Deals already closed in Atlas count in the month they closed.\n- **PM Workspace** — Atlas projects are in the project switcher; their activities show read-only beside your own tasks.\n\n### Good to know\n- To change an Atlas item, change it in Atlas — LevelUp shows it, it doesn't write back.`},
-  {id:68,slug:'team-members-roles',catId:6,title:'Team: members, roles and what teammates see',summary:'Inviting people, Member vs Admin, and what each person can see and change.',tags:['team','invite','admin','roles','members','sharing','password','reset','forgot','reset link'],body:`## Team\n\nThe **Team** page lists everyone in the workspace with a role: **Owner**, **Admin** or **Member**.\n\n### Inviting people\nOnly the owner can invite (the **Invite** button). An invite goes to an email address that doesn't have an account yet; the person sets their password when they accept.\n\n### Roles\n- **Member** — the default for everyone invited. They see their own data and what's assigned or shared with them.\n- **Admin** — only if the owner grants it, with the **Access** menu on that person's card. An admin can manage members' shared items, remove members, and add or replace the workspace AI keys (Settings → AI Features — every change is in the audit log), but can never change, take over or delete the owner's items, and can't remove the owner.\n- **Owner** — the workspace owner: the only one who sees everything, invites people, grants Admin, sees Atlas, and reads the activity feed and audit log.\n\n### A teammate forgot their password\nThey can press **Forgot password?** on the sign-in page. The owner can also press **🔑 Send reset link** on that person's card: LevelUp emails them a link to choose a new password. The link goes to their own sign-in address and works for 1 hour; you never see or choose their password, and their current one keeps working until they use the link. At most 3 links an hour go to one address (counting the ones they ask for themselves). If the email can't be sent you're told so; check Settings → Notifications → Email Delivery Log. A person in several workspaces has one password, so it changes for all of them.\n\n### Last seen\nThe card shows when the person last signed in (accurate to the hour) or their latest activity, whichever is newer.`},
+  {id:68,slug:'team-members-roles',catId:6,title:'Team: members, roles and what teammates see',summary:'Inviting people, Member vs Admin, and what each person can see and change.',tags:['team','invite','admin','roles','members','sharing','password','reset','forgot','reset link'],body:`## Team\n\nThe **Team** page lists everyone in the workspace with a role: **Owner**, **Admin** or **Member**.\n\n### Inviting people\nOnly the owner can invite (the **Invite** button). An invite goes to an email address that doesn't have an account yet; the person sets their password when they accept.\n\n### Roles\n- **Member** — the default for everyone invited. They see their own data and what's assigned or shared with them.\n- **Admin** — only if the owner grants it, with the **Access** menu on that person's card. An admin can manage members' shared items, remove members, and add or replace the workspace AI keys (Settings → AI Features — every change is in the audit log), but can never change, take over or delete the owner's items, and can't remove the owner.\n- **Owner** — the workspace owner: the only one who sees everything, invites people, grants Admin, sees Atlas, and reads the activity feed and audit log.\n\n### A teammate forgot their password\nThey can press **Forgot password?** on the sign-in page. The owner can also press **🔑 Send reset link** on that person's card: LevelUp emails them a link to choose a new password. The link goes to their own sign-in address and works for 1 hour; you never see or choose their password, and their current one keeps working until they use the link. At most 3 links an hour go to one address (counting the ones they ask for themselves). If the email can't be sent you're told so; check Settings → Notifications → Email Delivery Log. A person in several workspaces has one password, so it changes for all of them.\n\n### Settings → Teams\nShows the same people, so you can check who has an account. Invite people and change access on the Team page. **Names without an account** are old names in your own list: they can't sign in, and you can take them off.\n\n### Last seen\nThe card shows when the person last signed in (accurate to the hour) or their latest activity, whichever is newer.`},
   {id:69,slug:'journal',catId:4,title:'Journal: entries, links and editing',summary:'Writing entries, changing the date, linking tasks and notes, and editing every field later.',tags:['journal','diary','reflection','mood'],body:`## Journal\n\n### Writing an entry\nClick **+ New → Journal**, or the add button on the **Journal** page. An entry can carry a title and date, mood and energy, scope and tags, three reflection prompts, highlights, challenges, gratitude, sleep and exercise.\n\n### Linking\nUnder **Linked Items** pick tasks, notes, projects, goals, bookmarks or other entries. Tasks, notes and other entries show the link from their side too.\n\n### Changing it later\nOpen the entry and choose **Edit all fields** to change any of the fields above. Changing the **date** moves the entry to that day in the list and calendar (the time of day is kept). The entry's own panel also edits title, date, mood, text and links directly.\n\n### Finding entries\nUse the search box on the Journal page; it looks through titles and text.`},
   {id:70,slug:'mail',catId:6,title:'Mail and the one inbox',summary:'Copy Gmail and Microsoft 365 mail into LevelUp, file it in folders, reply, delete, and use the AI tools.',tags:['mail','email','gmail','outlook','office 365','inbox','folders'],body:`## Mail\n\nMail brings every Gmail and Microsoft 365 account you connect into one inbox. Only you can read it: not your workspace owner, not an admin.\n\n### Start\n1. Connect the account in **Settings → Accounts** and allow mail.\n2. Open **Mail** and press **Copy the last 90 days** next to the account. Nothing is copied before you press it.\n3. LevelUp copies the newest mail first, then checks for new mail every 5 minutes. **☁ Check mail** looks right away.\n\n### What changes in your mailbox, and what doesn't\n- **Stays in LevelUp only**: folders, Move to, and Archive. Your Gmail and Outlook folders don't change.\n- **Happens in your mailbox too**: reading, flagging, sending, and deleting. **Delete** moves the original to your mailbox's Trash. LevelUp never deletes mail for good, and **Restore** in Trash brings both back.\n- If you delete a message in Outlook or Gmail that you had filed in LevelUp, LevelUp keeps its copy and says so.\n\n### Folders\nPress **＋** next to Folders to make one. A folder can hold mail from different accounts. Choose one or more messages, then **Move to…**. Removing a folder moves its mail to Archive.\n\n### Reading\n- Pictures from the internet are off until you press **Show pictures**, because they can tell the sender you opened the message.\n- Files are listed on the message, and fetched only when you open them.\n- Search looks at people, subjects and first lines, not the whole text of every message.\n\n### Answering\n**Reply**, **Reply all** and **Forward** go out from the account that received the message and stay in the same conversation. **✏ Compose** lets you pick the account. Drafts save as you type and are in **Drafts**. Attaching new files is not possible yet; a forward carries the original files.\n\n### Turn mail into work\n- **☑ Make a task** opens a new task with the subject filled in.\n- **⏰ Follow up** does the same, due in three days.\n\n### AI help (needs an AI key in Settings → AI Features)\n- **✨ Sort by urgency** groups your newest 30 inbox messages.\n- **✨ Summarize** gives the key points and what you are asked to do.\n- **✨ Draft a reply** writes a draft for you to edit. Nothing is sent until you press Send.\n\nThese send the message to your AI provider, only when you press them.\n\n### Claude and your mail (workspace owner only)\nIf you connected Claude to LevelUp (Fleet page → LevelUp for Claude), Claude can read the mail you copied here, file it, flag it and move it to Trash when you ask. It can also write replies and new emails, but only as drafts. They show on the Mail page as **Claude wrote a draft**: open one, change what you like, and press **Send**. Claude has no way to send by itself. If a reply would go to someone who was not on the original email, the draft says so.\n\n### Privacy\nMessage text is stored encrypted and left out of LevelUp's backups. **Stop copying** (under Folders; with several accounts, choose the account first) or disconnecting an account removes LevelUp's copies and how you filed them; your mailbox is not touched.`},
   {id:73,slug:'hand-off',catId:10,title:'Hand off: give a task to someone',summary:'One control for assigning, delegating and waiting on someone.',tags:['hand off','handoff','assign','delegate','delegation','waiting','waiting on','gtd','follow up'],body:`## Hand off\n\n**🤝 Hand off** is on every task: in its drawer, and on the Process (GTD) inbox. It replaces separate Assign, Delegate and Waiting steps.\n\nPick who it goes to (a teammate, a project person or a contact, even someone without LevelUp), when you expect it back and when to follow up. Then:\n\n- A **teammate** also gets the task in their own LevelUp\n- The task shows on **Process > Waiting on** and on the **Waiting on** tab of the project and the Portfolio\n- If you leave **Email them now** ticked, they get the details by email. Untick it and nothing is sent\n\n**Cancel hand-off** puts the task back as it was. **Shared with** in the task drawer is separate: it controls who else can see and work on the task, without any follow-ups.`},

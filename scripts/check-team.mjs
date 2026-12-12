@@ -1,0 +1,126 @@
+// Guard: who sees which buttons on the Team page (build -329).
+//
+// The owner's buttons (Invite, Access, Send reset link, Remove) compare the
+// signed-in account with the member list. From build -253 to -328 nothing ever
+// stored the account id at sign-in, so no owner saw any of them, and every
+// check passed because the tests filled the id in themselves. This one never
+// touches D.creds: it signs in the way the app does (auth.me answered by a
+// stand-in server) and looks at the page.
+//
+//   pnpm build && node scripts/check-team.mjs
+import { writeFileSync } from 'node:fs';
+import { join, dirname, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { serveDist, openBrowser } from './lib/headless.mjs';
+
+const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
+const shots = process.argv.includes('--shots') ? process.argv[process.argv.indexOf('--shots') + 1] : null;
+let failed = 0;
+const t = (name, ok, extra) => { if (!ok) failed++; console.log((ok ? 'PASS  ' : 'FAIL  ') + name + (!ok && extra !== undefined ? '  → ' + JSON.stringify(extra) : '')); };
+
+const PEOPLE = [
+  { id: 41, name: 'Jordan Ellis', email: 'jordan@work.test', role: 'admin', owner: true, lastSignedIn: '2026-12-12T10:00:00Z' },
+  { id: 42, name: 'Casey Vale', email: 'casey@work.test', role: 'admin', owner: false, lastSignedIn: '2026-12-01T10:00:00Z' },
+  { id: 2, name: 'Robin Ash', email: 'robin.with.a.long.address@work.test', role: 'user', owner: false, lastSignedIn: null },
+  { id: 44, name: 'Robin Ash', email: 'robin2@work.test', role: 'user', owner: false, lastSignedIn: null },
+];
+// The old local list: its ids are its own numbering (id 2 is Casey here, Robin's account above).
+const LOCAL = [{ id: 1, name: 'Core Team', members: [
+  { id: 1, userId: 1, name: 'Owner', email: '', role: 'Owner', color: '#3B82F6', perms: {} },
+  { id: 2, userId: null, name: 'Casey Vale', email: '', role: 'Member', color: '#EC4899', perms: {} },
+  { id: 3, userId: null, name: 'Old Name', email: '', role: 'Admin', color: '#A21CAF', perms: {} },
+] }];
+
+// Runs before the app's own scripts: a stand-in server behind fetch.
+const standIn = (meId) => `(()=>{
+  const people=${JSON.stringify(PEOPLE)},me=people.find(p=>p.id===${meId});window.__calls=[];
+  if(!localStorage.getItem('lu_teams'))localStorage.setItem('lu_teams',${JSON.stringify(JSON.stringify(LOCAL))});
+  window.confirm=m=>{window.__confirm=m;return true;};
+  const real=window.fetch.bind(window);
+  window.fetch=async(u,i)=>{
+    const p=/\\/api\\/trpc\\/([\\w.]+)/.exec(String(u&&u.url||u));if(!p)return real(u,i);
+    let input;try{input=JSON.parse(i&&i.body||'{}').json;}catch(_){}
+    if(i&&i.method==='POST')window.__calls.push([p[1],input]);
+    const a={'auth.me':()=>({id:me.id,name:me.name,email:me.email,role:me.role,isOwner:me.owner}),'team.listMembers':()=>window.__down?null:people.filter(x=>!x.gone),
+      'team.sendPasswordReset':()=>({sent:true,email:people.find(x=>x.id===input.userId).email}),'team.setRole':()=>{people.find(x=>x.id===input.userId).role=input.role;return {ok:true};},
+      'team.deleteMember':()=>{people.find(x=>x.id===input.userId).gone=true;return {success:true};},'teamInvites.list':()=>[]}[p[1]];
+    const v=a&&a();
+    return new Response(JSON.stringify(v?{result:{data:{json:v}}}:{error:{json:{message:'offline check'}}}),{status:v?200:503,headers:{'content-type':'application/json'}});
+  };
+})()`;
+
+const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+const srv = await serveDist(join(ROOT, 'dist', 'public'));
+const br = await openBrowser();
+const size = (w, h) => br.send('Emulation.setDeviceMetricsOverride', { width: w, height: h, deviceScaleFactor: 1, mobile: w < 500 });
+const shot = async (n) => { if (!shots) return; await br.evaluate(`document.querySelectorAll('body *').forEach(e=>{const c=getComputedStyle(e);if(c.position==='fixed'&&(Number(c.zIndex)>=400||e.getBoundingClientRect().height>=innerHeight-1)&&!e.querySelector('#team-main'))e.style.setProperty('display','none','important');})`); await wait(500); const r = await br.send('Page.captureScreenshot', { format: 'png' }); writeFileSync(join(shots, n), Buffer.from(r.data, 'base64')); };
+let script = null;
+async function signIn(id) {
+  if (script) await br.send('Page.removeScriptToEvaluateOnNewDocument', { identifier: script });
+  await br.loadApp(srv.origin + '/robots.txt').catch(() => {});
+  await br.evaluate('localStorage.clear()');
+  script = (await br.send('Page.addScriptToEvaluateOnNewDocument', { source: standIn(id) })).identifier;
+  await br.loadApp(srv.origin + '/');
+  for (let i = 0; i < 40; i++) { if (await br.evaluate(`(_workspaceMembers||[]).length>0&&document.getElementById('login-overlay').classList.contains('hidden')`)) break; await wait(250); }
+  await br.evaluate(`nav('team')`); await wait(700);
+}
+const look = () => br.evaluate(`(()=>{
+  const cards=[...document.querySelectorAll('#team-main > div:nth-of-type(2) > .cd')],has=(c,re)=>[...c.querySelectorAll('button')].some(b=>re.test(b.textContent));
+  return {me:D.creds.userId,invite:[...document.querySelectorAll('#team-main button')].some(b=>/Invite Member/.test(b.textContent)),
+    cards:cards.map(c=>{const r=c.getBoundingClientRect();return {who:c.innerText.split('\\n').find(x=>/ · .*@/.test(x))||c.innerText.slice(0,40),text:c.innerText,reset:has(c,/Send reset link/),remove:has(c,/Remove/),access:!!c.querySelector('select[id^="role-"]'),
+      fits:[...c.querySelectorAll('button,select')].every(b=>{const q=b.getBoundingClientRect();return q.left>=r.left&&q.right<=r.right+0.5;})};})};})()`);
+const card = (v, email) => v.cards.find((c) => c.text.includes(email)) || {};
+const press = async (email, re) => { await br.evaluate(`(()=>{const c=[...document.querySelectorAll('#team-main .cd')].find(c=>c.innerText.includes(${JSON.stringify(email)}));const b=[...c.querySelectorAll('button')].find(b=>${re}.test(b.textContent));if(b)b.click();})()`); await wait(500); };
+
+try {
+  await size(1326, 900);
+  await signIn(41);
+  let v = await look();
+  t('signing in stores the account id', v.me === 41, v.me);
+  t('the owner sees Invite Member', v.invite);
+  for (const p of PEOPLE.slice(1)) { const c = card(v, p.email); t(`the owner sees Access, Send reset link and Remove for ${p.email}`, c.access && c.reset && c.remove, c); }
+  const own = card(v, 'jordan@work.test');
+  t('not on their own card', !own.access && !own.reset && !own.remove, own);
+  t('two people with one name get two cards', v.cards.filter((c) => /Robin Ash/.test(c.text)).length === 2);
+  const name = v.cards.find((c) => /Old Name/.test(c.text)) || {};
+  t('a name without an account has no account buttons', name.text && !name.access && !name.reset && !name.remove, name);
+  t('the buttons fit in the card', v.cards.every((c) => c.fits), v.cards.filter((c) => !c.fits).map((c) => c.who));
+  await shot('team-owner.png');
+
+  await press('casey@work.test', '/Send reset link/');
+  let calls = await br.evaluate('window.__calls.filter(c=>/^team\\./.test(c[0]))');
+  t('Send reset link asks first and goes to that account', calls.length === 1 && calls[0][0] === 'team.sendPasswordReset' && calls[0][1].userId === 42 && /casey@work\.test/.test(await br.evaluate('window.__confirm')), calls);
+  await br.evaluate(`(()=>{const s=document.getElementById('role-42');if(!s)return;s.value='user';s.dispatchEvent(new Event('change'));})()`); await wait(400);
+  t('Access changes the account and its badge', /Member · casey/.test(card(await look(), 'casey@work.test').text || ''));
+  await press('robin.with.a.long.address@work.test', '/Remove/');
+  v = await look();
+  t('Remove takes away that card and nobody else', !card(v, 'robin.with').text && !!card(v, 'robin2@work.test').text && !!card(v, 'casey@work.test').text, v.cards.map((c) => c.who));
+  t('and leaves the old list alone', await br.evaluate(`D.teams[0].members.map(m=>m.id).join()`) === '1,2,3', await br.evaluate(`D.teams[0].members.map(m=>m.name)`));
+  await br.evaluate(`showInvitePanel()`); await wait(400);
+  t('Invite opens in view', await br.evaluate(`(()=>{const r=document.getElementById('inv-email').getBoundingClientRect();return r.height>0&&r.top>=0&&r.bottom<=innerHeight;})()`));
+
+  const tab = async () => { await br.evaluate(`(()=>{nav('settings');showSetTab([...document.querySelectorAll('.si')].find(x=>x.textContent.trim()==='Teams'),'sp-7');})()`); await wait(600); return br.evaluate(`document.getElementById('set-team').innerText`); };
+  let s = await tab();
+  t('Settings → Teams lists the accounts', /3 members/.test(s) && /jordan@work\.test/.test(s) && /casey@work\.test/.test(s) && /robin2@work\.test/.test(s) && /Manage on the Team page/.test(s), s);
+  t('and the old names apart from them', /Names without an account[\s\S]*Old Name/.test(s) && !/Names without an account[\s\S]*Casey/.test(s), s);
+  await shot('settings-owner.png');
+  await br.evaluate(`[...document.querySelectorAll('#set-team button')].find(b=>/Take off/.test(b.textContent)).click()`); await wait(300);
+  t('an old name can be taken off', !/Old Name/.test(await br.evaluate(`document.getElementById('set-team').innerText`)) && await br.evaluate(`D.teams[0].members.length`) === 2);
+  await br.evaluate(`window.__down=true;_workspaceMembers=[];`); s = await tab();
+  t('says so when the members cannot load', /Could not load the members[\s\S]*Try again/.test(s), s);
+
+  await size(390, 844);
+  await signIn(41); v = await look();
+  t('the buttons fit on a phone', v.cards.some((c) => c.reset) && v.cards.every((c) => c.fits) && await br.evaluate('document.documentElement.scrollWidth') <= 390, v.cards.map((c) => c.fits));
+  await br.evaluate(`document.getElementById('role-42').scrollIntoView({block:'center'})`); await shot('team-phone.png');
+  await tab(); await br.evaluate(`document.getElementById('set-team').scrollIntoView({block:'start'})`); t('Settings → Teams fits on a phone', await br.evaluate('document.documentElement.scrollWidth') <= 390); await shot('settings-phone.png');
+
+  await size(1326, 900);
+  await signIn(42); v = await look();
+  t('an admin can remove a member, and nothing else', !v.invite && v.cards.every((c) => !c.access && !c.reset) && card(v, 'robin2@work.test').remove && !card(v, 'jordan@work.test').remove, v);
+  await signIn(44); v = await look();
+  t('a member sees no buttons', !v.invite && v.cards.length >= 4 && v.cards.every((c) => !c.access && !c.reset && !c.remove), v);
+  t('Settings offers a member nothing to manage', /The workspace owner invites people/.test(s = await tab()) && !/Manage on/.test(s), s);
+} finally { await br.close(); srv.close(); }
+console.log(failed ? `\nteam check: ${failed} failed` : '\nteam check OK');
+process.exit(failed ? 1 : 0);
