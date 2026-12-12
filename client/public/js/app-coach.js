@@ -181,11 +181,14 @@ function _coachEndSession(){var c=_coachPrefs();var was=c.mode&&c.mode.id;c.mode
 })();
 
 // ─── persistent trash for agent deletes ────────────────────────────────────
-var COACH_TRASH_MAX=25, COACH_TRASH_ITEM_MAX=60000;
+// -327: LevelUp for Claude deletes into this list too (server/_core/mcpObjects.ts, same maximum), with
+// `also` (what went with the item), `undo` (the links that pointed at it) and, for a subtask, `parent`.
+var COACH_TRASH_MAX=100, COACH_TRASH_ITEM_MAX=60000;
 function _coachListFor(ent){
   var f=null;try{f=typeof _agentFin==='function'?_agentFin():null;}catch(_){}
   var m={task:[D.tasks,'title','tasks'],note:[D.notes,'title','notes'],project:[D.projects,'name','projects'],program:[D.programs,'name','programs'],cluster:[D.clusters,'name','clusters'],goal:[D.goals,'title','goals'],habit:[D.habits,'title','habits'],idea:[D.ideas,'title','ideas'],journal:[D.journal,'title','journal'],contact:[D.contacts,'name','contacts'],opportunity:[D.opportunities,'name','opportunities'],mindmap:[D.mindmaps,'title','mindmaps'],
-    event:[(typeof _calEvents!=='undefined'&&Array.isArray(_calEvents))?_calEvents:null,'title','cal'],bill:[f&&f.bills,'name','fin'],transaction:[f&&f.transactions,'payee','fin']};
+    event:[(typeof _calEvents!=='undefined'&&Array.isArray(_calEvents))?_calEvents:null,'title','cal'],bill:[f&&f.bills,'name','fin'],transaction:[f&&f.transactions,'payee','fin'],
+    sheet:[D.sheets,'title','sheets'],deck:[D.decks,'title','decks'],account:[f&&f.accounts,'name','fin'],savings:[f&&f.goals,'name','fin'],income:[f&&f.incomeStreams,'name','fin'],investment:[f&&f.investments,'name','fin'],payee_rule:[f&&f.rules,'match','fin']};
   return m[ent]||null;
 }
 function _coachSaveList(key){
@@ -207,14 +210,41 @@ function _coachSaveList(key){
     return res;
   };
 })();
+/* What went and what pointed at a deleted item, put back (cutPointers on the server). */
+function _coachTrashRelink(t){
+  var listOf=function(k){return k==='calGrid'?((typeof _calEvents!=='undefined'&&Array.isArray(_calEvents))?_calEvents:null):(Array.isArray(D[k])?D[k]:null);};
+  var touched={};
+  (Array.isArray(t.also)?t.also:[]).forEach(function(a){var l=listOf(a.kind);if(l&&a.item&&!l.some(function(x){return String(x.id)===String(a.item.id);})){l.push(a.item);touched[a.kind]=1;}});
+  (Array.isArray(t.undo)?t.undo:[]).forEach(function(u){
+    var x=(listOf(u.kind)||[]).find(function(y){return y&&String(y.id)===String(u.id);});if(!x)return;
+    if(u.list){if(!Array.isArray(x[u.field]))x[u.field]=[];if(!x[u.field].some(function(v){return String(v)===String(u.value);}))x[u.field].push(u.value);}
+    else if(x[u.field]==null||x[u.field]===''){x[u.field]=u.value;if(u.field==='projectId')x.project=t.item.name||'';}
+    touched[u.kind]=1;
+  });
+  Object.keys(touched).forEach(function(k){_coachSaveList(k==='calGrid'?'cal':k);});
+}
+function coachTrashEmpty(){
+  var n=_coachTrash().length;if(!n)return;
+  if(!confirm('Delete '+(n===1?'this item':'these '+n+' items')+' forever? They can’t be brought back.'))return;
+  D.coachTrash=[];_coachTrashSave();_coachRenderSettings();toast('Trash emptied');
+}
 function coachTrashRestore(ref){
   // by id (the list syncs between devices, so a position can point at another item)
   var tr=_coachTrash();var i=tr.findIndex(function(x){return x&&String(x.id)===String(ref);});
   if(i<0&&typeof ref==='number')i=ref;var t=tr[i];if(!t)return;
+  if(t.ent==='subtask'){
+    var pt=(D.tasks||[]).find(function(x){return String(x.id)===String(t.parent);});
+    if(!pt){toast('The task it belonged to is gone. Restore that task first.');return;}
+    if(!Array.isArray(pt.subtasks))pt.subtasks=[];
+    var si=Object.assign({},t.item);if(pt.subtasks.some(function(s){return s&&String(s.id)===String(si.id);}))si.id=Date.now();
+    pt.subtasks.push(si);save('tasks');tr.splice(i,1);_coachTrashSave();
+    try{renderScreen(curScreen);}catch(_){}
+    _coachRenderSettings();toast('Restored subtask "'+(t.item.title||'')+'"');return;
+  }
   var spec=_coachListFor(t.ent);if(!spec||!spec[0]){toast('Cannot restore that kind of item here.');return;}
   var list=spec[0];
   if(list.some(function(x){return String(x.id)===String(t.item.id);})){toast('It is already back.');}
-  else{list.push(t.item);_coachSaveList(spec[2]);}
+  else{list.push(t.item);if(t.ent==='transaction'&&typeof _finUnforgetBankTx==='function')_finUnforgetBankTx(_agentFin(),t.item);_coachSaveList(spec[2]);_coachTrashRelink(t);}
   tr.splice(i,1);_coachTrashSave();
   try{renderScreen(curScreen);}catch(_){}
   _coachRenderSettings();
@@ -489,13 +519,14 @@ function _coachRenderSettings(){
     '<div style="display:flex;gap:6px;flex-wrap:wrap"><button class="btn btn-p" style="height:28px;font-size:11.5px" onclick="coachStart(\'interview\')">'+(pr.done?(pr.done<pr.total?'Continue the interview':'Talk it through again'):'Start the interview')+'</button>'+(pr.done?'<button class="btn btn-s" style="height:28px;font-size:11.5px" onclick="coachResetInterview()">Restart from scratch</button>':'')+'</div>';
   var trash=_coachTrash();
   var trashHtml=trash.length?trash.map(function(t,i){return '<div style="display:flex;gap:8px;align-items:center;font-size:12px;padding:3px 0"><span style="color:var(--t3);min-width:80px">'+esc(t.ent)+'</span><span style="flex:1">'+esc(t.label)+'</span><span style="color:var(--t3);font-size:11px">'+esc(String(t.at).slice(0,10))+'</span><button class="btn btn-s" style="height:22px;font-size:10.5px;padding:0 8px"'+_act('coachTrashRestore',[t.id!=null?t.id:i])+'>Restore</button></div>';}).join('')
-    :'<div style="font-size:12px;color:var(--t3)">Nothing deleted by the assistant.</div>';
+    :'<div style="font-size:12px;color:var(--t3)">Nothing deleted by the assistant or by Claude.</div>';
+  if(trash.length)trashHtml+='<div style="margin-top:10px"><button class="btn btn-d" style="height:26px;font-size:11px"'+_act('coachTrashEmpty',[])+'>Empty the trash</button></div>';
   body.innerHTML=
     '<div id="coach-checkins-card"></div>'+
     card('🤖 How much the coach does on its own',autoHtml)+
     card('👋 Get-to-know-you interview',intHtml,pr.done+' of '+pr.total+' areas covered. The coach resumes where you left off.')+
     card('🧠 What the coach knows about you',(fieldsHtml?'<div style="margin-bottom:8px">'+fieldsHtml+'</div>':'')+factsHtml+addHtml+(c.profile.facts.length||fk.length?'<div style="margin-top:10px"><button class="btn btn-d" style="height:26px;font-size:11px" onclick="coachForgetAll()">Forget everything</button></div>':''),'Used in every conversation. Remove anything that is wrong or private.')+
-    card('🗑 Deleted by the assistant',trashHtml,'The last '+COACH_TRASH_MAX+' items the assistant deleted — restore any of them.');
+    card('🗑 Deleted by the assistant or Claude',trashHtml,'Up to '+COACH_TRASH_MAX+' items. Restore any of them. When it is full, Claude can’t delete more until you empty it. Deleted notes are in Notes → Trash.');
   _coachRenderCheckins();
 }
 function coachAddFact(){var inp=document.getElementById('coach-add-fact');var area=document.getElementById('coach-add-area');if(!inp||!inp.value.trim())return;var r=_coachRemember(area&&area.value,inp.value);if(!r.ok)toast(r.error);inp.value='';_coachRenderSettings();}

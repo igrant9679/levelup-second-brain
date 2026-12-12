@@ -428,16 +428,20 @@ async function readIdeas(db: any, userId: number): Promise<{ ideas: any[]; sourc
   return { ideas: await _readEntity(db, userId, 'ideas'), source: 'relational' };
 }
 
+class _StrictConflict extends Error {}
 /**
  * Apply one device's per-item changes atomically. An upsert or delete that
  * carries the hash of the item as the device last saw it is refused when the
  * stored item has changed since (another device or a server job edited it):
  * the stored version comes back in `conflicts` so the device can adopt it.
+ * `strict` (-327, Claude's tools): all or nothing. One conflict undoes the whole
+ * change, and a missing item that had a base, or a new id already taken, is one.
  */
 export async function applyEntityChanges(db: any, userId: number, kind: EntityKind, input: {
   upserts: Array<{ id: string; raw: string; baseHash?: string | null }>;
   deletes: Array<{ id: string; baseHash?: string | null }>;
   order?: string[] | null;
+  strict?: boolean;
 }) {
   const table = ENTITY_TABLE[kind];
   const idCol = ENTITY_ID_COL[kind];
@@ -459,10 +463,12 @@ export async function applyEntityChanges(db: any, userId: number, kind: EntityKi
       if (cur) {
         const curHash = _itemHash(String(cur.raw ?? ''));
         if (cur.raw === row.raw) { applied.push({ id: u.id, hash: curHash }); continue; }
-        if (u.baseHash && curHash !== u.baseHash) { conflicts.push({ id: u.id, raw: cur.raw ?? null }); continue; }
+        if (input.strict ? curHash !== u.baseHash : u.baseHash && curHash !== u.baseHash) { conflicts.push({ id: u.id, raw: cur.raw ?? null }); continue; }
         if (kind === 'notes') { const v = versionFromRaw(row[idCol], cur.raw, 'edit'); if (v && _noteTextChanged(cur.raw, row.raw)) history.push({ ...v, prevWrittenAt: cur.syncedAt ? new Date(cur.syncedAt) : null }); }
         const { userId: _u, ...set } = row;
         await tx.update(table).set(set).where(eq(table.id, cur.id));
+      } else if (input.strict && u.baseHash) {
+        conflicts.push({ id: u.id, raw: null }); continue; // deleted on a device meanwhile
       } else {
         await tx.insert(table).values(row);
       }
@@ -478,7 +484,9 @@ export async function applyEntityChanges(db: any, userId: number, kind: EntityKi
       await tx.delete(table).where(eq(table.id, cur.id));
       deleted.push(d.id);
     }
-  });
+    if (input.strict && conflicts.length) throw new _StrictConflict();
+  }).catch((e: unknown) => { if (!(e instanceof _StrictConflict)) throw e; });
+  if (input.strict && conflicts.length) return { applied: [], deleted: [], conflicts };
   for (const v of history) await recordNoteVersion(db, userId, v);
   if (input.order) await _setEntityOrder(db, userId, kind, input.order);
   // Bump updatedAt: the client's offline-merge logic dates server writes by it.
@@ -528,6 +536,7 @@ export async function applyBlobChanges(db: any, userId: number, kind: BlobKind, 
   upserts: Array<{ id: string; raw: string; baseHash?: string | null }>;
   deletes: Array<{ id: string; baseHash?: string | null }>;
   order?: string[] | null;
+  strict?: boolean;
 }) {
   const obj = _isObjectKind(kind);
   const col = (userAppData as any)[kind];
@@ -552,7 +561,9 @@ export async function applyBlobChanges(db: any, userId: number, kind: BlobKind, 
       if (cur !== undefined) {
         const curRaw = JSON.stringify(cur);
         if (curRaw === u.raw) { applied.push({ id, hash: _itemHash(curRaw) }); continue; }
-        if (u.baseHash && _itemHash(curRaw) !== u.baseHash) { conflicts.push({ id, raw: curRaw }); continue; }
+        if (input.strict ? _itemHash(curRaw) !== u.baseHash : u.baseHash && _itemHash(curRaw) !== u.baseHash) { conflicts.push({ id, raw: curRaw }); continue; }
+      } else if (input.strict && u.baseHash) {
+        conflicts.push({ id, raw: null }); continue;
       } else {
         seq.push(id);
       }
@@ -568,6 +579,7 @@ export async function applyBlobChanges(db: any, userId: number, kind: BlobKind, 
       items.delete(id);
       deleted.push(id);
     }
+    if (input.strict && conflicts.length) return; // nothing is written
     let ids = seq.filter((id) => items.has(id));
     if (!obj && input.order) {
       // The device's order for what it knows, then anything it didn't (added
@@ -586,6 +598,7 @@ export async function applyBlobChanges(db: any, userId: number, kind: BlobKind, 
     }
     if (out !== row?.v) await tx.update(userAppData).set({ [kind]: out, updatedAt: new Date() }).where(eq(userAppData.userId, userId));
   });
+  if (input.strict && conflicts.length) return { applied: [], deleted: [], conflicts };
   return { applied, deleted, conflicts };
 }
 

@@ -407,7 +407,7 @@ async function luFleetDisconnect(){
 /* LevelUp for Claude (build -319): the owner's own connector, server/_core/mcp.ts */
 function _lufClaudeHtml(){
   var m=LUF.mcp;if(!m||!m.allowed)return '';
-  return '<div class="luf-connect luf-claude"><b>LevelUp for Claude</b><p>Let Claude (Claude Duet, the Claude apps, Claude Code) plan your day and work in your tasks, projects, goals, notes and calendar. Only your account can connect it. It can’t delete anything or see Money.</p>'+
+  return '<div class="luf-connect luf-claude"><b>LevelUp for Claude</b><p>Let Claude (Claude Duet, the Claude apps, Claude Code) plan your day and work in everything you keep here: tasks and subtasks, notes, projects, clusters, portfolios, goals, ideas, habits, journal, calendar, contacts, deals, sheets and the rest, <b>Money included</b>. Only your account can connect it. What it deletes goes to the trash (Settings → AI Coach, or Notes → Trash), where you can restore it. It can’t delete anything for good, move money, send mail or change settings.</p>'+
     '<p>In Claude open <b>Settings → Connectors → Add custom connector</b>, paste this address, then sign in here when Claude asks and press <b>Allow</b>.</p>'+
     '<label class="luf-m" for="luf-mcp-url">Connector address</label><div class="luf-keyrow"><input id="luf-mcp-url" class="inp" readonly value="'+_lufE(m.url)+'"><button class="btn btn-s"'+_lufA('luFleetCopyMcp',[])+'>Copy</button></div>'+
     '<div class="luf-acts"><button class="luf-link"'+_lufA('luFleetMcpSignOut',[])+'>Sign Claude out</button>'+(m.signedOutAt?' <span class="luf-m">last signed out '+_lufE(_lufAgo(m.signedOutAt))+'</span>':'')+'</div></div>';

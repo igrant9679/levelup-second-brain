@@ -7,35 +7,10 @@ import express from "express";
 import crypto from "crypto";
 import http from "http";
 import type { AddressInfo } from "net";
-import { parseDay, quadrantOf, nextRecurringDue, recurringCopy, goalPct, findItem, runTool, parseTime, createdOf, type McpData, type Stored } from "./_core/mcpTools";
+import { parseDay, quadrantOf, nextRecurringDue, recurringCopy, goalPct, findItem, runTool, parseTime, createdOf } from "./_core/mcpTools";
 import { registerMcpRoutes, redirectOk, signer, newIdAbove } from "./_core/mcp";
 import { _resetRateLimits } from "./_core/rateLimit";
-
-const TODAY = "2026-12-11"; // a Friday
-
-/** An account in memory with the store's contract: per-item writes refused when the base changed. */
-function memory(seed: { tasks?: any[]; notes?: any[]; goals?: any[]; projects?: any[]; calEvents?: any[]; calGrid?: any[] } = {}) {
-  const tasks = new Map<string, string>((seed.tasks || []).map((t) => [String(t.id), JSON.stringify(t)]));
-  const notes = new Map<string, string>((seed.notes || []).map((t) => [String(t.id), JSON.stringify(t)]));
-  let goals = (seed.goals || []).map((g) => ({ ...g }));
-  const lists: any = { projects: seed.projects || [], clusters: [], calEvents: seed.calEvents || [], calGrid: seed.calGrid || [] };
-  const read = (m: Map<string, string>): Stored[] => Array.from(m.values()).map((raw) => ({ item: JSON.parse(raw), raw }));
-  const data: McpData = {
-    async readTasks() { return read(tasks); },
-    async readNotes() { return read(notes); },
-    async readList(col) { return col === "goals" ? goals : lists[col]; },
-    async write(kind, items) {
-      const m = kind === "tasks" ? tasks : notes;
-      const conflicts = items.filter((i) => i.baseRaw != null && m.get(String(i.item.id)) !== i.baseRaw).map((i) => String(i.item.id));
-      if (!conflicts.length) for (const i of items) m.set(String(i.item.id), JSON.stringify(i.item));
-      return { conflicts };
-    },
-    async writeGoals(items) { for (const i of items) goals = goals.map((g) => (String(g.id) === String(i.item.id) ? i.item : g)); },
-  };
-  let n = 1000;
-  return { data, tasks, notes, get goals() { return goals; }, env: () => ({ today: TODAY, nowIso: "2026-12-11T15:00:00.000Z", userName: "Owner", data, newId: () => ++n }) };
-}
-const task = (o: any) => ({ priority: "Medium", status: "Not Started", subtasks: [], tags: [], ...o });
+import { memory, task, TODAY } from "./mcpMemory";
 
 describe("days and task facts", () => {
   it("reads days the way people say them", () => {
@@ -125,8 +100,8 @@ describe("the tools", () => {
 
   it("never overwrites a change made on a device in between", async () => {
     const m = memory({ tasks: [task({ id: 1, title: "Draft plan" })] });
-    const orig = m.data.readTasks;
-    m.data.readTasks = async () => { const r = await orig(); m.tasks.set("1", JSON.stringify(task({ id: 1, title: "Draft plan (edited on phone)" }))); return r; };
+    const orig = m.data.read;
+    m.data.read = async (k) => { const r = await orig(k); m.tasks.set("1", JSON.stringify(task({ id: 1, title: "Draft plan (edited on phone)" }))); return r; };
     const r = await runTool("update_task", { task: 1, priority: "High" }, m.env());
     expect(r.isError).toBe(true);
     expect(r.text).toMatch(/changed on one of your devices/);
@@ -165,7 +140,7 @@ describe("the tools", () => {
   it("changes only what it is sent, and refuses an empty change", async () => {
     const m = memory({ tasks: [task({ id: 1, title: "A", due: "2026-12-01", notes: "keep me" })] });
     const r = await runTool("update_task", { task: 1, due: "", status: "in progress", start_time: "9am" }, m.env());
-    expect(r.text).toMatch(/due date cleared/);
+    expect(r.text).toMatch(/\(due, status, start_time\)/);
     const t = JSON.parse(m.tasks.get("1")!);
     expect(t).toMatchObject({ due: "", status: "In Progress", startTime: "09:00", notes: "keep me" });
     expect((await runTool("update_task", { task: 1 }, m.env())).isError).toBe(true);
@@ -190,7 +165,7 @@ describe("the tools", () => {
   it("adds and reads notes; the body stays Markdown for the app to render", async () => {
     const m = memory({ notes: [{ id: 1, title: "Q1 plan", bodyHtml: "<p>Hire <b>two</b> people</p>", tags: ["plan"] }] });
     expect((await runTool("search_notes", { query: "hire" }, m.env())).text).toMatch(/#1 Q1 plan · Hire two people/);
-    expect((await runTool("get_note", { note: "q1" }, m.env())).text).toMatch(/Hire two people/);
+    expect((await runTool("get_note", { note: "q1" }, m.env())).text).toMatch(/Hire \*\*two\*\* people/);
     const c = await runTool("create_note", { title: "Call notes", body: "# Points\n- one", note_type: "meeting" }, m.env());
     expect(c.changed?.kind).toBe("note");
     const n = JSON.parse(Array.from(m.notes.values())[1]);
@@ -315,7 +290,7 @@ describe("the owner-only door (OAuth + MCP) on a real server", () => {
     expect(init.result.serverInfo.name).toBe("levelup");
     const list = await (await rpc(t.access_token, { jsonrpc: "2.0", id: 2, method: "tools/list" })).json();
     expect(list.result.tools.map((x: any) => x.name)).toContain("create_task");
-    expect(list.result.tools.some((x: any) => /delete/i.test(x.name))).toBe(false);
+    expect(list.result.tools.filter((x: any) => x.annotations.destructiveHint).map((x: any) => x.name)).toEqual(["remove_subtask", "delete_item"]);
     const call = await (await rpc(t.access_token, { jsonrpc: "2.0", id: 3, method: "tools/call", params: { name: "complete_task", arguments: { task: "rent" } } })).json();
     expect(call.result.isError).toBe(false);
     expect(call.result.content[0].text).toMatch(/#1 Pay rent.*Done/);
