@@ -22,6 +22,14 @@ Facts here were true when written; check the code before relying on one.
 
 **LIVE 2026-10-31:** -253..-255 + migration **0061** (`user_app_data.prefs` text → mediumtext; prefs outgrew 64 KB and every prefs save failed with "Sync to server failed … update user_app_data set prefs") pushed e5d370d, CI green, live -255. Next migration **0062**.
 
+**-331 (2026-12-12) — one shared photo per person.** Migration **0071** (`users.photo`, nullable varchar(512)); next migration **0072**; APP_BUILD `2026-12-12-331`; next build **-332**.
+- `team.setPhoto({userId, dataUrl|null})`: your own, or anybody's in the workspace when you OWN it (an admin who is not the owner: only their own). The bytes are sniffed; the file is an ordinary private upload (`/api/files/x/…`, members of that workspace only), and only a link the server made itself is stored. Audited as `member.photo`. `team.listMembers` returns `photo`; `auth.me` carries it too.
+- The photo belongs to the member row, so a person in two workspaces sets one in each (a file opens only in its own workspace).
+- Client: `_photoOf(u)` is the one answer to "which photo" (Team cards and rail, Settings → Teams, assignee pickers); `_photoSave` the one way to change it; `_photoSyncMe` brings your own to this browser's top bar, sidebar and Profile after the member list loads, and takes it away when it was removed elsewhere. The Profile photo and the Team card now use the same window and the same save.
+- **Photos chosen before -331 are not published by themselves**: the old text said "only you see it". They keep showing to the person who chose them, and the Team page offers **Share with the team** (`_photoShareAll`: re-uploads each through `setPhoto`, then drops the private copy). A member is offered only their own old Profile photo.
+- Names without an account still keep a private photo in `D.teams` (`team.uploadMemberAvatar`). `userProfile.uploadAvatar` stays only for tabs opened before this build.
+- Tests: `server/memberPhoto.test.ts` (real MySQL: who may set, who sees, another workspace refused, only real pictures); `check:team` now 37 checks.
+
 **-330 (2026-12-12) — teammate photos go to the right person.** No migration (next is still **0071**); APP_BUILD `2026-12-12-330`; next build **-331**.
 - A photo set on a Team card was looked up in the old local list (`D.teams`) by the ACCOUNT id, but that list has its own numbering: it landed on whoever had that number, or on nobody. `_teamAcctOf` is now the one rule for which account a list entry belongs to (yourself, then account id, email, name), and a photo for an account with no entry makes one, stamped with the account id (never id 1 or role Owner: those mean "me" in that list).
 - Also fixed: closing the photo window while it uploaded lost the photo; opening your own Profile photo and cancelling made the next teammate photo save as yours (one window, its Save button kept the other handler); two people with one name shared a photo.

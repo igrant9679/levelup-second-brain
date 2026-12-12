@@ -90,6 +90,7 @@ export const AUDITED: Record<string, Spec> = {
   "team.deleteMember": { action: "member.delete", target: (i) => ({ targetUserId: i?.userId ?? null, targetType: "user" }) },
   "team.sendPasswordReset": { action: "member.password_reset_link", target: (i) => ({ targetUserId: i?.userId ?? null, targetType: "user" }) },
   "team.setRole": { action: "member.role", target: (i) => ({ targetUserId: i?.userId ?? null, targetType: "user", targetId: i?.role ?? null }) },
+  "team.setPhoto": { action: "member.photo", target: (i) => ({ targetUserId: i?.userId ?? null, targetType: "user", detail: { removed: i?.dataUrl === null } }) },
   "teamInvites.create": { action: "invite.create", target: (i) => ({ targetType: "invite", targetId: i?.email ?? null, detail: { role: i?.role ?? "user" } }) },
   "teamInvites.delete": { action: "invite.delete", target: (i) => ({ targetType: "invite", targetId: i?.id ?? null }) },
   "teamInvites.resend": { action: "invite.resend", target: (i) => ({ targetType: "invite", targetId: i?.id ?? i?.email ?? null }) },

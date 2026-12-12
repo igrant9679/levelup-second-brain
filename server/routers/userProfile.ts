@@ -22,6 +22,7 @@ export function sniffImageType(buf: Buffer): AvatarType | null {
 }
 
 export const userProfileRouter = router({
+  /** Only for tabs opened before -331: the Profile photo is team.setPhoto now. */
   uploadAvatar: protectedProcedure
     .input(
       z.object({

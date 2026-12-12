@@ -8,6 +8,7 @@ import { eq } from "drizzle-orm";
 import { assertOwner, isOwner } from "../_core/ownerGuard";
 import { canOverride } from "../_core/access";
 import { assertSameWorkspace } from "../_core/workspace";
+import { sniffImageType } from "./userProfile";
 
 export const teamRouter = router({
   /**
@@ -22,7 +23,7 @@ export const teamRouter = router({
     for (const u of list) {
       // owner flag (-253): the Team page's role control never offers to change the owner
       const full = await db.getUserById(u.id);
-      out.push({ id: u.id, name: u.name, email: u.email, role: u.role, owner: full ? await isOwner(full as any) : false, lastSignedIn: u.lastSignedIn ? new Date(u.lastSignedIn).toISOString() : null });
+      out.push({ id: u.id, name: u.name, email: u.email, role: u.role, photo: (full as any)?.photo ?? null, owner: full ? await isOwner(full as any) : false, lastSignedIn: u.lastSignedIn ? new Date(u.lastSignedIn).toISOString() : null });
     }
     return out;
   }),
@@ -81,9 +82,33 @@ export const teamRouter = router({
     }),
 
   /**
-   * Upload a team member avatar.
-   * Accepts a base64 data URL (e.g. "data:image/jpeg;base64,...").
-   * Returns the /manus-storage/... URL to store in D.teams member.avatar.
+   * The one photo of a member that everyone in the workspace sees (-331), or
+   * null to take it away. Your own, or anybody's when you own the workspace.
+   * The file is private to the workspace like any other upload.
+   */
+  setPhoto: protectedProcedure
+    .input(z.object({ userId: z.number().int(), dataUrl: z.string().max(7_000_000).nullable() }))
+    .mutation(async ({ ctx, input }) => {
+      if (ctx.user.id !== input.userId) {
+        await assertOwner(ctx.user);
+        await assertSameWorkspace(ctx.user as any, input.userId);
+      }
+      let photo: string | null = null;
+      if (input.dataUrl !== null) {
+        const buffer = Buffer.from(input.dataUrl.replace(/^data:[^;]+;base64,/, ""), "base64");
+        const type = sniffImageType(buffer);
+        if (!type) throw new TRPCError({ code: "BAD_REQUEST", message: "Please choose a PNG, JPEG, WebP or GIF image." });
+        photo = (await storagePut(`team-photos/${input.userId}-${Date.now()}.${type.split("/")[1].replace("jpeg", "jpg")}`, buffer, type)).url;
+      }
+      const dbi = await db.getDb();
+      if (!dbi) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "DB unavailable" });
+      await dbi.update(users).set({ photo }).where(eq(users.id, input.userId));
+      return { photo };
+    }),
+
+  /**
+   * A picture for a name in the caller's own list that has no account (D.teams).
+   * Members' photos go through setPhoto.
    */
   uploadMemberAvatar: protectedProcedure
     .input(

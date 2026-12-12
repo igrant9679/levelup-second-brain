@@ -33,7 +33,7 @@ const LOCAL = [{ id: 1, name: 'Core Team', members: [
 
 // Runs before the app's own scripts: a stand-in server behind fetch.
 const standIn = (meId) => `(()=>{
-  const people=${JSON.stringify(PEOPLE)},me=people.find(p=>p.id===${meId});window.__calls=[];
+  const people=${JSON.stringify(PEOPLE)},me=people.find(p=>p.id===${meId});window.__calls=[];const shared=()=>JSON.parse(sessionStorage.getItem('photos')||'{}');
   if(!localStorage.getItem('lu_teams'))localStorage.setItem('lu_teams',${JSON.stringify(JSON.stringify(LOCAL))});
   // a file picker that always picks the same small picture
   HTMLInputElement.prototype.click=function(){if(this.type!=='file')return;const c=document.createElement('canvas');c.width=c.height=20;c.toBlob(b=>{const d=new DataTransfer();d.items.add(new File([b],'p.png',{type:'image/png'}));this.files=d.files;this.onchange();});};
@@ -43,11 +43,12 @@ const standIn = (meId) => `(()=>{
     const p=/\\/api\\/trpc\\/([\\w.]+)/.exec(String(u&&u.url||u));if(!p)return real(u,i);
     let input;try{input=JSON.parse(i&&i.body||'{}').json;}catch(_){}
     if(i&&i.method==='POST')window.__calls.push([p[1],input]);
-    const a={'auth.me':()=>({id:me.id,name:me.name,email:me.email,role:me.role,isOwner:me.owner}),'team.listMembers':()=>window.__down?null:people.filter(x=>!x.gone),
+    const a={'auth.me':()=>({id:me.id,name:me.name,email:me.email,role:me.role,isOwner:me.owner}),'team.listMembers':()=>window.__down?null:people.filter(x=>!x.gone).map(x=>({...x,photo:shared()[x.id]||null})),
       'team.sendPasswordReset':()=>({sent:true,email:people.find(x=>x.id===input.userId).email}),'team.setRole':()=>{people.find(x=>x.id===input.userId).role=input.role;return {ok:true};},
       'team.deleteMember':()=>{people.find(x=>x.id===input.userId).gone=true;return {success:true};},'teamInvites.list':()=>[],
-      'team.uploadMemberAvatar':()=>({url:'/manifest.webmanifest?photo='+input.memberId}),'userProfile.uploadAvatar':()=>({url:'/manifest.webmanifest?photo=me'})}[p[1]];
-    const v=a&&a();if(/Avatar$/.test(p[1]))await new Promise(r=>setTimeout(r,window.__slow||0));
+      'team.uploadMemberAvatar':()=>({url:'/favicon-192.png?photo=n'+input.memberId}),
+      'team.setPhoto':()=>{if(input.dataUrl!==null&&!/^data:image\\/(png|jpeg);base64,.{50}/.test(input.dataUrl))return null;const s=shared();s[input.userId]=input.dataUrl?'/favicon-192.png?photo='+input.userId:null;sessionStorage.setItem('photos',JSON.stringify(s));return {photo:s[input.userId]};}}[p[1]];
+    const v=a&&a();if(/Avatar$|setPhoto/.test(p[1]))await new Promise(r=>setTimeout(r,window.__slow||0));
     return new Response(JSON.stringify(v?{result:{data:{json:v}}}:{error:{json:{message:'offline check'}}}),{status:v?200:503,headers:{'content-type':'application/json'}});
   };
 })()`;
@@ -68,7 +69,7 @@ async function signIn(id) {
   await br.evaluate(`nav('team')`); await wait(700);
 }
 const look = () => br.evaluate(`(()=>{
-  const cards=[...document.querySelectorAll('#team-main > div:nth-of-type(2) > .cd')],has=(c,re)=>[...c.querySelectorAll('button')].some(b=>re.test(b.textContent));
+  const cards=[...document.querySelectorAll('#team-cards > .cd')],has=(c,re)=>[...c.querySelectorAll('button')].some(b=>re.test(b.textContent));
   return {me:D.creds.userId,invite:[...document.querySelectorAll('#team-main button')].some(b=>/Invite Member/.test(b.textContent)),
     cards:cards.map(c=>{const r=c.getBoundingClientRect();return {who:c.innerText.split('\\n').find(x=>/ · .*@/.test(x))||c.innerText.slice(0,40),text:c.innerText,reset:has(c,/Send reset link/),remove:has(c,/Remove/),access:!!c.querySelector('select[id^="role-"]'),
       fits:[...c.querySelectorAll('button,select')].every(b=>{const q=b.getBoundingClientRect();return q.left>=r.left&&q.right<=r.right+0.5;})};})};})()`);
@@ -104,15 +105,24 @@ try {
   await br.evaluate('window.__slow=400'); await photo('casey@work.test', { close: true }); p = await pics();
   t('after a cancelled Profile photo, and with the window closed while it saves', same(p, { ...none, [R1]: '?photo=2', 'casey@work.test': '?photo=42' }) && !(await br.evaluate('D.creds.avatar')), p);
   await photo('Old Name'); await photo('jordan@work.test');
-  const all = { ...none, [R1]: '?photo=2', 'casey@work.test': '?photo=42', 'Old Name': '?photo=3', 'jordan@work.test': '?photo=41' };
+  const all = { ...none, [R1]: '?photo=2', 'casey@work.test': '?photo=42', 'Old Name': '?photo=n3', 'jordan@work.test': '?photo=41' };
   p = await pics(); t('your own card and a name without an account keep theirs apart', same(p, all), p);
   await br.loadApp(srv.origin + '/'); for (let i = 0; i < 40 && !(await br.evaluate('(_workspaceMembers||[]).length>0')); i++) await wait(250);
   await br.evaluate(`nav('team')`); await wait(700); p = await pics();
   t('photos are still there after a reload', same(p, all), p);
-  t('the assignee pickers show the same photos', await br.evaluate(`_assigneeMembers().filter(m=>m.avatar).map(m=>m.userId+':'+m.avatar.split('=')[1]).sort().join()`) === '2:2,41:41,42:42,null:3', await br.evaluate(`_assigneeMembers().map(m=>[m.name,m.userId,m.avatar])`));
+  t('the assignee pickers show the same photos', await br.evaluate(`_assigneeMembers().filter(m=>m.avatar).map(m=>m.userId+':'+m.avatar.split('=')[1]).sort().join()`) === '2:2,41:41,42:42,null:n3', await br.evaluate(`_assigneeMembers().map(m=>[m.name,m.userId,m.avatar])`));
   await br.evaluate(`[...document.querySelectorAll('#team-main .cd')].find(c=>c.innerText.includes('casey@work.test')).querySelector('[data-act="removeAvatarMember"]').click()`); await wait(400);
+  t('your own photo is in the top bar', /photo=41/.test(await br.evaluate(`document.getElementById('topbar-avatar').src||''`)));
   p = await pics(); t('removing a photo removes that one', same(p, { ...all, 'casey@work.test': '' }) && await br.evaluate(`document.getElementById('avatar-crop-modal').style.display`) !== 'flex', p);
 
+  // a photo from before -331 sits in the owner's own list until they share it
+  await br.evaluate(`(()=>{const m=D.teams[0].members.find(m=>m.id===2);m.avatar='/favicon-192.png?photo=old';save('teams');renderTeam();})()`); await wait(300);
+  t('a photo only the owner sees is offered for sharing', /Only you see the photos of 1 person[\s\S]*Casey Vale/.test(await br.evaluate(`(document.getElementById('photo-share')||{}).innerText||''`)) && (await pics())['casey@work.test'] === '?photo=old');
+  await shot('team-share.png');
+  await br.evaluate(`window.__slow=0;document.querySelector('#photo-share button').click()`); await wait(900);
+  p = await pics(); t('sharing gives it to the account and clears the private copy', same(p, all) && !(await br.evaluate(`!!document.getElementById('photo-share')||D.teams[0].members.some(m=>m.id===2&&m.avatar)`)), p);
+
+  await br.evaluate('window.__calls.length=0');
   await press('casey@work.test', '/Send reset link/');
   let calls = await br.evaluate('window.__calls.filter(c=>/^team\\./.test(c[0]))');
   t('Send reset link asks first and goes to that account', calls.length === 1 && calls[0][0] === 'team.sendPasswordReset' && calls[0][1].userId === 42 && /casey@work\.test/.test(await br.evaluate('window.__confirm')), calls);
@@ -145,6 +155,17 @@ try {
   await signIn(42); v = await look();
   t('an admin can remove a member, and nothing else', !v.invite && v.cards.every((c) => !c.access && !c.reset) && card(v, 'robin2@work.test').remove && !card(v, 'jordan@work.test').remove, v);
   await signIn(44); v = await look();
+  p = await pics();
+  t('a member sees the shared photos, not the ones in the owner’s own list', p['jordan@work.test'] === '?photo=41' && p['casey@work.test'] === '?photo=42' && p[R1] === '?photo=2' && p['Old Name'] === '', p);
+  const can = () => br.evaluate(`[...document.querySelectorAll('#team-cards .cd')].filter(c=>c.querySelector('[data-act="uploadMemberAvatar"]')).map(c=>(/[\\w.]+@work\\.test/.exec(c.innerText)||['name'])[0]).sort().join()`);
+  t('and can set only their own', await can() === 'name,robin2@work.test' && !(await br.evaluate(`!!document.querySelector('#team-cards [data-act="removeAvatarMember"]')`)), await can());
+  await br.evaluate(`nav('settings')`); await wait(400); await br.evaluate('uploadUserAvatar()'); await wait(400); await br.evaluate(`document.getElementById('avatar-crop-save-btn').click()`); await wait(700);
+  t('a Profile photo is the shared one', /photo=44/.test(await br.evaluate(`document.getElementById('prof-av').src||''`)) && (await br.evaluate(`window.__calls.filter(c=>c[0]==='team.setPhoto').map(c=>c[1].userId).join()`)) === '44');
+  await shot('profile.png');
+  await signIn(41); p = await pics(); t('and the owner sees it', p['robin2@work.test'] === '?photo=44', p);
+  await br.evaluate(`[...document.querySelectorAll('#team-cards .cd')].find(c=>c.innerText.includes('robin2@')).querySelector('[data-act="removeAvatarMember"]').click()`); await wait(400);
+  await signIn(44); v = await look();
+  t('the owner can take it away, and it goes from the top bar too', (await pics())['robin2@work.test'] === '' && await br.evaluate(`document.getElementById('topbar-avatar').tagName`) !== 'IMG');
   t('a member sees no buttons', !v.invite && v.cards.length >= 4 && v.cards.every((c) => !c.access && !c.reset && !c.remove), v);
   t('Settings offers a member nothing to manage', /The workspace owner invites people/.test(s = await tab()) && !/Manage on/.test(s), s);
 } finally { await br.close(); srv.close(); }

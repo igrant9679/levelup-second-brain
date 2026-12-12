@@ -67,6 +67,8 @@ export const users = mysqlTable("users", {
   /** 'operator' = the platform operator (on the login row only). Manages
    *  workspaces; never grants access to a workspace's data. */
   platformRole: varchar("platformRole", { length: 16 }),
+  /** The person's photo in this workspace (-331): a private file link only its members can open. team.setPhoto. */
+  photo: varchar("photo", { length: 512 }),
 }, (t) => ({
   idxWorkspace: index("idx_users_workspace").on(t.workspaceId),
   idxAccount: index("idx_users_account").on(t.accountId),

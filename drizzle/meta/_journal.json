@@ -498,6 +498,13 @@
       "when": 1792002000000,
       "tag": "0070_mail_copies",
       "breakpoints": true
+    },
+    {
+      "idx": 71,
+      "version": "5",
+      "when": 1792088400000,
+      "tag": "0071_member_photo",
+      "breakpoints": true
     }
   ]
 }

@@ -40,9 +40,9 @@ function renderSettingsHTML(){
   <!-- Profile --><div id="sp-0" class="sp">
   <h3 style="font-size:14px;font-weight:600;margin-bottom:12px">\ud83d\udc64 Profile</h3>
   <div style="display:flex;align-items:center;gap:14px;margin-bottom:16px;padding:12px;background:var(--s2);border-radius:8px">
-  <div style="position:relative;flex-shrink:0;cursor:pointer" title="Click to change photo" onclick="uploadUserAvatar()">
+  <div style="position:relative;flex-shrink:0;cursor:pointer" title="Choose your photo (everyone in this workspace sees it)" onclick="uploadUserAvatar()">
     ${D.creds.avatar
-      ?`<img src="${D.creds.avatar}" id="prof-av" alt="avatar" style="width:56px;height:56px;border-radius:50%;object-fit:cover;border:2px solid var(--ac);display:block">`
+      ?`<img src="${esc(D.creds.avatar)}" id="prof-av" alt="avatar" style="width:56px;height:56px;border-radius:50%;object-fit:cover;border:2px solid var(--ac);display:block">`
       :`<div style="width:56px;height:56px;border-radius:50%;background:var(--ac);color:#fff;font-size:20px;font-weight:700;display:flex;align-items:center;justify-content:center" id="prof-av">${initials}</div>`
     }
     <div style="position:absolute;bottom:0;right:0;width:18px;height:18px;background:var(--ac);border-radius:50%;display:flex;align-items:center;justify-content:center;font-size:10px;border:2px solid var(--s2)">📷</div>
@@ -2539,29 +2539,58 @@ function importData(file){
 // ---- Profile picture upload ----
 // ---- Avatar crop state ----
 let _avatarMemberId=null,_avatarImg=null,_avatarOffX=0,_avatarOffY=0,_avatarDragging=false,_avatarDragStartX=0,_avatarDragStartY=0,_avatarDragOffX=0,_avatarDragOffY=0;
-// Team photos live in the person's own list (D.teams). An account is found by its account id, a name
-// without an account by its place in that list; until -330 the two were mixed up, so a photo went to
-// whoever had that number in the list, or to nobody.
+// One photo per person (-331): it belongs to the account (users.photo) and everyone in the workspace
+// sees it. You set your own (Profile or your Team card); the owner can set anybody's. A photo chosen
+// before -331 sat in the chooser's own data (D.teams, or D.creds.avatar for yourself): it keeps showing
+// to them until it is shared. Names without an account still keep theirs in D.teams.
 function _teamPhotoEntries(p){
   if(p.userId==null)return _teamLocal().filter(m=>m.id===p.listId&&m.name===p.name);
   const u=(_workspaceMembers||[]).find(x=>Number(x.id)===Number(p.userId));
   return u?_teamAllFor(u):[];
 }
-function _teamPhotoSet(p,url){
-  const u=p.userId==null?null:(_workspaceMembers||[]).find(x=>Number(x.id)===Number(p.userId));
-  if(p.userId!=null&&!u)return false;
-  let m=u?_teamLocalFor(u):_teamPhotoEntries(p)[0];
-  if(!m){
-    if(!u)return false;
-    if(!Array.isArray(D.teams))D.teams=[];
-    if(!D.teams.length)D.teams.push({id:1,name:'Team',members:[]});
-    const t=D.teams[0];t.members=t.members||[];
-    // never 1 or Owner: those mean "me" in this list
-    m={id:Math.max(2,nextId(t.members)),userId:Number(u.id),name:u.name||u.email||'No name',email:u.email||'',role:'Member',color:'#6366f1',perms:{}};
-    t.members.push(m);
+function _photoMine(id){return !!(D.creds&&D.creds.userId)&&Number(id)===Number(D.creds.userId);}
+function _photoCanSet(id){return _photoMine(id)||(_workspaceMembers||[]).some(u=>u.owner&&_photoMine(u.id));}
+function _photoOf(u){return u.photo||(_teamLocalFor(u)||{}).avatar||(_photoMine(u.id)&&D.creds.avatar)||'';}
+function _photoCreds(url){
+  if(url){D.creds.avatar=url;D.creds.avatarShared=true;}else{delete D.creds.avatar;delete D.creds.avatarShared;}
+  localStorage.setItem('lu_creds',JSON.stringify(D.creds));updateProfileUI();
+}
+/** After the member list loads: my photo may have been set or taken away on another device, or by the owner. */
+function _photoSyncMe(){
+  const me=(_workspaceMembers||[]).find(u=>_photoMine(u.id));if(!me)return;
+  if(me.photo?D.creds.avatar!==me.photo||!D.creds.avatarShared:D.creds.avatarShared)_photoCreds(me.photo);
+}
+/** Set (a data: URL) or take away (null) a member's photo for everyone; the old private copy goes. */
+async function _photoSave(userId,dataUrl){
+  const r=await _trpc('team.setPhoto',{userId:Number(userId),dataUrl},'mutation');
+  const u=(_workspaceMembers||[]).find(x=>Number(x.id)===Number(userId));if(u)u.photo=r.photo;
+  const old=_teamPhotoEntries({userId}).filter(m=>m.avatar);
+  if(old.length){old.forEach(m=>{delete m.avatar;});save('teams');}
+  if(_photoMine(userId))_photoCreds(r.photo);
+}
+function _photoRedraw(){if(curScreen==='settings')renderSettings();else if(curScreen==='team')renderTeam();}
+function _photoToShare(){return (_workspaceMembers||[]).filter(u=>!u.photo&&_photoCanSet(u.id)&&_photoOf(u));}
+function _photoShareNote(){
+  const l=_photoToShare();if(!l.length)return '';
+  const mine=l.length===1&&_photoMine(l[0].id);
+  return '<div id="photo-share" class="cd" role="status" style="padding:10px 14px;margin-bottom:14px;display:flex;align-items:center;gap:10px;flex-wrap:wrap;font-size:12px"><span style="flex:1;min-width:200px;overflow-wrap:anywhere">'+
+    (mine?'📷 <b>Only you see your photo.</b> Share it so everyone in this workspace does.':'📷 <b>Only you see the photos of '+l.length+(l.length===1?' person':' people')+'</b>: '+esc(l.map(u=>u.name||u.email).join(', '))+'. Share them so everyone in this workspace does.')+
+    '</span><button type="button" class="btn btn-p" style="font-size:12px"'+_act('_photoShareAll')+'>Share with the team</button></div>';
+}
+async function _photoShareAll(){
+  const btn=this&&this.tagName==='BUTTON'?this:null;if(btn){btn.disabled=true;btn.textContent='Sharing…';}
+  let done=0;const bad=[];
+  for(const u of _photoToShare()){
+    try{
+      const r=await fetch(_photoOf(u),{credentials:'include'}),b=r.ok?await r.blob():null;
+      if(!b||!/^image\//.test(b.type))throw new Error('not a picture');
+      const url=await new Promise((ok,no)=>{const f=new FileReader();f.onload=()=>ok(f.result);f.onerror=()=>no(f.error);f.readAsDataURL(b);});
+      await _photoSave(u.id,url);done++;
+    }catch(e){console.warn('[photos] could not share',u.id,e&&e.message);bad.push(u.name||u.email);}
   }
-  if(u)m.userId=Number(u.id);
-  m.avatar=url;save('teams');return true;
+  _photoRedraw();
+  if(bad.length)toast({type:'warn',title:(done?'Shared '+done+', but not all':'The photos were not shared'),msg:'Add the photo again for: '+bad.join(', '),duration:9000});
+  else toast({type:'success',title:done===1?'Photo shared':done+' photos shared',msg:'Everyone in this workspace sees '+(done===1?'it':'them')+' now.'});
 }
 function uploadMemberAvatar(userId,listId,name){
   const input=document.createElement('input');
@@ -2582,9 +2611,7 @@ function uploadMemberAvatar(userId,listId,name){
         if(zoomEl){zoomEl.value='1';}
         const modal=document.getElementById('avatar-crop-modal');
         if(modal){
-          // the window is shared with your own Profile photo: make it this one's again
           const title=modal.querySelector('div[style*="font-size:15px"]');if(title)title.textContent='📷 Crop Photo';
-          const btn=document.getElementById('avatar-crop-save-btn');if(btn)btn.onclick=saveAvatarCrop;
           modal.style.display='flex';
         }
         _avatarDraw();
@@ -2663,11 +2690,15 @@ async function saveAvatarCrop(){
   try{
     // Export canvas as JPEG data URL
     const dataUrl=canvas.toDataURL('image/jpeg',0.92);
-    const res=await _trpc('team.uploadMemberAvatar',{memberId:Number(who.userId!=null?who.userId:who.listId),dataUrl,mimeType:'image/jpeg'},'mutation');
-    if(!_teamPhotoSet(who,res.url))throw new Error('That person is no longer in the list');
+    if(who.userId!=null)await _photoSave(who.userId,dataUrl);
+    else{
+      const res=await _trpc('team.uploadMemberAvatar',{memberId:Number(who.listId),dataUrl,mimeType:'image/jpeg'},'mutation');
+      const m=_teamPhotoEntries(who)[0];if(!m)throw new Error('That person is no longer in the list');
+      m.avatar=res.url;save('teams');
+    }
     if(_avatarMemberId===who)closeAvatarCrop();
-    renderTeam();
-    toast('✅ Photo saved');
+    _photoRedraw();
+    toast({type:'success',title:'Photo saved',msg:who.userId!=null?'Everyone in this workspace sees it.':'Only you see it: this name has no account.'});
   }catch(err){
     console.error('Avatar upload error:',err);
     toast('❌ Upload failed: '+(err.message||'Unknown error'));
@@ -2675,12 +2706,18 @@ async function saveAvatarCrop(){
     if(btn){btn.disabled=false;btn.textContent='Save Photo';}
   }
 }
-function removeAvatarMember(userId,listId,name){
-  const l=_teamPhotoEntries({userId,listId,name});
-  if(!l.length)return;
-  l.forEach(m=>{delete m.avatar;});
-  save('teams');
-  renderTeam();
+async function removeAvatarMember(userId,listId,name){
+  const u=userId==null?null:(_workspaceMembers||[]).find(x=>Number(x.id)===Number(userId));
+  if(_photoMine(userId)||(u&&u.photo)){
+    if(!confirm('Remove '+(_photoMine(userId)?'your photo':'the photo of '+((u&&u.name)||'this member'))+' for everyone in this workspace?'))return;
+    try{await _photoSave(userId,null);}catch(e){toast({type:'error',title:'Could not remove the photo',msg:String(e&&e.message||e).slice(0,160)});return;}
+  }else{
+    const l=_teamPhotoEntries({userId,listId,name});
+    if(!l.length)return;
+    l.forEach(m=>{delete m.avatar;});
+    save('teams');
+  }
+  _photoRedraw();
   toast('🗑️ Photo removed');
 }
 // Settings → Teams (-329): the workspace's real accounts. It used to list D.teams, a list in the
@@ -2697,7 +2734,7 @@ function _setTeamHtml(){
   return '<p style="font-size:11px;color:var(--t2);margin-bottom:10px">Everyone who can sign in to this workspace. '+(owner?'Invite people, change their access, send a password reset link or remove someone on the Team page.':'The workspace owner invites people and sets their access.')+'</p>'+
     '<div class="team-card"><div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-bottom:10px"><div style="font-size:14px;font-weight:600">'+list.length+(list.length===1?' member':' members')+'</div>'+btn(owner?'👥 Manage on the Team page':'👥 Open the Team page','nav',['team'],'btn-p')+'</div>'+
     list.map(u=>{const n=u.name||u.email||'No name',b=_teamLocalFor(u),seen=u.lastSignedIn?'last seen '+timeAgo(u.lastSignedIn):'never signed in';
-      return row(av(n,b&&b.color,b&&b.avatar),esc(n)+(Number(u.id)===me?' (you)':''),esc(u.email||'No email')+' · '+esc(seen),'<span class="pill" style="font-size:11px;background:var(--s3);color:var(--t1)">'+(u.owner?'Owner':u.role==='admin'?'Admin':'Member')+'</span>');}).join('')+'</div>'+
+      return row(av(n,b&&b.color,_photoOf(u)),esc(n)+(Number(u.id)===me?' (you)':''),esc(u.email||'No email')+' · '+esc(seen),'<span class="pill" style="font-size:11px;background:var(--s3);color:var(--t1)">'+(u.owner?'Owner':u.role==='admin'?'Admin':'Member')+'</span>');}).join('')+'</div>'+
     (old.length?'<div class="team-card"><div style="font-size:13px;font-weight:600">Names without an account</div><p style="font-size:11px;color:var(--t2);margin:2px 0 6px">These are only names in your own list. They can\'t sign in or see anything.</p>'+
       old.map(m=>row(av(m.name,m.color,m.avatar),esc(m.name),esc(m.email||'No email'),btn('✕ Take off the list','_setTeamDropName',[m.id,m.name],'btn-s'))).join('')+'</div>':'');
 }
@@ -4382,75 +4419,8 @@ function updateProfileUI(){
   document.querySelectorAll('#sb-name').forEach(el=>el.textContent=name);
   document.querySelectorAll('#sb-email').forEach(el=>el.textContent=email);
 }
-function uploadUserAvatar(){
-  const input=document.createElement('input');
-  input.type='file';
-  input.accept='image/jpeg,image/png,image/webp,image/gif';
-  input.onchange=()=>{
-    const file=input.files&&input.files[0];
-    if(!file)return;
-    if(file.size>10*1024*1024){toast('⚠️ Image must be under 10 MB');return;}
-    const reader=new FileReader();
-    reader.onload=(e)=>{
-      const img=new Image();
-      img.onload=()=>{
-        // Reuse the team member avatar crop modal
-        _avatarMemberId='__user__';
-        _avatarImg=img;
-        _avatarOffX=0;_avatarOffY=0;
-        const zoomEl=document.getElementById('avatar-zoom');
-        if(zoomEl){zoomEl.value='1';}
-        const modal=document.getElementById('avatar-crop-modal');
-        if(modal){
-          // Retitle the modal for user avatar
-          const title=modal.querySelector('div[style*="font-size:15px"]');
-          if(title)title.textContent='📷 Crop Profile Photo';
-          // Override the save button to call saveUserAvatarCrop
-          const btn=document.getElementById('avatar-crop-save-btn');
-          if(btn){btn.onclick=saveUserAvatarCrop;}
-          modal.style.display='flex';
-        }
-        _avatarDraw();
-        _avatarBindEvents();
-      };
-      img.src=e.target.result;
-    };
-    reader.readAsDataURL(file);
-  };
-  input.click();
-}
-async function saveUserAvatarCrop(){
-  const canvas=document.getElementById('avatar-crop-canvas');
-  if(!canvas)return;
-  const btn=document.getElementById('avatar-crop-save-btn');
-  if(btn){btn.disabled=true;btn.textContent='Saving…';}
-  try{
-    const dataUrl=canvas.toDataURL('image/jpeg',0.92);
-    const res=await _trpc('userProfile.uploadAvatar',{dataUrl,mimeType:'image/jpeg'},'mutation');
-    D.creds.avatar=res.url;
-    saveAll();
-    closeAvatarCrop();
-    // Re-render settings to show new avatar
-    renderSettings();
-    updateProfileUI();
-    toast('✅ Profile photo updated!');
-  }catch(err){
-    console.error('User avatar upload error:',err);
-    toast('❌ Upload failed: '+(err.message||'Unknown error'));
-  }finally{
-    if(btn){btn.disabled=false;btn.textContent='Save Photo';}
-    // Restore save button to team avatar handler
-    const btn2=document.getElementById('avatar-crop-save-btn');
-    if(btn2)btn2.onclick=saveAvatarCrop;
-  }
-}
-function removeUserAvatar(){
-  delete D.creds.avatar;
-  saveAll();
-  renderSettings();
-  updateProfileUI();
-  toast('🗑️ Profile photo removed');
-}
+function uploadUserAvatar(){uploadMemberAvatar(Number(D.creds.userId),null,null);}
+function removeUserAvatar(){removeAvatarMember(Number(D.creds.userId),null,null);}
 function updateProfileCompleteness(){
   // Update the progress bar and missing-fields text live without re-rendering the full settings panel
   const fields=[

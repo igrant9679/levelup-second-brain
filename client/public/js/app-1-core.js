@@ -5351,6 +5351,7 @@ async function _loadWorkspaceMembers(){
     const res=await _trpc('team.listMembers',undefined,'query');
     if(Array.isArray(res)){
       _workspaceMembers=res;
+      if(typeof _photoSyncMe==='function')_photoSyncMe();
       if(typeof curScreen!=='undefined'&&curScreen==='team'&&typeof renderTeam==='function')renderTeam();
     }
   }catch(_){ /* non-fatal — fall back to blob members */ }
@@ -5366,7 +5367,7 @@ function _assigneeMembers(){
     const k=u.name.trim().toLowerCase();
     if(seen.has(k))continue; seen.add(k);
     const b=_teamLocalFor(u)||{};
-    out.push({ name:u.name, role:u.role||b.role||'member', color:b.color||'#6366f1', avatar:b.avatar, userId:u.id });
+    out.push({ name:u.name, role:u.role||b.role||'member', color:b.color||'#6366f1', avatar:_photoOf(u)||undefined, userId:u.id });
   }
   for(const m of blob){
     if(!m||!m.name)continue;
