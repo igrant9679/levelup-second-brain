@@ -176,7 +176,7 @@ describe("sign-up and billing, end to end (real MySQL + fake Stripe)", () => {
     expect(team).toMatchObject({ buyable: true, perSeat: true, monthly: { amount: 1200, currency: "usd", interval: "month" }, yearly: { amount: 12000, interval: "year" } });
     expect(team.priceMonthly).toBeUndefined();                       // price ids are not published
     expect(pub.plans.find((p: any) => p.key === "business").buyable).toBe(false);
-    expect((await q("SELECT action FROM audit_log WHERE action = 'billing.config_change'")).length).toBe(1);
+    expect(await auditCount("billing.config_change", 1)).toBe(1);
     // -289 launch checklist: every required step done, the price ids were found in Stripe, nothing secret in it
     const rd = await op.billing.opReadiness();
     expect(rd.ready).toBe(true);
