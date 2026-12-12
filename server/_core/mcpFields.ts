@@ -205,12 +205,12 @@ export const TYPES: TypeDef[] = [
   },
   {
     type: "event", label: "calendar event", kind: "calGrid", title: "title", trash: "event", day: "dateStr", as: ["events", "calendar_event"],
-    about: "An event on LevelUp's own calendar. Events from Outlook or Google can be read here but are changed in the app, where the change reaches that calendar.",
+    about: "An event on LevelUp's own calendar or on a connected Outlook / Google one, where a change here is made too. Meetings with other guests can be read but are changed in Outlook or Google, and nobody is ever invited from here.",
     line: ["date", "start", "end", "location", "calendar"],
     fresh: { color: "var(--ac)", location: "", attendees: [], desc: "" },
     fields: {
-      title: T("", 300), dateStr: DAY("", { n: "date" }), start: { k: "time" }, end: { k: "time" }, isAllDay: BOOL("", { n: "all_day" }), location: T("", 300), attendees: { k: "tags", d: "Names (nobody is invited)" }, desc: T("", 20000, { n: "description" }), color: COLOR,
-      rrule: JSONF("rrule", "Repeat: {freq: daily|weekdays|weekly|monthly|yearly, interval, by_day: [0-6, 0 = Sunday], until, count}; null stops it. A change here is for the whole series", { n: "repeat" }), linkedTaskId: REF("task"), calName: RO("Which outside calendar it comes from", { n: "calendar" }), source: RO(),
+      title: T("", 300), dateStr: DAY("", { n: "date" }), start: { k: "time" }, end: { k: "time" }, isAllDay: BOOL("", { n: "all_day" }), endDate: DAY("Last day of an all-day event that runs over several", { n: "end_date", virtual: true }), location: T("", 300), attendees: { k: "tags", d: "Names (nobody is invited)" }, desc: T("", 20000, { n: "description" }), color: COLOR,
+      rrule: JSONF("rrule", "Repeat: {freq: daily|weekdays|weekly|monthly|yearly, interval, by_day: [0-6, 0 = Sunday], until, count}; null stops it. A change here is for the whole series", { n: "repeat" }), linkedTaskId: REF("task"), calName: T("Which calendar a new event goes on: LevelUp (the default) or a connected account's address. The calendar tool names them", 200, { n: "calendar", createOnly: true }), spanDays: RO("How many days it runs", { n: "days" }), editable: RO("For an outside event: whether it can be changed from here", { n: "can_change" }), source: RO(),
     },
   },
   {

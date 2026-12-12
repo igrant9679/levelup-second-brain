@@ -43,6 +43,15 @@ const toNum = (ymd: string) => { const m = DAY_RE.exec(ymd); return m ? Date.UTC
 const fromNum = (n: number) => new Date(n).toISOString().slice(0, 10);
 export const addDays = (ymd: string, n: number) => fromNum(toNum(ymd) + n * 86400000);
 export const dowOf = (ymd: string) => new Date(toNum(ymd)).getUTCDay();
+// ─── tool schemas ──────────────────────────────────────────────────────────
+export const str = (d: string) => ({ type: "string", description: d });
+export const list = (d: string) => ({ type: "array", items: { type: "string" }, description: d });
+export const obj = (d: string) => ({ type: "object", description: d });
+export const READ = { readOnlyHint: true, openWorldHint: false };
+export const ADD = { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false };
+export const CHANGE = { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false };
+export const REMOVE = { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: false };
+
 export const DOW = ["sunday", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday"];
 const MONTHS = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
 

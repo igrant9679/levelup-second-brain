@@ -316,3 +316,45 @@ describe("the field list itself", () => {
     expect(m.all("projects")).toHaveLength(0);
   });
 });
+
+describe("calendars (build -328)", () => {
+  const accounts = { accounts: [{ slot: "microsoft", email: "jordan@work.test", can: { calendar: true } }, { slot: "google", email: "jordan@gmail.test", can: { calendar: true } }, { slot: "google2", email: "old@gmail.test", can: { calendar: false } }] };
+  const row = (o: any) => ({ id: "ms:1", source: "microsoft", acct: "microsoft", calKey: "microsoft", calName: "jordan@work.test", extId: "X1", editable: true, title: "Standup", dateStr: "2026-12-14", start: "10:00", end: "10:30", time: "10:00", hour: 10, endHour: 11, isAllDay: 0, desc: "", ...o });
+  const write = (answer: any) => ({ "oauthSync.accounts": () => accounts, "oauthSync.calendarWrite": (i: any) => (typeof answer === "function" ? answer(i) : answer) });
+
+  it("adds to the calendar asked for, with the id the next pull would give it", async () => {
+    const m = memory({}, write({ ok: true, id: "jordan@gmail.test|abc", webLink: null }));
+    const r = await ok(m, "create_event", { title: "Away", date: "2026-12-21", end_date: "2026-12-23", all_day: true, calendar: "google" });
+    const sent = m.called.find((c) => c.path === "oauthSync.calendarWrite")!.input;
+    expect(sent).toMatchObject({ provider: "google", op: "create", timeZone: "America/New_York", event: { title: "Away", start: "2026-12-21T00:00:00", end: "2026-12-24T00:00:00", isAllDay: true } });
+    const [e] = m.all("calGrid"); let h = 0x811c9dc5; for (const c of "jordan@gmail.test|abc") h = Math.imul(h ^ c.charCodeAt(0), 0x01000193);
+    expect(e).toMatchObject({ id: "google:" + (h >>> 0).toString(16), source: "google", acct: "google", calKey: "google", spanDays: 3, editable: true }); expect(r.text).toMatch(/Nobody was invited/);
+    expect((await ok(m, "calendar", { from: "2026-12-21", to: "2026-12-24" })).text).toMatch(/12-23 \(wed\):[^]*all day: Away \(continued\)[^]*12-24 \(thu\): nothing/i);
+    expect(await bad(m, "create_event", { title: "x", date: "today", calendar: "old@gmail.test" })).toMatch(/isn't connected/);
+    expect(await bad(m, "create_event", { title: "x", date: "today", calendar: "outlook", attendees: ["Pat"] })).toMatch(/never invites/);
+    expect(m.all("calGrid")).toHaveLength(1);
+  });
+  it("moves and deletes at the provider first, and leaves the row alone when refused", async () => {
+    let answer: any = { ok: true };
+    const m = memory({ calGrid: [row({}), row({ id: "ms:2", extId: "X2", editable: false, title: "Board" }), row({ id: "ms:3", extId: "X3", title: "Night", start: "22:00", end: "02:00", spanMins: 240 }), row({ id: "ms:4", extId: "X4", title: "Long", desc: "z".repeat(255) })] }, write(() => { if (answer instanceof Error) throw answer; return answer; }));
+    const sends = () => m.called.filter((c) => c.path === "oauthSync.calendarWrite");
+    await ok(m, "update_event", { event: "ms:1", date: "2026-12-15", start: "15:00" });
+    expect(sends()[0].input).toMatchObject({ op: "update", extId: "X1", event: { start: "2026-12-15T15:00:00", end: "2026-12-15T15:30:00" } }); expect(m.get("calGrid", "ms:1")).toMatchObject({ dateStr: "2026-12-15", start: "15:00", end: "15:30", hour: 15 });
+    await ok(m, "update_event", { event: "ms:3", start: "23:00" });
+    expect(sends()[1].input.event).toMatchObject({ start: "2026-12-14T23:00:00", end: "2026-12-15T03:00:00" });
+    await ok(m, "update_event", { event: "ms:1", color: "#3b82f6" }); expect(sends()).toHaveLength(2); // LevelUp's own field
+    for (const [args, why] of [[{ event: "ms:2", start: "09:00" }, /meeting with other people/], [{ event: "ms:1", attendees: ["Pat"] }, /Guests are added/], [{ event: "ms:1", repeat: { freq: "daily" } }, /repeats is changed/], [{ event: "ms:4", description: "new" }, /only the start of that description/], [{ event: "ms:1", calendar: "google" }, /only when a calendar event is created/]] as const) expect(await bad(m, "update_event", args)).toMatch(why);
+    expect(await bad(m, "delete_event", { event: "ms:2" })).toMatch(/Cancel or decline it in Outlook/); expect(sends()).toHaveLength(2);
+    answer = new Error("timeout"); const before = m.get("calGrid", "ms:1");
+    expect(await bad(m, "update_event", { event: "ms:1", start: "08:00" })).toMatch(/can't tell whether/); expect(m.get("calGrid", "ms:1")).toEqual(before);
+    answer = { ok: false, status: 500, error: "500 <secret>" }; expect(await bad(m, "delete_event", { event: "ms:1" })).toMatch(/didn't accept it \(answer 500\)/);
+    answer = { ok: false, gone: true }; expect(await bad(m, "update_event", { event: "ms:1", start: "08:00" })).toMatch(/no longer exists/); expect(m.get("calGrid", "ms:1")).toBeUndefined();
+    answer = { ok: true }; expect((await ok(m, "delete_event", { event: "ms:3" })).text).toMatch(/Deleted Items/); expect(m.get("calGrid", "ms:3")).toBeUndefined(); expect(m.all("coachTrash")).toHaveLength(0);
+  });
+  it("finds free time around every event, late ones and tasks included", async () => {
+    const m = memory({ calGrid: [row({ dateStr: "2026-12-14", start: "09:00", end: "10:30" }), row({ id: "ms:2", extId: "X2", dateStr: "2026-12-13", start: "22:00", end: "09:30", spanMins: 690, title: "Flight" }), { id: 5, title: "Holiday", dateStr: "2026-12-15", isAllDay: 1 }], tasks: [task({ id: 1, title: "Call", due: "2026-12-14", startTime: "13:00", estimatedMins: 60 })] });
+    const t = (await ok(m, "free_time", { from: "2026-12-12", to: "2026-12-15", minutes: 45 })).text;
+    expect(t).toMatch(/2026-12-14 \(Mon\): 10:30–13:00, 14:00–17:00\n/); expect(t).toMatch(/2026-12-15 \(Tue\): 09:00–17:00 · all day: Holiday/); expect(t).not.toMatch(/12-12|12-13/);
+    expect((await ok(m, "free_time", { from: "today", to: "today" })).text).toMatch(/2026-12-11 \(Fri\): 10:00–17:00/); // it is 10:00 now
+  });
+});

@@ -17,6 +17,7 @@ import {
 } from "./mcpBase";
 import { TYPES, fieldOf, norm, publicName, typeOf, type Field, type TypeDef } from "./mcpFields";
 import { safeColor, sanitizeSheetColumns, sanitizeSheetRows, sanitizeSlides } from "./deckSheetSanitize";
+import { createOutside, deleteOutside, isOutside, shapeEvent, updateOutside } from "./mcpCalendar";
 import { billDue, billOccurrences, billPaidThrough, billSetPaid, billWindow } from "./billSchedule";
 
 const err = (text: string): ToolResult => ({ text, isError: true });
@@ -381,7 +382,6 @@ export async function applyFields(def: TypeDef, item: any, input: { fields?: any
 }
 
 // ─── the app's own bookkeeping, per type ───────────────────────────────────
-const isOutside = (e: any) => !!(e && (e.source === "microsoft" || (e.source === "google" && e.acct)));
 const monthDay = (v: string) => { const [y, m, d] = v.split("-").map(Number); return { y, m, d }; };
 
 /** Runs after the fields are set, before the save. `cur` is null for a new item. */
@@ -446,23 +446,7 @@ async function settle(def: TypeDef, cur: any, next: any, keys: Set<string>, ctx:
       next.value = next.value ?? 0; next.updatedAt = now;
       break;
     }
-    case "event": {
-      if (isOutside(cur)) return `This event comes from ${cur.source === "google" ? "Google Calendar" : "Outlook"}. Change it on LevelUp's Calendar page, so the change reaches that calendar.`;
-      if (!next.dateStr && (!cur || keys.has("dateStr"))) return "An event needs a date.";
-      if (!next.start) next.start = cur?.time && /^\d{2}:\d{2}$/.test(cur.time) ? cur.time : "09:00";
-      const mins = (t: string) => +t.slice(0, 2) * 60 + +t.slice(3, 5), hm = (m: number) => `${String(Math.floor(m / 60)).padStart(2, "0")}:${String(m % 60).padStart(2, "0")}`;
-      if (!/^\d{1,2}:\d{2}$/.test(String(next.start))) break; // an old free-text time: leave the grid fields as they are
-      if (!next.end) next.end = hm(Math.min(mins(next.start) + 60, 1439));
-      if (cur && keys.has("start") && !keys.has("end") && /^\d{2}:\d{2}$/.test(String(cur.start)) && /^\d{2}:\d{2}$/.test(String(cur.end)) && mins(cur.end) > mins(cur.start)) next.end = hm(Math.min(mins(next.start) + mins(cur.end) - mins(cur.start), 1439)); // moved: same length
-      if (!next.isAllDay && mins(next.end) <= mins(next.start)) return "The event ends before it starts.";
-      next.time = next.start; next.hour = +next.start.slice(0, 2); next.minute = +next.start.slice(3, 5);
-      next.endHour = Math.max(next.hour + 1, +next.end.slice(0, 2) + (next.end.slice(3, 5) !== "00" ? 1 : 0));
-      next.isAllDay = next.isAllDay ? 1 : 0;
-      if (next.dateStr) { const { y, m, d } = monthDay(next.dateStr); const dow = new Date(Date.UTC(y, m - 1, d)).getUTCDay(); next.day = (dow + 6) % 7; if (next.rrule?.freq === "weekly" && !(next.rrule.byDay || []).length) next.rrule = { ...next.rrule, byDay: [dow] }; }
-      if (next.rrule === null) delete next.rrule;
-      if (next.rrule?.until && next.dateStr && next.rrule.until < next.dateStr) return "The repeat ends before the event starts.";
-      break;
-    }
+    case "event": { const why = shapeEvent(cur, next, keys); if (why) return why; break; }
     case "mindmap": {
       if (next._branches || !cur) { const m = mapFrom(next.title, next._branches || []); if (!keys.has("nodes")) next.nodes = m.nodes; if (!keys.has("edges")) next.edges = keys.has("nodes") ? [] : m.edges; }
       delete next._branches;
@@ -696,6 +680,7 @@ export async function createObject(def: TypeDef, fields: any, ctx: Ctx): Promise
   next.id = await idFor(def, ctx);
   const why = await settle(def, null, next, r.keys, ctx);
   if (why) return err(why);
+  if (def.type === "event") { const out = await createOutside(next, ctx); if (out) return out; }
   if (!(await ctx.write(def.kind, [{ item: next, baseRaw: null }]))) return err(CONFLICT);
   const notes = await ripple(def, null, next, ctx);
   return { text: lines(`Added ${def.label} #${next.id} "${clip(next[def.title], 120)}"${summary(def, next)}`, [...sharedLine(def, null, next), ...notes]), changed: { kind: def.type, id: String(next.id), action: "create" } };
@@ -719,6 +704,7 @@ export async function updateObject(def: TypeDef, ref: unknown, input: { fields?:
     const bad = await TABLES[def.type].update(ctx, f.item, next, r.keys, input);
     return bad ? err(bad) : { text: `Updated ${def.label} #${f.item.id} (${r.changed.join(", ")}).`, changed: { kind: def.type, id: String(f.item.id), action: "update" } };
   }
+  if (def.type === "event" && isOutside(f.item)) return updateOutside(f, next, r.keys, r.changed, ctx);
   const why = await settle(def, f.item, next, r.keys, ctx);
   if (why) return err(why);
   if (!(await ctx.write(def.kind, [{ item: next, baseRaw: f.raw }]))) return err(CONFLICT);
@@ -739,7 +725,7 @@ export async function deleteObject(def: TypeDef, ref: unknown, ctx: Ctx): Promis
   if ("error" in f) return err(f.error);
   const { item } = f, name = clip(item[def.title], 100) || "(untitled)", done = (where: string, more: string[] = []): ToolResult => ({ text: lines(`Deleted ${def.label} #${item.id} "${name}". ${where}`, more), changed: { kind: def.type, id: String(item.id), action: "delete" } });
   if (def.type === "pm_record") { await ctx.env.data.call("pm.recordDelete", { ids: [Number(item.id)] }); return done(`Put it back with restore_item "pm:${item.id}".`); }
-  if (def.type === "event" && isOutside(item)) return err(`This event comes from ${item.source === "google" ? "Google Calendar" : "Outlook"}: delete it on LevelUp's Calendar page or there.`);
+  if (def.type === "event" && isOutside(item)) return deleteOutside(f, ctx);
   if (def.type === "deal" && (item.source === "atlas" || item.atlasId != null)) return err("This deal comes from Atlas: remove it there.");
   if (def.type === "note") {
     if (!(await ctx.write("notes", [], [f]))) return err(CONFLICT);
@@ -994,7 +980,7 @@ export async function getObject(def: TypeDef, ref: unknown, ctx: Ctx): Promise<T
   if (def.type === "cluster") { const ps = idSet(item.projectIds); more.push(...(await tasks((t) => String(t.clusterId) === String(item.id) || (t.projectId != null && ps.has(String(t.projectId)))))); }
   if (def.type === "goal") { const ids = idSet(item.linkedTaskIds); more.push(...(await tasks((t) => !ids.has(String(t.id)) && String(t.linkedGoalId) === String(item.id)))); }
   if (def.type === "bill") more.push("", `due: ${billDue(item, ctx.env.today)}${billPaidThrough(item) ? ` (paid through ${billPaidThrough(item)})` : ""}`);
-  if (def.type === "event" && isOutside(item)) more.push("", "This event comes from an outside calendar: change it in the app.");
+  if (def.type === "event" && isOutside(item)) more.push("", item.editable === true ? "This event is on a connected calendar: a change or delete here is made there too." : `A meeting with other people, or a calendar LevelUp can only read: it is changed in ${item.source === "google" ? "Google Calendar" : "Outlook"}.`);
   return { text: cut([`${def.label} #${item.id} "${clip(item[def.title], 200)}"`, ...(await describeItem(def, item, ctx, [def.title])), ...more].join("\n")) };
 }
 

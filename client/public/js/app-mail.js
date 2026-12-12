@@ -136,6 +136,8 @@ function _mlDrawNotes(){
     else if(!a.copying)out.push('<div class="ml-note"><span><b>'+name+'</b> is connected, but its mail isn\'t copied into LevelUp.</span>'+_mlBtn('Copy the last '+_mlOv.days+' days','mailStart',[a.slot],'btn-p')+'</div>');
     else if(a.first)out.push('<div class="ml-note" role="status"><span>Copying <b>'+name+'</b>: '+_mlPlural(a.copied,'message')+' so far, newest first. You can leave this page; it carries on.</span></div>');
   }
+  const cl=(_mlOv&&_mlOv.fromClaude)||0;
+  if(cl)out.unshift('<div class="ml-note" role="status"><span>✍ <b>Claude wrote '+_mlPlural(cl,'draft')+'</b> for you. Nothing goes out until you open it and press Send.</span>'+(_ml.view==='drafts'?'':_mlBtn('Review','mailGo',['drafts',null],'btn-p'))+'</div>');
   const old=D.mail&&((D.mail.inbox||[]).length+(D.mail.sent||[]).length);
   if(old&&_mlCopying()&&!(_mlOv.accounts||[]).some(a=>a.first))out.push('<div class="ml-note"><span>The old Mail page left '+_mlPlural(old,'message preview')+' in your LevelUp data.</span>'+_mlBtn('Remove them','mailDropOld',[])+'</div>');
   el.innerHTML=out.join('');
@@ -200,7 +202,7 @@ function _mlDrawRows(){
   if(_ml.err){el.innerHTML='<div class="ml-empty">Could not load this list: '+esc(_ml.err)+'<br><br>'+_mlBtn('Try again','mailReload',[])+'</div>';return;}
   if(!_ml.rows){el.innerHTML='<div class="ml-empty"><span class="lu-skel" role="status" aria-label="Loading"><i></i><i></i><i></i></span></div>';return;}
   if(_ml.view==='drafts'&&!_ml.q){
-    el.innerHTML=_ml.rows.length?_ml.rows.map(d=>'<div class="ml-row"><button type="button" class="ml-open"'+_act('mailDraftOpen',[d.id])+'><span class="l1"><b>'+esc(d.to||'(no one yet)')+'</b><i>'+esc(_mlWhen(d.updatedAt))+'</i></span><span class="l2">'+esc(d.subject||'(no subject)')+'</span>'+(d.error?'<span class="l3" style="white-space:normal;color:var(--t1)">⚠ '+esc(d.error)+'</span>':'<span class="l3">'+(d.author==='claude'?'Written by Claude. ':'')+'From '+esc(_mlAcctName(d.acct))+'</span>')+'</button>'+_mlBtn('✕','mailDraftRemove',[d.id],'btn-s',' aria-label="Discard this draft"')+'</div>').join(''):'<div class="ml-empty">No drafts.</div>';
+    el.innerHTML=_ml.rows.length?_ml.rows.map(d=>'<div class="ml-row"><button type="button" class="ml-open"'+_act('mailDraftOpen',[d.id])+'><span class="l1"><b>'+esc(d.to||'(no one yet)')+'</b><i>'+esc(_mlWhen(d.updatedAt))+'</i></span><span class="l2">'+esc(d.subject||'(no subject)')+'</span>'+(d.error?'<span class="l3" style="white-space:normal;color:var(--t1)">⚠ '+esc(d.error)+'</span>':'<span class="l3">'+(d.author==='claude'?'<b>Claude wrote this: check and send.</b> ':d.author==='claude+me'?'Started by Claude. ':'')+'From '+esc(_mlAcctName(d.acct))+'</span>')+'</button>'+_mlBtn('✕','mailDraftRemove',[d.id],'btn-s',' aria-label="Discard this draft"')+'</div>').join(''):'<div class="ml-empty">No drafts.</div>';
     return;
   }
   const many=_mlOv&&_mlOv.accounts.filter(a=>a.copying).length>1,inFolder=id=>(_mlOv&&(_mlOv.folders.find(f=>f.id===id)||{}).name)||'';
@@ -446,7 +448,8 @@ function _cmpOpen(d){
   const fixed=d.mode!=='new',acct=from.some(a=>a.acct===d.acct)?d.acct:from[0].acct;
   const row=(id,label,v,ph)=>'<div class="cmp-field"><label for="'+id+'">'+label+'</label><input id="'+id+'" autocomplete="off" placeholder="'+ph+'" value="'+esc(v||'')+'"></div>';
   mc.innerHTML='<div class="cmp-hd"><span aria-hidden="true" style="font-size:16px">✉</span><h2>'+({reply:'Reply',replyAll:'Reply to all',forward:'Forward'}[d.mode]||'New message')+'</h2><button type="button" class="btn btn-s" style="font-size:11px"'+_act('cmpClose',[])+'>✕ Close</button></div>'+
-    '<div class="cmp-body-wrap">'+(d.author==='claude'?'<div style="font-size:12px;color:var(--t2)">Claude wrote this draft. It goes out only when you press Send.</div>':'')+
+    '<div class="cmp-body-wrap">'+(/^claude/.test(d.author||'')?'<div style="font-size:12px;color:var(--t2)">'+(d.author==='claude'?'Claude wrote this draft':'Claude started this draft')+'. It goes out only when you press Send.</div>':'')+
+    (d.added&&d.added.length?'<div role="note" style="font-size:12px;color:var(--t1);background:var(--s3);border:1px solid var(--bd2);border-radius:6px;padding:6px 9px;overflow-wrap:anywhere">⚠ Not on the email this answers: <b>'+esc(d.added.join(', '))+'</b>. Check before you send.</div>':'')+
     '<div class="cmp-field"><label for="cmp-from">From</label><select id="cmp-from" class="ml-cmp-from" style="flex:1;font-size:12px;background:var(--s2);border:1px solid var(--bd2);border-radius:4px;padding:3px 6px;color:var(--t1)"'+(fixed?' disabled':'')+'>'+from.map(a=>'<option value="'+esc(a.acct)+'"'+(a.acct===acct?' selected':'')+'>'+esc(a.email)+'</option>').join('')+'</select></div>'+
     row('cmp-to','To',d.to,'name@example.com, another@example.com')+row('cmp-cc','Cc',d.cc,'')+row('cmp-bcc','Bcc',d.bcc,'')+row('cmp-sub','Subject',d.subject,'')+
     '<div class="cmp-rte-wrap">'+luRTE_render({id:'cmp-body',placeholder:'Write your message…',height:'240px',showCharCount:false,allowHtmlPaste:true})+'</div>'+

@@ -157,7 +157,7 @@ describe("the tools", () => {
     expect(r).toMatch(/My Day \(1\):\n- #1 Inbox zero/);
     expect(r).toMatch(/Overdue \(1\):\n- #2 Late report · due 2026-12-09 \(overdue\)/);
     expect(r).toMatch(/Due today \(1\):\n- #3 Ship it/);
-    expect(r).toMatch(/- 07:00 Gym–08:00\n {2}- 14:00 Dentist–15:00/);
+    expect(r).toMatch(/- 07:00 Gym–08:00 · event #9\n {2}- 14:00 Dentist–15:00/);
     expect(r).toMatch(/Do First, not yet planned \(1\):\n- #4 Big idea/);
     expect(r).toMatch(/Done that day: 1/);
   });
@@ -290,7 +290,7 @@ describe("the owner-only door (OAuth + MCP) on a real server", () => {
     expect(init.result.serverInfo.name).toBe("levelup");
     const list = await (await rpc(t.access_token, { jsonrpc: "2.0", id: 2, method: "tools/list" })).json();
     expect(list.result.tools.map((x: any) => x.name)).toContain("create_task");
-    expect(list.result.tools.filter((x: any) => x.annotations.destructiveHint).map((x: any) => x.name)).toEqual(["remove_subtask", "delete_item"]);
+    expect(list.result.tools.filter((x: any) => x.annotations.destructiveHint).map((x: any) => x.name)).toEqual(["remove_subtask", "delete_event", "delete_item", "trash_mail", "discard_mail_draft"]);
     const call = await (await rpc(t.access_token, { jsonrpc: "2.0", id: 3, method: "tools/call", params: { name: "complete_task", arguments: { task: "rent" } } })).json();
     expect(call.result.isError).toBe(false);
     expect(call.result.content[0].text).toMatch(/#1 Pay rent.*Done/);

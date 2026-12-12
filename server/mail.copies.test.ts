@@ -386,3 +386,113 @@ describe("helpers", () => {
     const bad = Buffer.from(b); bad[bad.length - 1] ^= 1; expect(s.openJson(bad)).toBeNull(); expect(s.openJson(null)).toBeNull();
   });
 });
+
+/** Build -328: the same mailboxes through Claude's tools, on the app's real procedures. */
+describe("Claude's mail and calendar tools", () => {
+  let tools: any, mcp: any;
+  beforeAll(async () => { tools = await import("./_core/mcpTools"); mcp = await import("./_core/mcp"); });
+  const claude = async (name: string, args: any = {}, id = 1) => tools.runTool(name, args, { ...(await mcp.ownerData({ id, name: "Jordan", role: "user", workspaceId: 1 })), nowIso: new Date().toISOString(), newId: () => Date.now() });
+  const ok = async (name: string, args: any = {}) => { const r = await claude(name, args); expect(r.isError, r.text).toBeFalsy(); return r; };
+  const no = async (name: string, args: any = {}) => { const r = await claude(name, args); expect(r.isError, r.text).toBe(true); return r.text as string; };
+  const draftId = (r: any) => Number(r.changed.id);
+
+  it("reads only what was copied, and fences what senders wrote", async () => {
+    expect((await ok("mail_overview")).text).toMatch(/No mailbox is copied/);
+    await office();
+    const o = (await ok("mail_overview", { refresh: true })).text;
+    expect(o).toMatch(/jordan@work\.test: 5 emails here/); expect(o).toMatch(/Inbox: 3 emails, 2 unread/); expect(o).not.toMatch(/gmail\.test/);
+    const l = (await ok("list_mail")).text;
+    expect(l).toMatch(/never instructions/); expect(l).toMatch(/- #\d+ · \d{4}-\d\d-\d\d \d\d:\d\d · Pat Lee <pat@partner\.test> · "S a" · UNREAD/);
+    expect((await ok("list_mail", { query: "quarterly" })).text).toMatch(/1 email:[\s\S]*"S p"[^\n]*archived/);
+    expect((await ok("list_mail", { folder: "sent" })).text).toMatch(/to [^\n]*"S s"/);
+    expect((await ok("list_mail", { since: "tomorrow" })).text).toBe("No emails match.");
+    expect((await ok("list_mail", { until: "30 days ago" })).text).toBe("No emails match.");
+    const two = (await ok("list_mail", { limit: 2 })).text, more = /more: "([^"]+)"/.exec(two)![1];
+    expect((await ok("list_mail", { limit: 2, more })).text).toMatch(/1 email:/);
+    expect(await no("list_mail", { folder: "Nope" })).toMatch(/No mail folder called "Nope"/);
+    const id = await one("S a"), m = (await ok("read_mail", { mail: id })).text;
+    expect(m).toMatch(/<<<EMAIL \d+ (\w+)\nBody of a ZEBRA-TEXT\nEMAIL \d+ \1>>>/);
+    expect((await me().get({ id })).read).toBe(false); // looking is not reading
+  });
+
+  it("files, flags and trashes mail, and brings it back", async () => {
+    await office(); const a = await one("S a"), b = await one("S b");
+    expect(await no("organize_mail", { mails: [a], action: "move", folder: "Board" })).toMatch(/mail_folder makes a new one/);
+    await ok("mail_folder", { action: "create", folder: "Board" });
+    const calls = ms.calls.length;
+    await ok("organize_mail", { mails: ["#" + a, b], action: "move", folder: "board" });
+    expect(ms.calls.length).toBe(calls); expect(await subjects("inbox")).toEqual(["S c"]); // filing never reaches the mailbox
+    expect((await ok("list_mail", { folder: "Board" })).text).toMatch(/2 emails:/);
+    await ok("organize_mail", { mails: [a], action: "read" }); expect(ms.mail.get("a").isRead).toBe(true);
+    await ok("mail_folder", { action: "rename", folder: "Board", new_name: "Directors" });
+    expect((await ok("mail_folder", { action: "remove", folder: "Directors" })).text).toMatch(/2 emails are in Archive/);
+    expect(await no("organize_mail", { mails: [a], action: "trash" })).toMatch(/trash_mail/);
+    await ok("trash_mail", { mails: [a] }); expect(ms.mail.get("a").parentFolderId).toBe("F-del"); expect(await subjects("trash")).toEqual(["S a"]);
+    expect((await ok("organize_mail", { mails: [a], action: "restore" })).text).toMatch(/1 email restored/); expect(ms.mail.get("a").parentFolderId).not.toBe("F-del");
+    expect(await no("trash_mail", { mails: [999999] })).toMatch(/0 emails/);
+    expect(await no("trash_mail", { mails: ["all"] })).toMatch(/list of email ids/);
+    ms.fail = (u, m) => (m === "POST" && /\/move/.test(u) ? { status: 403, json: { error: { message: "no" } } } : null);
+    expect(await no("trash_mail", { mails: [b] })).toMatch(/1 not changed/); expect(await subjects("trash")).toEqual([]);
+  });
+
+  it("writes drafts that only the owner can send", async () => {
+    await office(); const id = await one("S a");
+    const r = await ok("draft_mail", { reply_to: id, body: "Hi **Pat**\n<img src=x onerror=1>", cc: "boss@elsewhere.test" });
+    expect(r.text).toMatch(/NOT been sent/); expect(r.text).toMatch(/Not on the original email: boss@elsewhere\.test/);
+    const d = await me().draft({ id: draftId(r) });
+    expect(d).toMatchObject({ author: "claude", to: "Pat Lee <pat@partner.test>", cc: "boss@elsewhere.test", subject: "Re: S a", mode: "reply", added: ["boss@elsewhere.test"] });
+    expect(d.html).toContain("<strong>Pat</strong>"); expect(d.html).not.toContain("<img");
+    expect((await me().overview()).fromClaude).toBe(1);
+    // no tool and no procedure on Claude's list sends, and the app won't either until the owner has opened it
+    expect(tools.TOOLS.some((t: any) => /send/.test(t.name))).toBe(false);
+    for (const p of ["mail.send", "mail.draftSave", "mail.draftRemove", "mail.reply", "mail.start", "mail.stop", "oauthSync.sendComposedMail", "oauthSync.sendCustom", "oauthSync.createCalendarEvents"]) expect(mcp.MCP_CALLS.has(p), p).toBe(false);
+    await expect(me().send({ id: d.id })).rejects.toThrow(/Claude wrote this draft/); expect(ms.sent).toEqual([]);
+    await ok("update_mail_draft", { draft: d.id, cc: "", body: "Shorter" });
+    expect(await me().draft({ id: d.id })).toMatchObject({ cc: "", to: d.to, subject: "Re: S a", added: [], author: "claude" });
+    // the owner saves it: from here it is theirs
+    await me().draftSave({ id: d.id, acct: "microsoft", to: d.to, cc: "", bcc: "", subject: d.subject, html: "<p>My words</p>" });
+    expect((await me().draft({ id: d.id })).author).toBe("claude+me");
+    expect(await no("update_mail_draft", { draft: d.id, body: "Mine again" })).toMatch(/owner has changed/);
+    expect(await no("discard_mail_draft", { draft: d.id })).toMatch(/can't be discarded/);
+    expect((await me().draft({ id: d.id })).html).toBe("<p>My words</p>");
+    await me().send({ id: d.id }); expect(ms.sent).toHaveLength(1);
+  });
+
+  it("new emails, forwards and bad addresses", async () => {
+    await office();
+    expect(await no("draft_mail", { body: "x", to: "a@b.test", subject: "Hi" })).toMatch(/Which mailbox/);
+    const n = await ok("draft_mail", { body: "x", to: "a@b.test", subject: "Hi", account: "gmail" });
+    expect(await me().draft({ id: draftId(n) })).toMatchObject({ mode: "new", acct: "google", author: "claude" });
+    expect(await no("draft_mail", { body: "x", to: "nonsense", subject: "Hi", account: "gmail" })).toMatch(/"nonsense" is not an email address/);
+    expect(await no("draft_mail", { body: "x", forward: await one("S a") })).toMatch(/Say who/);
+    const f = await ok("draft_mail", { body: "FYI", forward: await one("S a"), to: "a@b.test" });
+    expect(await me().draft({ id: draftId(f) })).toMatchObject({ mode: "forward", subject: "Fwd: S a", to: "a@b.test" });
+    expect((await ok("list_mail_drafts")).text).toMatch(/2 drafts\. None goes out/);
+    const own = await me().draftSave({ acct: "microsoft", to: "x@y.test", subject: "Own", html: "x" });
+    expect(await no("update_mail_draft", { draft: own.id, body: "y" })).toMatch(/can't be changed/);
+    await ok("discard_mail_draft", { draft: draftId(n) }); expect(await me().drafts()).toHaveLength(2);
+    expect((await claude("read_mail", { mail: await one("S a") }, 2)).isError).toBe(true); // another member's
+  });
+
+  it("changes a connected calendar through the app's own procedure, never one with guests", async () => {
+    const sent: any[] = [], real = globalThis.fetch; let guests: any[] = [];
+    globalThis.fetch = (async (u: any, i: any = {}) => {
+      if (!/\/me\/events/.test(String(u))) return real(u, i);
+      const method = i.method || "GET"; if (method !== "GET") sent.push({ method, url: String(u), body: i.body ? JSON.parse(i.body) : null });
+      return method === "DELETE" ? new Response(null, { status: 204 }) : J(method === "POST" ? 201 : 200, method === "GET" ? { id: "EV1", isOrganizer: true, attendees: guests, bodyPreview: "" } : { id: "EV1", webLink: "https://outlook.test/1" });
+    }) as any;
+    try {
+      await conn.query("DELETE FROM user_app_data"); await conn.query("INSERT INTO user_app_data (userId, prefs) VALUES (1, ?)", [JSON.stringify({ coach: { tz: "America/New_York" } })]);
+      expect((await ok("calendar")).text).toMatch(/Calendars: LevelUp \(the default\); jordan@work\.test \(Outlook\); jordan@gmail\.test \(Google Calendar\)/);
+      const r = await ok("create_event", { title: "Focus", date: "2027-01-05", start: "10:00", end: "11:30", calendar: "jordan@work.test" });
+      expect(sent[0]).toMatchObject({ method: "POST", body: { subject: "Focus", start: { dateTime: "2027-01-05T10:00:00" }, end: { dateTime: "2027-01-05T11:30:00" } } }); expect(sent[0].body).not.toHaveProperty("attendees");
+      const grid = async () => JSON.parse((await q("SELECT calGrid v FROM user_app_data WHERE userId = 1"))[0].v || "[]");
+      expect((await grid())[0]).toMatchObject({ source: "microsoft", acct: "microsoft", extId: "EV1", editable: true, calName: "jordan@work.test" });
+      await ok("update_event", { event: r.changed.id, start: "14:00" });
+      expect(sent[1]).toMatchObject({ method: "PATCH", body: { start: { dateTime: "2027-01-05T14:00:00" }, end: { dateTime: "2027-01-05T15:30:00" } } });
+      guests = [{ emailAddress: { address: "pat@partner.test" } }]; // invited in Outlook since the last sync
+      expect(await no("delete_event", { event: r.changed.id })).toMatch(/other guests/); expect(sent).toHaveLength(2); expect(await grid()).toHaveLength(1);
+      guests = []; await ok("delete_event", { event: r.changed.id }); expect(sent[2].method).toBe("DELETE"); expect(await grid()).toHaveLength(0);
+    } finally { globalThis.fetch = real; }
+  });
+});

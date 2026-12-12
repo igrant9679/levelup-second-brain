@@ -16,7 +16,7 @@ import * as store from "./mailStore";
 import type { Addr, Attachment, Draft, DraftMode, MailBody, MailRow } from "./mailStore";
 import { gmAttachmentBytes, gmFlags, gmRestore, gmSend, gmTrash, each, pullGmail } from "./mailGoogle";
 import { msAttachmentBytes, msAttachments, msFlags, msRestore, msSend, msTrash, pullMicrosoft } from "./mailMicrosoft";
-import { makeBody, previewOf, recipients, showAddr, subjectFor } from "./mailText";
+import { makeBody, parseAddrs, previewOf, recipients, showAddr, subjectFor } from "./mailText";
 import { MailError, type Sink } from "./mailTypes";
 import { sendViaSmtp, smtpAccountOf } from "./smtpSend";
 
@@ -227,6 +227,16 @@ export async function replyDraft(userId: number, id: number, mode: Exclude<Draft
   return (await store.getDraft(userId, draftId))!;
 }
 
+/** People a reply goes to who were not on the email it answers (shown before it is sent). */
+export async function addedPeople(userId: number, d: Draft): Promise<string[]> {
+  if (!d.replyTo || !d.content || d.mode === "new" || d.mode === "forward") return [];
+  const h = (await store.getMails(userId, [d.replyTo]))[0]?.head;
+  if (!h) return [];
+  const known = new Set([h.from, ...h.to, ...h.cc, ...(h.rt || [])].map((a) => a.e.toLowerCase()));
+  for (const a of await listAccounts(userId)) if (a.email) known.add(a.email.toLowerCase());
+  return [d.content.to, d.content.cc, d.content.bcc].flatMap((v) => parseAddrs(v.replace(/[;\n]/g, ","))).map((a) => a.e).filter((e, i, l) => e && !known.has(e.toLowerCase()) && l.indexOf(e) === i);
+}
+
 /** Answering LevelUp's records of what went out through an SMTP account: there is no mailbox to read it back from. */
 async function sendSmtpDraft(userId: number, d: Draft, to: Addr[], cc: Addr[], bcc: Addr[]): Promise<string> {
   const a = await smtpAccountOf(userId, Number(d.acct.slice(5)));
@@ -249,6 +259,8 @@ async function sendSmtpDraft(userId: number, d: Draft, to: Addr[], cc: Addr[], b
 export async function sendDraft(userId: number, id: number): Promise<{ from: string; slot: AccountSlot | null }> {
   const d = await store.getDraft(userId, id);
   if (!d?.content) throw new MailError("This draft was already sent or removed.", 400);
+  // Claude's draft goes out only after the person opened it: their Send saves it first, which makes it theirs.
+  if (d.author === "claude") throw new MailError("Claude wrote this draft. Open it and press Send there, so you see what goes out.", 400);
   let to: Addr[], cc: Addr[], bcc: Addr[];
   try { to = recipients(d.content.to); cc = recipients(d.content.cc); bcc = recipients(d.content.bcc); }
   catch (e: any) { throw new MailError(e.message, 400); }

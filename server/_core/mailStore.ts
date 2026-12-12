@@ -251,11 +251,15 @@ export async function listDrafts(userId: number): Promise<Draft[]> {
 export async function getDraft(userId: number, id: number): Promise<Draft | null> {
   return (await (await need()).select().from(mailDrafts).where(and(eq(mailDrafts.userId, userId), eq(mailDrafts.id, id))).limit(1))[0] ?? null;
 }
-export async function saveDraft(userId: number, d: { id?: number; acct: string; mode?: DraftMode; replyTo?: number | null; author?: string; content: DraftContent }): Promise<number> {
+/**
+ * author: me | claude (nobody has been over it yet) | claude+me (Claude started it, the person saved it since).
+ * `onlyAuthor` = change it only while it is still that author's, so Claude never writes over the person's words.
+ */
+export async function saveDraft(userId: number, d: { id?: number; acct: string; mode?: DraftMode; replyTo?: number | null; author?: string; onlyAuthor?: string; content: DraftContent }): Promise<number> {
   const db = await need();
   if (d.id) {
     // a draft being sent must not change underneath the send
-    const n = affected(await db.update(mailDrafts).set({ acct: d.acct, content: d.content, status: "draft", error: null, updatedAt: Date.now() }).where(and(eq(mailDrafts.userId, userId), eq(mailDrafts.id, d.id), ne(mailDrafts.status, "sending"))));
+    const n = affected(await db.update(mailDrafts).set({ acct: d.acct, content: d.content, status: "draft", error: null, updatedAt: Date.now(), ...(d.author ? { author: d.author } : {}) }).where(and(eq(mailDrafts.userId, userId), eq(mailDrafts.id, d.id), ne(mailDrafts.status, "sending"), d.onlyAuthor ? eq(mailDrafts.author, d.onlyAuthor) : undefined)));
     if (!n) throw new Error("This draft was already sent or removed.");
     return d.id;
   }
@@ -269,8 +273,8 @@ export async function claimDraft(userId: number, id: number): Promise<boolean> {
 export async function setDraft(userId: number, id: number, set: { status: string; error: string | null }): Promise<void> {
   await (await need()).update(mailDrafts).set({ ...set, updatedAt: Date.now() }).where(and(eq(mailDrafts.userId, userId), eq(mailDrafts.id, id)));
 }
-export async function deleteDraft(userId: number, id: number): Promise<void> {
-  await (await need()).delete(mailDrafts).where(and(eq(mailDrafts.userId, userId), eq(mailDrafts.id, id)));
+export async function deleteDraft(userId: number, id: number, onlyAuthor?: string): Promise<number> {
+  return affected(await (await need()).delete(mailDrafts).where(and(eq(mailDrafts.userId, userId), eq(mailDrafts.id, id), ...(onlyAuthor ? [eq(mailDrafts.author, onlyAuthor), ne(mailDrafts.status, "sending")] : []))));
 }
 /** A send cut off by a restart: nobody knows whether it went out, so it says so. */
 export async function settleStuckDrafts(userId: number): Promise<void> {

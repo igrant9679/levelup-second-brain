@@ -15,8 +15,8 @@ and update "Current state" below — keep this file short.
 
 ## Current state (2026-12-12)
 
-- **Latest build:** `2026-12-12-327` (LevelUp for Claude covers every object and field; no migration).
-  **Next build -328 (Claude's mail and calendar tools, owner only). Next migration 0071.** Check what is live with
+- **Latest build:** `2026-12-12-328` (Claude's mail and calendar tools, owner only; no migration).
+  **Next build -329. Next migration 0071.** Check what is live with
   `curl -s https://levelupnow.tools/ | grep -o "APP_BUILD='[^']*'"`.
 - Recent: -310..-312 Home "Today across tools" card + AI Daily Focus follow the
   day (CF column = only the owner's own Atlas activities); -313 shared projects
@@ -29,7 +29,8 @@ and update "Current state" below — keep this file short.
   Description keeps Word pastes, Help article 81 (bookmarks) + resize / paste sections.
   -319 **LevelUp for Claude** (`_core/mcp.ts` + `mcpTools.ts`): owner-only remote MCP
   (OAuth for Claude's custom connectors, `fleetAllowed` on every call, Sign Claude out =
-  `mcpEpoch`). -327: 30 tools over the whole app, Money included; deletes go to a trash only.
+  `mcpEpoch`). -327: the whole app, Money included; deletes go to a trash only. -328: copied mail and
+  outside calendars too (44 tools); Claude only drafts mail, the owner sends.
   -320 Team page: the owner's **🔑 Send reset link** on a teammate's card
   (`team.sendPasswordReset` → `issuePasswordReset`; the link only goes into the email).
 - Demo account (idris.a.grant@hotmail.com, persona **Jordan Ellis**) cleaned up
@@ -42,8 +43,8 @@ and update "Current state" below — keep this file short.
 - Google accounts are offered only to the operator's workspace until Google reviews the app
   (`GOOGLE_ACCOUNTS_OPEN=1` opens it).
 - Claude access to LevelUp is the **owner's only** (`/mcp`, -319): members never get a
-  Claude connector to the apps. It reaches everything the owner keeps, Money included (-327), except
-  settings, team, mail and outside calendars; it never deletes for good.
+  Claude connector to the apps. It reaches everything the owner keeps, Money (-327), copied mail and
+  connected calendars (-328) included, except settings and team. It can't send mail, invite anyone or delete for good.
 - Atlas (CommunityForce resource planner) is the **owner's only**; CF counts on
   Home show only activities where the owner is an Atlas owner ("only mine").
 - Teammates are ordinary members unless the owner grants admin. Only the
@@ -81,8 +82,8 @@ and update "Current state" below — keep this file short.
 ### Not verified anywhere (be honest about these)
 Real iPhone/iPad (swipe, hold-to-preview, floating bulk bar, tab bar), Safari
 on a Mac, a real screen reader, real Stripe (only the fake), a real platform
-alert email, a real Drive trash call, a real interrupted multipart upload, copied mail (-326) against real
-Gmail and Microsoft 365 mailboxes.
+alert email, a real Drive trash call, a real interrupted multipart upload, copied mail (-326) and Claude's
+mail / calendar tools (-328) against real Gmail and Microsoft 365 accounts.
 
 ---
 
@@ -179,6 +180,8 @@ Gmail and Microsoft 365 mailboxes.
   `sealJson` / `openJson`; filing (folder, archive) stays in LevelUp, deleting = Trash at the provider first.
 - **Claude's tools** (-327): `_core/mcpFields.ts` is the one list of objects and fields; add a new app field
   there. Claude's text is Markdown, turned into HTML only by `mdToHtml`. Deletes go through `deleteObject`.
+  Mail = `mcpMail.ts`, outside events = `mcpCalendar.ts`. Never add a tool, or a name to `MCP_CALLS`, that sends or invites:
+  `sendDraft` refuses a draft only Claude has touched.
 - **Files:** uploads go through `workspaceFiles.putForMember` (per-workspace
   store, private by default, served by `/api/files/…`).
 - **Outbound fetches** to user-given addresses go through `netGuard`.

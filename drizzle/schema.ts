@@ -1573,7 +1573,7 @@ export const mailSync = mysqlTable("mail_sync", {
   error: varchar("error", { length: 500 }),
   createdAt: timestamp("createdAt").defaultNow().notNull(),
 }, (t) => ({ uqAcct: unique("uq_mail_sync_acct").on(t.userId, t.acct) }));
-/** status: draft | sending | unsure (the provider never answered: it may have gone out). author: me | claude. */
+/** status: draft | sending | unsure (the provider never answered: it may have gone out). author: me | claude | claude+me. */
 export const mailDrafts = mysqlTable("mail_drafts", {
   id: int("id").autoincrement().primaryKey(),
   userId: int("userId").notNull(),

@@ -15,9 +15,10 @@
  *   - a delete only ever moves something to the app's trash. Deleting for good stays in the app.
  * Dates are the owner's local days (prefs.coach.tz), never the server's UTC day.
  */
-import { calOccurrencesBetween, calShownRows } from "./calRecur";
+import { calNames, eventsByDay, freeTime, outsideCals } from "./mcpCalendar";
+import { MAIL_TOOLS, mailTool } from "./mcpMail";
 import {
-  DOW, PRIORITIES, TASK_STATUSES, addDays, arr, clip, createdOf, createdText, dayOf, dowOf, findItem, holdsMedia, htmlToMd, isOpen, mdToHtml, parseDay, plainText, priorityOf, quadrantOf, statusOf, taskLine, topLevel,
+  ADD, CHANGE, DOW, PRIORITIES, READ, REMOVE, TASK_STATUSES, addDays, arr, clip, createdOf, createdText, dayOf, dowOf, findItem, holdsMedia, htmlToMd, isOpen, list, mdToHtml, obj, parseDay, plainText, priorityOf, quadrantOf, statusOf, str, taskLine, topLevel,
   type Stored, type ToolEnv, type ToolResult,
 } from "./mcpBase";
 import { TYPES, publicName, type Field, type TypeDef } from "./mcpFields";
@@ -27,16 +28,10 @@ import {
 export * from "./mcpBase";
 
 // ─── the tools ─────────────────────────────────────────────────────────────
-const str = (d: string) => ({ type: "string", description: d });
-const list = (d: string) => ({ type: "array", items: { type: "string" }, description: d });
-const obj = (d: string) => ({ type: "object", description: d });
-const READ = { readOnlyHint: true, openWorldHint: false };
-const ADD = { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false };
-const CHANGE = { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false };
-const REMOVE = { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: false };
 const TASK_REF = str("The task's id (e.g. 123) or its title.");
 const SUB_REF = str("The subtask's id, from get_task (or its title).");
-const TASK = TYPES.find((t) => t.type === "task")!, NOTE = TYPES.find((t) => t.type === "note")!;
+const TASK = TYPES.find((t) => t.type === "task")!, NOTE = TYPES.find((t) => t.type === "note")!, EVENT = TYPES.find((t) => t.type === "event")!;
+const EVENT_REF = str("The event's id, from the calendar tool (or its title).");
 
 /** A type's settable fields as JSON Schema, straight from the field list, so the two can't drift apart. */
 function props(def: TypeDef, creating: boolean): Record<string, unknown> {
@@ -73,7 +68,11 @@ export const TOOLS = [
   { name: "remove_subtask", title: "Remove a subtask", description: "Take a subtask off a task, into the trash (restore_item brings it back). Only when the owner asks for it.", inputSchema: { type: "object", properties: { task: TASK_REF, subtask: SUB_REF }, required: ["task", "subtask"] }, annotations: REMOVE },
   { name: "list_projects", title: "Projects", description: "The owner's projects with their open task counts. get_item type project shows every field.", inputSchema: { type: "object", properties: { include_done: { type: "boolean", description: "Include finished projects" } } }, annotations: READ },
   { name: "list_goals", title: "Goals", description: "The owner's goals with progress, target dates and linked open tasks. get_item type goal shows every field.", inputSchema: { type: "object", properties: {} }, annotations: READ },
-  { name: "calendar", title: "Calendar", description: "Calendar events (synced Outlook / Google calendars and LevelUp's own) and tasks with a time, day by day. Default: today and the next 6 days. Event ids come from list_items type event.", inputSchema: { type: "object", properties: { from: str("First day (default today)"), to: str("Last day (default 6 days after from; at most 31 days)") } }, annotations: READ },
+  { name: "calendar", title: "Calendar", description: "Calendar events (synced Outlook / Google calendars and LevelUp's own) and tasks with a time, day by day, with each event's id and the calendars an event can go on. Default: today and the next 6 days.", inputSchema: { type: "object", properties: { from: str("First day (default today)"), to: str("Last day (default 6 days after from; at most 31 days)") } }, annotations: READ },
+  { name: "free_time", title: "Find free time", description: "Open stretches in the owner's days, between events of every calendar and tasks that have a time.", inputSchema: { type: "object", properties: { from: str("First day (default today)"), to: str("Last day (default 6 days after from)"), minutes: { type: "number", description: "Shortest stretch wanted (default 30)" }, day_start: str("Default 09:00"), day_end: str("Default 17:00"), weekends: { type: "boolean", description: "Include Saturday and Sunday" } } }, annotations: READ },
+  { name: "create_event", title: "Add a calendar event", description: "Add an event to LevelUp's calendar, or to a connected Outlook / Google calendar with calendar. Nobody is invited: guests are added in Outlook or Google.", inputSchema: { type: "object", properties: props(EVENT, true), required: ["title", "date"] }, annotations: ADD },
+  { name: "update_event", title: "Change or move an event", description: "Move or change an event. One on a connected calendar is changed there too. Meetings with other guests are refused: they are changed in Outlook or Google, so the guests are told. Send only what changes; a new start keeps the length.", inputSchema: { type: "object", properties: { event: EVENT_REF, ...props(EVENT, false), add: ADD_TO, remove: TAKE_OFF }, required: ["event"] }, annotations: CHANGE },
+  { name: "delete_event", title: "Delete an event", description: "Delete an event. LevelUp's own goes to LevelUp's trash; one on a connected calendar is deleted there too and goes to that calendar's trash. Only when the owner asks for it.", inputSchema: { type: "object", properties: { event: EVENT_REF }, required: ["event"] }, annotations: REMOVE },
   { name: "search_notes", title: "Search notes", description: "Find notes by words in the title, body or tags. Each line starts with the note's id.", inputSchema: { type: "object", properties: { query: str("Words to find"), limit: { type: "number", description: "Most to list (default 15, at most 50)" } }, required: ["query"] }, annotations: READ },
   { name: "get_note", title: "Open a note", description: "A note's full text and every field.", inputSchema: { type: "object", properties: { note: str("The note's id or title") }, required: ["note"] }, annotations: READ },
   { name: "create_note", title: "Add a note", description: "Add a note to LevelUp, with any of its fields. The body is Markdown.", inputSchema: { type: "object", properties: props(NOTE, true), required: ["title"] }, annotations: ADD },
@@ -89,6 +88,7 @@ export const TOOLS = [
   { name: "goal_checkin", title: "Check in on a goal", description: "Log progress on a goal. It also becomes a journal entry, as in the app.", inputSchema: { type: "object", properties: { goal: str("The goal's id or title"), progress_note: str("What moved"), percent: { type: "number", description: "New progress, 0 to 100 (it then stops following the tasks)" }, blockers: str("What is in the way"), next: str("What comes next") }, required: ["goal", "progress_note"] }, annotations: ADD },
   { name: "track_time", title: "Time tracker", description: "Start or stop the timer on a task, or see what is running. To log past time, create_item type time_entry.", inputSchema: { type: "object", properties: { action: str("start, stop or status"), task: str("For start: the task's id or title"), note: str("For stop: what was done") }, required: ["action"] }, annotations: ADD },
   { name: "pay_bill", title: "Mark a bill paid", description: "Mark a bill as paid on the Money page. It is a record only: no money moves.", inputSchema: { type: "object", properties: { bill: str("The bill's id or name") }, required: ["bill"] }, annotations: ADD },
+  ...MAIL_TOOLS,
 ];
 export const TOOL_NAMES = new Set<string>(TOOLS.map((t) => t.name));
 
@@ -111,15 +111,12 @@ function dueMatch(t: any, due: string, today: string): boolean {
 
 function calendarDays(from: string, to: string, events: any[], grid: any[], tasks: any[]): string[] {
   const out: string[] = [];
-  const shown = calShownRows(grid);
+  const held = eventsByDay(grid, from, to);
   for (let day = from; day <= to; day = addDays(day, 1)) {
     const items: Array<{ at: string; text: string }> = [];
     for (const e of events) if (e && dayOf(e.start) === day) items.push({ at: String(e.start).slice(11, 16) || "", text: `${clip(e.title || e.subject || "(untitled)", 120)}${e.end ? `–${String(e.end).slice(11, 16)}` : ""}${e.location ? ` · ${clip(e.location, 60)}` : ""}` });
     // Repeating events are expanded and a meeting held in two connected accounts shows once (-325).
-    for (const o of calOccurrencesBetween(shown, day, day)) {
-      const e = o.row, allDay = !!(e.isAllDay || e.allDay);
-      items.push({ at: allDay ? "" : o.start, text: `${allDay ? "all day: " : ""}${clip(o.title || "(untitled)", 120)}${!allDay && o.end ? `–${o.end}` : ""}${e.calName ? ` · ${clip(e.calName, 60)}` : ""}` });
-    }
+    for (const { row: e, ...o } of held.get(day) || []) items.push({ at: o.start, text: `${o.allDay ? "all day: " : ""}${clip(o.title || "(untitled)", 120)}${!o.allDay && o.end ? `–${o.end}` : ""}${o.cont ? " (continued)" : ""}${e.location ? ` · ${clip(e.location, 60)}` : ""}${e.calName ? ` · ${clip(e.calName, 60)}` : ""} · event #${e.id}${e.source && e.editable === false ? " (read only here)" : ""}` });
     for (const t of tasks) if (topLevel(t) && isOpen(t) && t.startTime && (dayOf(t.startDate) === day || (!dayOf(t.startDate) && dayOf(t.due) === day))) items.push({ at: t.startTime, text: `task #${t.id} ${clip(t.title, 100)}` });
     items.sort((a, b) => (a.at || "99").localeCompare(b.at || "99"));
     out.push(`${day} (${DOW[dowOf(day)].slice(0, 3)}): ${items.length ? "" : "nothing"}`);
@@ -215,7 +212,8 @@ export async function runTool(name: string, a: Record<string, any>, env: ToolEnv
     if (!to) return err(`Couldn't read "${clip(a.to, 40)}".`);
     if (to < from) to = from;
     if (to > addDays(from, 30)) to = addDays(from, 30);
-    return { text: calendarDays(from, to, await ctx.items("calEvents"), await ctx.items("calGrid"), tasks).join("\n") };
+    const cals = await outsideCals(ctx).catch(() => []);
+    return { text: [...calendarDays(from, to, await ctx.items("calEvents"), await ctx.items("calGrid"), tasks), "", `Calendars: ${calNames(cals)}.`].join("\n") };
   }
 
   if (name === "search_notes" || name === "get_note") {
@@ -233,7 +231,12 @@ export async function runTool(name: string, a: Record<string, any>, env: ToolEnv
 
   // ── one named type ──
   const rest = (...drop: string[]) => Object.fromEntries(Object.entries(a).filter(([k, v]) => v !== undefined && !drop.includes(k)));
+  if (MAIL_TOOLS.some((t) => t.name === name)) return mailTool(name, a, ctx);
   switch (name) {
+    case "free_time": return freeTime(a, ctx);
+    case "create_event": return createObject(EVENT, a, ctx);
+    case "update_event": return updateObject(EVENT, a.event, { fields: rest("event", "add", "remove"), add: a.add, remove: a.remove }, ctx);
+    case "delete_event": return deleteObject(EVENT, a.event, ctx);
     case "get_task": return taskText(a.task, ctx);
     case "create_task": return createObject(TASK, a, ctx);
     case "update_task": return updateObject(TASK, a.task, { fields: rest("task", "add", "remove"), add: a.add, remove: a.remove }, ctx);
