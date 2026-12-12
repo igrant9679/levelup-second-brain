@@ -5359,15 +5359,13 @@ async function _loadWorkspaceMembers(){
 // members, deduped by name. Avatar/color come from a blob member when present.
 function _assigneeMembers(){
   const blob=(D.teams||[]).flatMap(t=>t.members||[]);
-  const byName=new Map();
-  for(const m of blob){ if(m&&m.name)byName.set(m.name.trim().toLowerCase(),m); }
   const out=[];
   const seen=new Set();
   for(const u of (_workspaceMembers||[])){
     if(!u||!u.name)continue;
     const k=u.name.trim().toLowerCase();
     if(seen.has(k))continue; seen.add(k);
-    const b=byName.get(k)||{};
+    const b=_teamLocalFor(u)||{};
     out.push({ name:u.name, role:u.role||b.role||'member', color:b.color||'#6366f1', avatar:b.avatar, userId:u.id });
   }
   for(const m of blob){

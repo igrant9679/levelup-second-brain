@@ -2539,7 +2539,31 @@ function importData(file){
 // ---- Profile picture upload ----
 // ---- Avatar crop state ----
 let _avatarMemberId=null,_avatarImg=null,_avatarOffX=0,_avatarOffY=0,_avatarDragging=false,_avatarDragStartX=0,_avatarDragStartY=0,_avatarDragOffX=0,_avatarDragOffY=0;
-function uploadMemberAvatar(memberId){
+// Team photos live in the person's own list (D.teams). An account is found by its account id, a name
+// without an account by its place in that list; until -330 the two were mixed up, so a photo went to
+// whoever had that number in the list, or to nobody.
+function _teamPhotoEntries(p){
+  if(p.userId==null)return _teamLocal().filter(m=>m.id===p.listId&&m.name===p.name);
+  const u=(_workspaceMembers||[]).find(x=>Number(x.id)===Number(p.userId));
+  return u?_teamAllFor(u):[];
+}
+function _teamPhotoSet(p,url){
+  const u=p.userId==null?null:(_workspaceMembers||[]).find(x=>Number(x.id)===Number(p.userId));
+  if(p.userId!=null&&!u)return false;
+  let m=u?_teamLocalFor(u):_teamPhotoEntries(p)[0];
+  if(!m){
+    if(!u)return false;
+    if(!Array.isArray(D.teams))D.teams=[];
+    if(!D.teams.length)D.teams.push({id:1,name:'Team',members:[]});
+    const t=D.teams[0];t.members=t.members||[];
+    // never 1 or Owner: those mean "me" in this list
+    m={id:Math.max(2,nextId(t.members)),userId:Number(u.id),name:u.name||u.email||'No name',email:u.email||'',role:'Member',color:'#6366f1',perms:{}};
+    t.members.push(m);
+  }
+  if(u)m.userId=Number(u.id);
+  m.avatar=url;save('teams');return true;
+}
+function uploadMemberAvatar(userId,listId,name){
   const input=document.createElement('input');
   input.type='file';
   input.accept='image/jpeg,image/png,image/webp,image/gif';
@@ -2551,13 +2575,18 @@ function uploadMemberAvatar(memberId){
     reader.onload=(e)=>{
       const img=new Image();
       img.onload=()=>{
-        _avatarMemberId=memberId;
+        _avatarMemberId={userId,listId,name};
         _avatarImg=img;
         _avatarOffX=0;_avatarOffY=0;
         const zoomEl=document.getElementById('avatar-zoom');
         if(zoomEl){zoomEl.value='1';}
         const modal=document.getElementById('avatar-crop-modal');
-        if(modal){modal.style.display='flex';}
+        if(modal){
+          // the window is shared with your own Profile photo: make it this one's again
+          const title=modal.querySelector('div[style*="font-size:15px"]');if(title)title.textContent='📷 Crop Photo';
+          const btn=document.getElementById('avatar-crop-save-btn');if(btn)btn.onclick=saveAvatarCrop;
+          modal.style.display='flex';
+        }
         _avatarDraw();
         _avatarBindEvents();
       };
@@ -2627,18 +2656,18 @@ function closeAvatarCrop(){
 }
 async function saveAvatarCrop(){
   const canvas=document.getElementById('avatar-crop-canvas');
-  if(!canvas||!_avatarMemberId)return;
+  const who=_avatarMemberId; // closing the window while it uploads clears it
+  if(!canvas||!who||typeof who!=='object')return;
   const btn=document.getElementById('avatar-crop-save-btn');
   if(btn){btn.disabled=true;btn.textContent='Saving…';}
   try{
     // Export canvas as JPEG data URL
     const dataUrl=canvas.toDataURL('image/jpeg',0.92);
-    const res=await _trpc('team.uploadMemberAvatar',{memberId:_avatarMemberId,dataUrl,mimeType:'image/jpeg'},'mutation');
-    const member=D.teams.flatMap(t=>t.members).find(m=>m.id===_avatarMemberId);
-    if(member){member.avatar=res.url;save('teams');}
-    closeAvatarCrop();
+    const res=await _trpc('team.uploadMemberAvatar',{memberId:Number(who.userId!=null?who.userId:who.listId),dataUrl,mimeType:'image/jpeg'},'mutation');
+    if(!_teamPhotoSet(who,res.url))throw new Error('That person is no longer in the list');
+    if(_avatarMemberId===who)closeAvatarCrop();
     renderTeam();
-    toast('✅ Profile photo updated!');
+    toast('✅ Photo saved');
   }catch(err){
     console.error('Avatar upload error:',err);
     toast('❌ Upload failed: '+(err.message||'Unknown error'));
@@ -2646,13 +2675,13 @@ async function saveAvatarCrop(){
     if(btn){btn.disabled=false;btn.textContent='Save Photo';}
   }
 }
-function removeAvatarMember(memberId){
-  const member=D.teams.flatMap(t=>t.members).find(m=>m.id===memberId);
-  if(!member)return;
-  delete member.avatar;
+function removeAvatarMember(userId,listId,name){
+  const l=_teamPhotoEntries({userId,listId,name});
+  if(!l.length)return;
+  l.forEach(m=>{delete m.avatar;});
   save('teams');
   renderTeam();
-  toast('🗑️ Profile photo removed');
+  toast('🗑️ Photo removed');
 }
 // Settings → Teams (-329): the workspace's real accounts. It used to list D.teams, a list in the
 // person's own data from before accounts existed: new members never joined it, and its role,
@@ -2664,13 +2693,13 @@ function _setTeamHtml(){
   if(!list.length)return '<div class="team-card">'+(_setTeamErr?'<p style="font-size:12px;color:var(--t2);margin:0 0 8px">Could not load the members.</p>'+btn('Try again','_setTeamLoad',[],'btn-s'):'<span class="lu-skel" role="status" aria-label="Loading"><i></i><i></i><i></i></span>')+'</div>';
   const owner=list.some(u=>u.owner&&Number(u.id)===me);
   const row=(av,name,sub,end)=>'<div class="member-row">'+av+'<div class="member-info"><div class="member-name" style="overflow-wrap:anywhere">'+name+'</div><div class="member-role" style="overflow-wrap:anywhere">'+sub+'</div></div>'+end+'</div>';
-  const av=(n,c)=>'<div class="member-av" aria-hidden="true" style="background:'+_luFillSafe(c||'#6366f1')+'">'+esc(String(n).split(' ').map(w=>w[0]||'').join('').slice(0,2).toUpperCase())+'</div>';
+  const av=(n,c,p)=>p?'<img class="member-av" src="'+esc(p)+'" alt="" style="object-fit:cover">':'<div class="member-av" aria-hidden="true" style="background:'+_luFillSafe(c||'#6366f1')+'">'+esc(String(n).split(' ').map(w=>w[0]||'').join('').slice(0,2).toUpperCase())+'</div>';
   return '<p style="font-size:11px;color:var(--t2);margin-bottom:10px">Everyone who can sign in to this workspace. '+(owner?'Invite people, change their access, send a password reset link or remove someone on the Team page.':'The workspace owner invites people and sets their access.')+'</p>'+
     '<div class="team-card"><div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-bottom:10px"><div style="font-size:14px;font-weight:600">'+list.length+(list.length===1?' member':' members')+'</div>'+btn(owner?'👥 Manage on the Team page':'👥 Open the Team page','nav',['team'],'btn-p')+'</div>'+
     list.map(u=>{const n=u.name||u.email||'No name',b=_teamLocalFor(u),seen=u.lastSignedIn?'last seen '+timeAgo(u.lastSignedIn):'never signed in';
-      return row(av(n,b&&b.color),esc(n)+(Number(u.id)===me?' (you)':''),esc(u.email||'No email')+' · '+esc(seen),'<span class="pill" style="font-size:11px;background:var(--s3);color:var(--t1)">'+(u.owner?'Owner':u.role==='admin'?'Admin':'Member')+'</span>');}).join('')+'</div>'+
+      return row(av(n,b&&b.color,b&&b.avatar),esc(n)+(Number(u.id)===me?' (you)':''),esc(u.email||'No email')+' · '+esc(seen),'<span class="pill" style="font-size:11px;background:var(--s3);color:var(--t1)">'+(u.owner?'Owner':u.role==='admin'?'Admin':'Member')+'</span>');}).join('')+'</div>'+
     (old.length?'<div class="team-card"><div style="font-size:13px;font-weight:600">Names without an account</div><p style="font-size:11px;color:var(--t2);margin:2px 0 6px">These are only names in your own list. They can\'t sign in or see anything.</p>'+
-      old.map(m=>row(av(m.name,m.color),esc(m.name),esc(m.email||'No email'),btn('✕ Take off the list','_setTeamDropName',[m.id,m.name],'btn-s'))).join('')+'</div>':'');
+      old.map(m=>row(av(m.name,m.color,m.avatar),esc(m.name),esc(m.email||'No email'),btn('✕ Take off the list','_setTeamDropName',[m.id,m.name],'btn-s'))).join('')+'</div>':'');
 }
 function _setTeamDraw(){const el=document.getElementById('set-team');if(el)el.innerHTML=_setTeamHtml();}
 async function _setTeamLoad(){

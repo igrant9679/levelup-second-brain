@@ -15,8 +15,8 @@ and update "Current state" below — keep this file short.
 
 ## Current state (2026-12-12)
 
-- **Latest build:** `2026-12-12-329` (the owner's Team page buttons, real members in Settings → Teams; no migration).
-  **Next build -330. Next migration 0071.** Check what is live with
+- **Latest build:** `2026-12-12-330` (teammate photos go to the right person; no migration).
+  **Next build -331. Next migration 0071.** Check what is live with
   `curl -s https://levelupnow.tools/ | grep -o "APP_BUILD='[^']*'"`.
 - Recent: -310..-312 Home "Today across tools" card + AI Daily Focus follow the
   day (CF column = only the owner's own Atlas activities); -313 shared projects
@@ -33,7 +33,7 @@ and update "Current state" below — keep this file short.
   outside calendars too (44 tools); Claude only drafts mail, the owner sends.
   -320 Team page: the owner's **🔑 Send reset link** on a teammate's card
   (`team.sendPasswordReset` → `issuePasswordReset`; the link only goes into the email).
-  -329: that button, Invite, Access and Remove were invisible until `D.creds.userId` was set at sign-in.
+  -329: that button, Invite, Access and Remove were invisible until `D.creds.userId` was set at sign-in. `D.teams` entries have their own ids: match them to accounts only with `_teamAcctOf` (-330).
 - Demo account (idris.a.grant@hotmail.com, persona **Jordan Ellis**) cleaned up
   2026-12-08 (`demoAdmin.cleanup`).
 

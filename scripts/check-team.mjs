@@ -35,6 +35,8 @@ const LOCAL = [{ id: 1, name: 'Core Team', members: [
 const standIn = (meId) => `(()=>{
   const people=${JSON.stringify(PEOPLE)},me=people.find(p=>p.id===${meId});window.__calls=[];
   if(!localStorage.getItem('lu_teams'))localStorage.setItem('lu_teams',${JSON.stringify(JSON.stringify(LOCAL))});
+  // a file picker that always picks the same small picture
+  HTMLInputElement.prototype.click=function(){if(this.type!=='file')return;const c=document.createElement('canvas');c.width=c.height=20;c.toBlob(b=>{const d=new DataTransfer();d.items.add(new File([b],'p.png',{type:'image/png'}));this.files=d.files;this.onchange();});};
   window.confirm=m=>{window.__confirm=m;return true;};
   const real=window.fetch.bind(window);
   window.fetch=async(u,i)=>{
@@ -43,8 +45,9 @@ const standIn = (meId) => `(()=>{
     if(i&&i.method==='POST')window.__calls.push([p[1],input]);
     const a={'auth.me':()=>({id:me.id,name:me.name,email:me.email,role:me.role,isOwner:me.owner}),'team.listMembers':()=>window.__down?null:people.filter(x=>!x.gone),
       'team.sendPasswordReset':()=>({sent:true,email:people.find(x=>x.id===input.userId).email}),'team.setRole':()=>{people.find(x=>x.id===input.userId).role=input.role;return {ok:true};},
-      'team.deleteMember':()=>{people.find(x=>x.id===input.userId).gone=true;return {success:true};},'teamInvites.list':()=>[]}[p[1]];
-    const v=a&&a();
+      'team.deleteMember':()=>{people.find(x=>x.id===input.userId).gone=true;return {success:true};},'teamInvites.list':()=>[],
+      'team.uploadMemberAvatar':()=>({url:'/manifest.webmanifest?photo='+input.memberId}),'userProfile.uploadAvatar':()=>({url:'/manifest.webmanifest?photo=me'})}[p[1]];
+    const v=a&&a();if(/Avatar$/.test(p[1]))await new Promise(r=>setTimeout(r,window.__slow||0));
     return new Response(JSON.stringify(v?{result:{data:{json:v}}}:{error:{json:{message:'offline check'}}}),{status:v?200:503,headers:{'content-type':'application/json'}});
   };
 })()`;
@@ -86,6 +89,29 @@ try {
   t('a name without an account has no account buttons', name.text && !name.access && !name.reset && !name.remove, name);
   t('the buttons fit in the card', v.cards.every((c) => c.fits), v.cards.filter((c) => !c.fits).map((c) => c.who));
   await shot('team-owner.png');
+
+  // photos (-330): account 2 is Robin, number 2 in the old list is Casey
+  const photo = async (email, { save = true, close = false } = {}) => {
+    await br.evaluate(`[...document.querySelectorAll('#team-main .cd')].find(c=>c.innerText.includes(${JSON.stringify(email)})).querySelector('[data-act="uploadMemberAvatar"]').click()`); await wait(400);
+    if (save) { await br.evaluate(`document.getElementById('avatar-crop-save-btn').click()`); if (close) await br.evaluate('closeAvatarCrop()'); await wait(700); }
+  };
+  const pics = () => br.evaluate(`Object.fromEntries([...document.querySelectorAll('#team-main .cd')].map(c=>[(/[\\w.]+@work\\.test/.exec(c.innerText)||/Old Name/.exec(c.innerText)||[''])[0],c.querySelector('img')?new URL(c.querySelector('img').src).search:'']).filter(x=>x[0]))`);
+  const R1 = 'robin.with.a.long.address@work.test', none = { 'jordan@work.test': '', 'casey@work.test': '', [R1]: '', 'robin2@work.test': '', 'Old Name': '' };
+  const same = (a, b) => JSON.stringify(Object.entries(a).sort()) === JSON.stringify(Object.entries(b).sort());
+  await photo(R1); let p = await pics();
+  t('a photo goes to that person and nobody else', same(p, { ...none, [R1]: '?photo=2' }), p);
+  await br.evaluate(`uploadUserAvatar()`); await wait(400); await br.evaluate('closeAvatarCrop()');
+  await br.evaluate('window.__slow=400'); await photo('casey@work.test', { close: true }); p = await pics();
+  t('after a cancelled Profile photo, and with the window closed while it saves', same(p, { ...none, [R1]: '?photo=2', 'casey@work.test': '?photo=42' }) && !(await br.evaluate('D.creds.avatar')), p);
+  await photo('Old Name'); await photo('jordan@work.test');
+  const all = { ...none, [R1]: '?photo=2', 'casey@work.test': '?photo=42', 'Old Name': '?photo=3', 'jordan@work.test': '?photo=41' };
+  p = await pics(); t('your own card and a name without an account keep theirs apart', same(p, all), p);
+  await br.loadApp(srv.origin + '/'); for (let i = 0; i < 40 && !(await br.evaluate('(_workspaceMembers||[]).length>0')); i++) await wait(250);
+  await br.evaluate(`nav('team')`); await wait(700); p = await pics();
+  t('photos are still there after a reload', same(p, all), p);
+  t('the assignee pickers show the same photos', await br.evaluate(`_assigneeMembers().filter(m=>m.avatar).map(m=>m.userId+':'+m.avatar.split('=')[1]).sort().join()`) === '2:2,41:41,42:42,null:3', await br.evaluate(`_assigneeMembers().map(m=>[m.name,m.userId,m.avatar])`));
+  await br.evaluate(`[...document.querySelectorAll('#team-main .cd')].find(c=>c.innerText.includes('casey@work.test')).querySelector('[data-act="removeAvatarMember"]').click()`); await wait(400);
+  p = await pics(); t('removing a photo removes that one', same(p, { ...all, 'casey@work.test': '' }) && await br.evaluate(`document.getElementById('avatar-crop-modal').style.display`) !== 'flex', p);
 
   await press('casey@work.test', '/Send reset link/');
   let calls = await br.evaluate('window.__calls.filter(c=>/^team\\./.test(c[0]))');
