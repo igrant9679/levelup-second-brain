@@ -7,7 +7,7 @@ import express from "express";
 import crypto from "crypto";
 import http from "http";
 import type { AddressInfo } from "net";
-import { parseDay, quadrantOf, nextRecurringDue, recurringCopy, goalPct, findItem, runTool, parseTime, type McpData, type Stored } from "./_core/mcpTools";
+import { parseDay, quadrantOf, nextRecurringDue, recurringCopy, goalPct, findItem, runTool, parseTime, createdOf, type McpData, type Stored } from "./_core/mcpTools";
 import { registerMcpRoutes, redirectOk, signer, newIdAbove } from "./_core/mcp";
 import { _resetRateLimits } from "./_core/rateLimit";
 
@@ -131,6 +131,35 @@ describe("the tools", () => {
     expect(r.isError).toBe(true);
     expect(r.text).toMatch(/changed on one of your devices/);
     expect(JSON.parse(m.tasks.get("1")!).title).toBe("Draft plan (edited on phone)");
+  });
+
+  it("knows when a task was created, in the owner's day, and filters and sorts by it", async () => {
+    const clock = Date.UTC(2026, 9, 20, 16); // an id from before created dates were always saved
+    const m = memory({ tasks: [
+      task({ id: 1, title: "Evening", createdAt: "2026-12-04T03:30:00.000Z" }), // 10:30pm on the 3rd in New York
+      task({ id: 2, title: "Newest", createdAt: "2026-12-10T14:05:00.000Z" }),
+      task({ id: 3, title: "Day only", createdAt: "2026-11-02" }),
+      task({ id: clock, title: "Clock id" }),
+      task({ id: 5, title: "Unknown" }),
+    ] });
+    const env = () => ({ ...m.env(), tz: "America/New_York" });
+    const ids = async (a: any) => Array.from((await runTool("find_tasks", a, env())).text.matchAll(/^- #(\d+)/gm)).map((x) => Number(x[1]));
+    expect(createdOf({ id: 1, createdAt: "2026-12-04T03:30:00.000Z" }, env())).toEqual({ day: "2026-12-03", est: false });
+    expect(createdOf({ id: clock }, env())).toEqual({ day: "2026-10-20", est: true });
+    expect(createdOf({ id: 5 }, env())).toEqual({ day: "", est: false });
+    expect(await ids({ sort: "newest" })).toEqual([2, 1, 3, clock, 5]);
+    expect(await ids({ sort: "oldest" })).toEqual([clock, 3, 1, 2, 5]);
+    expect(await ids({ created_from: "8 days ago", sort: "oldest" })).toEqual([1, 2]);
+    expect(await ids({ created_to: "30 days ago", sort: "oldest" })).toEqual([clock, 3]);
+    expect(await ids({ created_date: "missing" })).toEqual([5]);
+    expect(await ids({ created_date: "approximate" })).toEqual([clock]);
+    const text = (await runTool("find_tasks", { sort: "oldest" }, env())).text;
+    expect(text).toMatch(/Evening.* · created 2026-12-03/);
+    expect(text).toMatch(/Clock id.* · created about 2026-10-20/);
+    expect(text).toMatch(/Unknown.* · created date not saved/);
+    expect((await runTool("get_task", { task: 2 }, env())).text).toMatch(/\nCreated 2026-12-10/);
+    expect((await runTool("find_tasks", { created_from: "ages ago" }, env())).isError).toBe(true);
+    expect((await runTool("find_tasks", { sort: "size" }, env())).isError).toBe(true);
   });
 
   it("changes only what it is sent, and refuses an empty change", async () => {

@@ -2297,6 +2297,28 @@ function renderMyYear(){
 
 let _processTab='tasks';
 let _processGtdTab='Inbox';
+// "Getting old" (-324): open tasks nobody has touched for a while. Touched = the
+// latest of created, last changed and "Keep". Anything already decided about is
+// left out: Someday, snoozed, handed off, in My Day, or due today or later.
+let _staleCut=30; // days, or 'none' = tasks with no date saved at all
+function _staleLast(t){
+  let best='';
+  [_taskCreated(t).iso,t.updatedAt,t.reviewedAt].forEach(v=>{const d=v?_dayOf(v):'';if(/^\d{4}-\d{2}-\d{2}$/.test(d)&&d>best)best=d;});
+  return best;
+}
+function _staleDays(t){ // whole days since it was last touched; null = not known
+  const d=_staleLast(t);
+  return d?Math.max(0,Math.round((_pd(_todayStr)-_pd(d))/86400000)):null;
+}
+function _isStaleTask(t,cut){
+  if(t.status==='Done'||t.status==='Someday'||t.status==='Delegated'||t.delegatedTo||t.myDay||_isAssignedElsewhere(t))return false;
+  if(t.snoozeUntil&&String(t.snoozeUntil).slice(0,10)>=_todayStr)return false;
+  const due=_dayOf(t.due);if(due&&due>=_todayStr)return false;
+  const n=_staleDays(t);
+  return cut==='none'?n===null:n!==null&&n>=cut;
+}
+function setStaleCut(c){_staleCut=c;renderProcess();}
+function staleKeep(id){const t=D.tasks.find(x=>String(x.id)===String(id));if(!t)return;t.reviewedAt=t.updatedAt=new Date().toISOString();save('tasks');renderProcess();toast('👍 Kept. It will come back here if it goes quiet again');}
 // GTD bucket model — derived from existing task fields (no new schema):
 //   Inbox     = Not Started, undated, not delegated/snoozed (unprocessed)
 //   Do Next   = flagged for action (My Day) or In Progress
@@ -2318,6 +2340,7 @@ function _gtdBuckets(){
     Delegated:delegated,
     Snoozed:snoozed,
     Someday:t=>t.status==='Someday',
+    Old:t=>_isStaleTask(t,_staleCut),
     Done:t=>t.status==='Done',
   };
 }
@@ -2349,8 +2372,9 @@ function renderProcess(){
     <button class="btn" style="border-radius:4px;height:28px;font-size:11px;background:${_processTab==='tasks'?'var(--ac)':'transparent'};color:${_processTab==='tasks'?'#fff':'var(--t2)'};border:none" onclick="_processTab='tasks';renderProcess()">Tasks (${D.tasks.filter(_gtdB.Inbox).length})</button>
     <button class="btn" style="border-radius:4px;height:28px;font-size:11px;background:${_processTab==='ideas'?'var(--ac)':'transparent'};color:${_processTab==='ideas'?'#fff':'var(--t2)'};border:none" onclick="_processTab='ideas';renderProcess()">💡 Ideas (${sparkIdeas.length})</button>
   </div>`;
-  const _gtdOrder=['Inbox','Do Next','Calendar','Delegated','Snoozed','Someday','Done'];
-  const _gtdIcons={Inbox:'📥','Do Next':'⚡',Calendar:'📅',Delegated:'📤',Snoozed:'⏰',Someday:'🗓',Done:'✓'};
+  const _gtdOrder=['Inbox','Do Next','Calendar','Delegated','Snoozed','Someday','Old','Done'];
+  const _gtdIcons={Inbox:'📥','Do Next':'⚡',Calendar:'📅',Delegated:'📤',Snoozed:'⏰',Someday:'🗓',Old:'🕸',Done:'✓'};
+  const _gtdLabels={Delegated:'Waiting on',Old:'Getting old'};
   const _gtdHints={
     Inbox:'Unprocessed captures. Triage each one below — that’s what feeds every other list.',
     'Do Next':'Your actionable next actions (flagged for My Day or already In Progress).',
@@ -2358,12 +2382,21 @@ function renderProcess(){
     Delegated:'Waiting on someone else: you handed it off, or it is assigned to another person.',
     Snoozed:'Deferred until a future date (Snooze sets the wake date).',
     Someday:'Maybe / not now. Review periodically and pull back when ready.',
+    Old:'Open tasks nobody has touched for a while, oldest first. Decide on each one: do it, schedule it, hand it off, move it to Someday, keep it or delete it.',
     Done:'Completed tasks.',
   };
   if(!_gtdB[_processGtdTab])_processGtdTab='Inbox';
   const bucketTasks=_topLevelTasks(D.tasks).filter(_gtdB[_processGtdTab]);
+  const isOld=_processGtdTab==='Old';
+  if(isOld)bucketTasks.sort((a,b)=>(_staleLast(a)||'9').localeCompare(_staleLast(b)||'9'));
+  const _oldMax=100;
   function gtdRow(t){
     const inbox=_processGtdTab==='Inbox';
+    if(isOld){
+      const n=_staleDays(t),btn=(label,title,act,style)=>`<button class="btn btn-s gtd-a" title="${title}"${style?` style="${style}"`:''}${act}>${label}</button>`;
+      return `<div class="gtd-item">${taskRow(t,false)}<div class="gtd-old" style="font-size:11px;color:var(--t2);padding:0 11px 6px">${n===null?'No date was saved for this task':`Untouched for ${n} day${n===1?'':'s'}`}${_taskCreated(t).iso?' · '+_taskCreatedChip(t,'Created'):''}</div><div class="gtd-acts">${
+        btn('⚡ Do Next','Adds it to My Day',_act('gtdDoNext',[t.id]))}${btn('📅 Schedule','Give it a date',_act('gtdSchedule',[t.id]))}${btn('🤝 Hand off','Hand off to someone',_act('handOff',[t.id]))}${btn('🗓 Someday','Maybe, not now',_act('gtdSomeday',[t.id]))}${btn('👍 Keep','Still wanted: leave it as it is and reset its clock',_act('staleKeep',[t.id]))}${btn('✓ Done','Already finished',_act('gtdDone',[t.id]),'color:var(--ok)')}${btn('🗑 Delete','Delete it (you can undo)',_act('deleteItem',['task',t.id]),'color:var(--red)')}</div></div>`;
+    }
     const acts=inbox
       ?`<button class="btn btn-s gtd-a" title="Actionable now — adds to Do Next / My Day" onclick="event.stopPropagation();gtdDoNext(${_tidLit(t.id)})">⚡ Do Next</button>
         <button class="btn btn-s gtd-a" title="Give it a date" onclick="event.stopPropagation();gtdSchedule(${_tidLit(t.id)})">📅 Schedule</button>
@@ -2380,16 +2413,18 @@ function renderProcess(){
   }
   const tabBarG=`<div class="tabs gtd-tabs">${_gtdOrder.map(name=>{
     const n=_topLevelTasks(D.tasks).filter(_gtdB[name]).length;
-    return `<div class="tab ${_processGtdTab===name?'on':''}" onclick="setProcessGtdTab('${name.replace(/'/g,"\\'")}')">${_gtdIcons[name]} ${name==='Delegated'?'Waiting on':name}${n?` <span class="tc">${n}</span>`:''}</div>`;
+    return `<div class="tab ${_processGtdTab===name?'on':''}" onclick="setProcessGtdTab('${name.replace(/'/g,"\\'")}')">${_gtdIcons[name]} ${_gtdLabels[name]||name}${n?` <span class="tc">${n}</span>`:''}</div>`;
   }).join('')}</div>`;
   const emptyMsg={
     Inbox:'🎉 Inbox zero — every capture has been clarified.',
     Done:'No completed tasks yet.',
+    Old:_staleCut==='none'?'Every open task has a date saved.':'🎉 Nothing has been sitting that long.',
   }[_processGtdTab]||`Nothing in ${_processGtdTab} right now.`;
   const tasksHtml=`<div class="sec-h">📥 Task Processing</div>
 ${tabBarG}
-<div style="font-size:10.5px;color:var(--t2);margin-bottom:10px;line-height:1.5">${_gtdIcons[_processGtdTab]} <strong>${_processGtdTab}</strong> — ${esc(_gtdHints[_processGtdTab])}</div>
-<div class="cd" style="padding:6px">${bucketTasks.length?bucketTasks.map(gtdRow).join(''):`<div style="text-align:center;padding:34px 18px;color:var(--t3);font-size:12px">${emptyMsg}</div>`}</div>`;
+<div style="font-size:10.5px;color:var(--t2);margin-bottom:10px;line-height:1.5">${_gtdIcons[_processGtdTab]} <strong>${_gtdLabels[_processGtdTab]||_processGtdTab}</strong> — ${esc(_gtdHints[_processGtdTab])}</div>
+${isOld?`<div role="group" aria-label="How long untouched" style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:10px">${[[30,'30+ days'],[60,'60+ days'],[90,'90+ days'],['none','No date saved']].map(([c,l])=>`<button class="btn ${_staleCut===c?'btn-p':'btn-s'}" aria-pressed="${_staleCut===c}" style="height:28px;font-size:12px"${_act('setStaleCut',[c])}>${l} (${_topLevelTasks(D.tasks).filter(t=>_isStaleTask(t,c)).length})</button>`).join('')}</div>`:''}
+<div class="cd" style="padding:6px">${bucketTasks.length?(isOld?bucketTasks.slice(0,_oldMax):bucketTasks).map(gtdRow).join('')+(isOld&&bucketTasks.length>_oldMax?`<div style="font-size:12px;color:var(--t2);padding:8px">Showing the oldest ${_oldMax} of ${bucketTasks.length}.</div>`:''):`<div style="text-align:center;padding:34px 18px;color:var(--t3);font-size:12px">${emptyMsg}</div>`}</div>`;
   const ideasHtml=sparkIdeas.length===0
     ?`<div style="text-align:center;padding:40px 20px;color:var(--t3)">🎉 No ideas in Spark stage — all caught up!</div>`
     :`<div style="font-size:11px;color:var(--t2);margin-bottom:10px">Triage each Spark idea: <strong>Develop</strong> to move forward, <strong>Park</strong> for later, or <strong>Kill</strong> to discard.</div>

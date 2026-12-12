@@ -15,6 +15,8 @@
  * Dates are the owner's local days (prefs.coach.tz), never the server's UTC day.
  */
 
+import { dayIn, DEFAULT_TZ } from "./userTime";
+
 export const TASK_STATUSES = ["Not Started", "Pending", "Scheduled", "In Progress", "Done", "Someday"] as const;
 const RECURRING = ["None", "Daily", "Weekdays", "Weekly", "Bi-weekly", "Monthly", "Yearly"];
 const PRIORITIES = ["High", "Medium", "Low"];
@@ -32,6 +34,7 @@ export interface McpData {
 }
 export interface ToolEnv {
   today: string; // owner's local YYYY-MM-DD
+  tz?: string; // owner's time zone (created dates are stored as UTC moments)
   nowIso: string;
   userName: string;
   data: McpData;
@@ -62,6 +65,8 @@ export function parseDay(v: unknown, today: string): string | null {
   if (s === "yesterday") return addDays(today, -1);
   let m = /^in (\d{1,3}) (day|days|week|weeks)$/.exec(s);
   if (m) return addDays(today, +m[1] * (m[2].startsWith("week") ? 7 : 1));
+  m = /^(\d{1,4}) (day|days|week|weeks) ago$/.exec(s);
+  if (m) return addDays(today, -Number(m[1]) * (m[2].startsWith("week") ? 7 : 1));
   if (s === "next week") return addDays(today, 7 - ((dowOf(today) + 6) % 7)); // next Monday
   m = /^(this |next )?(sun|mon|tue|wed|thu|fri|sat)[a-z]*$/.exec(s);
   if (m) {
@@ -84,6 +89,17 @@ export function parseDay(v: unknown, today: string): string | null {
   return null;
 }
 const dayOf = (v: unknown) => { const m = /^(\d{4}-\d{2}-\d{2})/.exec(String(v ?? "")); return m ? m[1] : ""; };
+/** A moment as the owner's local day; a bare day stays as it is; "" when it can't be read. */
+const localDay = (v: unknown, tz?: string): string => { const d = dayIn(tz || DEFAULT_TZ, v as any); return DAY_RE.test(d) ? d : ""; };
+/** The client's _taskCreated (app-2-home-tasks.js): est = no date was saved, read from a clock-style id. */
+export function createdOf(t: any, env: { tz?: string; nowIso: string }): { day: string; est: boolean } {
+  const day = t?.createdAt ? localDay(t.createdAt, env.tz) : "";
+  if (day) return { day, est: false };
+  const n = typeof t?.id === "number" ? t.id : NaN;
+  if (n > 1e12 && n <= new Date(env.nowIso).getTime() + 86400000) return { day: localDay(n, env.tz), est: true };
+  return { day: "", est: false };
+}
+const createdText = (c: { day: string; est: boolean }) => (c.day ? `created ${c.est ? "about " : ""}${c.day}` : "created date not saved");
 export function parseTime(v: unknown): string | null {
   const m = /^(\d{1,2})(?::(\d{2}))?\s*(am|pm)?$/i.exec(String(v ?? "").trim());
   if (!m) return null;
@@ -226,8 +242,8 @@ const str = (d: string) => ({ type: "string", description: d });
 const TASK_REF = str("The task's id (e.g. 123) or its title.");
 export const TOOLS = [
   { name: "today", title: "My day in LevelUp", description: "The owner's day: My Day tasks, what is overdue or due, calendar events and the Do First tasks of the priority matrix. Start here for planning the day.", inputSchema: { type: "object", properties: { date: str("Another day instead of today: YYYY-MM-DD, 'tomorrow', 'friday'…") } }, annotations: { readOnlyHint: true, openWorldHint: false } },
-  { name: "find_tasks", title: "Find tasks", description: "List tasks by words, status, due day, project, priority, tag or My Day. Open tasks unless status says otherwise. Each line starts with the task's id.", inputSchema: { type: "object", properties: { query: str("Words in the title, notes or tags"), status: str("open (default), done, all, or one of: Not Started, Pending, Scheduled, In Progress, Done, Someday"), due: str("overdue, today, tomorrow, this_week, next_7_days, no_date, or a day (YYYY-MM-DD)"), project: str("Project name"), priority: str("High, Medium or Low"), tag: str("A tag"), my_day: { type: "boolean", description: "Only tasks in My Day" }, limit: { type: "number", description: "Most to list (default 25, at most 100)" } } }, annotations: { readOnlyHint: true, openWorldHint: false } },
-  { name: "get_task", title: "Open a task", description: "Everything about one task: notes, subtasks, dates, project, goal, repeat, where it sits in the priority matrix.", inputSchema: { type: "object", properties: { task: TASK_REF }, required: ["task"] }, annotations: { readOnlyHint: true, openWorldHint: false } },
+  { name: "find_tasks", title: "Find tasks", description: "List tasks by words, status, due day, project, priority, tag, My Day or when they were created. Open tasks unless status says otherwise. Each line starts with the task's id.", inputSchema: { type: "object", properties: { query: str("Words in the title, notes or tags"), status: str("open (default), done, all, or one of: Not Started, Pending, Scheduled, In Progress, Done, Someday"), due: str("overdue, today, tomorrow, this_week, next_7_days, no_date, or a day (YYYY-MM-DD)"), project: str("Project name"), priority: str("High, Medium or Low"), tag: str("A tag"), my_day: { type: "boolean", description: "Only tasks in My Day" }, created_from: str("Created on or after this day: YYYY-MM-DD or '7 days ago'"), created_to: str("Created on or before this day: YYYY-MM-DD or '60 days ago' (= at least 60 days old)"), created_date: str("How well the created date is known: saved, approximate, or missing"), sort: str("due (default), newest or oldest (by created date; unknown dates last)"), limit: { type: "number", description: "Most to list (default 25, at most 100)" } } }, annotations: { readOnlyHint: true, openWorldHint: false } },
+  { name: "get_task", title: "Open a task", description: "Everything about one task: when it was created, notes, subtasks, dates, project, goal, repeat, where it sits in the priority matrix.", inputSchema: { type: "object", properties: { task: TASK_REF }, required: ["task"] }, annotations: { readOnlyHint: true, openWorldHint: false } },
   { name: "priority_matrix", title: "Priority matrix", description: "Open tasks in the four quadrants of the Tasks page's matrix (impact = priority, effort = estimated minutes): Do First, Plan, Quick Wins, Eliminate.", inputSchema: { type: "object", properties: { project: str("Only this project") } }, annotations: { readOnlyHint: true, openWorldHint: false } },
   { name: "create_task", title: "Add a task", description: "Add a task to LevelUp. Due accepts YYYY-MM-DD or words like 'tomorrow', 'friday', 'Oct 30'. Moving a task between quadrants = changing its priority and estimated minutes.", inputSchema: { type: "object", properties: { title: str("What to do"), notes: str("Details"), due: str("Due day"), priority: str("High, Medium (default) or Low"), project: str("An existing project's name"), goal: str("An existing goal's title"), my_day: { type: "boolean", description: "Put it in My Day" }, tags: { type: "array", items: { type: "string" } }, subtasks: { type: "array", items: { type: "string" } }, estimated_minutes: { type: "number" }, start_time: str("HH:MM or 3pm"), recurring: str("None, Daily, Weekdays, Weekly, Bi-weekly, Monthly or Yearly"), status: str("Not Started (default), Pending, Scheduled, In Progress, Someday") }, required: ["title"] }, annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false } },
   { name: "update_task", title: "Change a task", description: "Change a task's title, notes, due day ('' clears it), priority, status, My Day, project ('' clears), tags, estimated minutes or times. Send only what changes.", inputSchema: { type: "object", properties: { task: TASK_REF, title: str("New title"), notes: str("New notes (replaces them)"), due: str("New due day, or '' to clear"), priority: str("High, Medium or Low"), status: str("Not Started, Pending, Scheduled, In Progress, Done, Someday"), my_day: { type: "boolean" }, project: str("Project name, or '' to clear"), tags: { type: "array", items: { type: "string" } }, estimated_minutes: { type: "number" }, start_time: str("HH:MM, or '' to clear"), end_time: str("HH:MM, or '' to clear") }, required: ["task"] }, annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false } },
@@ -309,14 +325,28 @@ export async function runTool(name: string, a: Record<string, any>, env: ToolEnv
       if (a.priority) { const p = priorityOf(a.priority); if (!p) return err("Priority is High, Medium or Low."); list = list.filter((t) => (t.priority || "Medium") === p); }
       if (a.tag) list = list.filter((t) => (t.tags || []).some((x: unknown) => String(x).toLowerCase() === String(a.tag).toLowerCase().replace(/^#/, "")));
       if (a.my_day === true) list = list.filter((t) => t.myDay);
+      for (const k of ["created_from", "created_to"] as const) {
+        if (a[k] == null || a[k] === "") continue;
+        const d = parseDay(a[k], today);
+        if (!d) return err(`Couldn't read ${k} "${clip(a[k], 40)}". Use YYYY-MM-DD or words like "30 days ago".`);
+        list = list.filter((t) => { const c = createdOf(t, env).day; return !!c && (k === "created_from" ? c >= d : c <= d); });
+      }
+      if (a.created_date) {
+        const k = String(a.created_date).trim().toLowerCase();
+        if (!["saved", "approximate", "missing"].includes(k)) return err("created_date is saved, approximate or missing.");
+        list = list.filter((t) => { const c = createdOf(t, env); return (c.day ? (c.est ? "approximate" : "saved") : "missing") === k; });
+      }
+      const sort = String(a.sort || "due").trim().toLowerCase();
+      if (!["due", "newest", "oldest"].includes(sort)) return err("sort is due, newest or oldest.");
       if (a.query) {
         const words = String(a.query).toLowerCase().split(/\s+/).filter(Boolean);
         list = list.filter((t) => { const hay = `${t.title || ""} ${plainText(t.notes)} ${(t.tags || []).join(" ")} ${t.project || ""}`.toLowerCase(); return words.every((w) => hay.includes(w)); });
       }
       list.sort((x, y) => (dayOf(x.due) || "9999").localeCompare(dayOf(y.due) || "9999") || PRIORITIES.indexOf(x.priority || "Medium") - PRIORITIES.indexOf(y.priority || "Medium"));
+      if (sort !== "due") list.sort((x, y) => { const p = createdOf(x, env).day, q = createdOf(y, env).day; return !p || !q ? (p ? -1 : q ? 1 : 0) : sort === "newest" ? q.localeCompare(p) : p.localeCompare(q); });
       const n = LIMIT(a.limit, 25, 100);
       if (!list.length) return { text: "No tasks match." };
-      return { text: [`${list.length} task${list.length === 1 ? "" : "s"}${list.length > n ? `, the first ${n}` : ""}:`, ...list.slice(0, n).map((t) => `- ${taskLine(t, today)}`)].join("\n") };
+      return { text: [`${list.length} task${list.length === 1 ? "" : "s"}${list.length > n ? `, the first ${n}` : ""}:`, ...list.slice(0, n).map((t) => `- ${taskLine(t, today)} · ${createdText(createdOf(t, env))}`)].join("\n") };
     }
     if (name === "get_task") {
       const f = findItem(tasks, a.task, "title", "task");
@@ -326,6 +356,8 @@ export async function runTool(name: string, a: Record<string, any>, env: ToolEnv
       const goal = t.linkedGoalId != null ? goals.find((g: any) => String(g.id) === String(t.linkedGoalId)) : null;
       const kids = tasks.filter((x) => String(x.parentTaskId) === String(t.id));
       const lines = [taskLine(t, today), `Matrix: ${quadrantOf(t)}${t.estimatedMins ? ` (${t.estimatedMins} min estimated)` : ""}`];
+      const made = createdText(createdOf(t, env));
+      lines.push(made[0].toUpperCase() + made.slice(1));
       if (t.startDate) lines.push(`Starts: ${dayOf(t.startDate)}`);
       if (goal) lines.push(`Goal: ${clip(goal.title, 100)}`);
       if ((t.tags || []).length) lines.push(`Tags: ${t.tags.join(", ")}`);

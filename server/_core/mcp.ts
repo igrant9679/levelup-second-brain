@@ -75,7 +75,7 @@ export interface McpDeps {
   wsOf(user: any): Promise<number | null>;
   /** the workspace's "mcpEpoch": Sign Claude out raises it */
   epoch(user: any): Promise<string>;
-  data(user: any): Promise<{ data: McpData; today: string; userName: string }>;
+  data(user: any): Promise<{ data: McpData; today: string; tz?: string; userName: string }>;
   audit(user: any, req: any, action: string, target: { targetType: string; targetId: string }): Promise<void>;
 }
 
@@ -110,7 +110,7 @@ const defaultDeps: McpDeps = {
 };
 
 /** The owner's own data, read and written the way the app's per-item sync does. */
-export async function ownerData(user: any): Promise<{ data: McpData; today: string; userName: string }> {
+export async function ownerData(user: any): Promise<{ data: McpData; today: string; tz: string; userName: string }> {
   const { getDb } = await import("../db");
   const { eq } = await import("drizzle-orm");
   const { tasksTable, notesTable, userAppData } = await import("../../drizzle/schema");
@@ -143,7 +143,7 @@ export async function ownerData(user: any): Promise<{ data: McpData; today: stri
       await applyBlobChanges(db, uid, "goals", { upserts: items.map((i) => ({ id: String(i.item.id), raw: JSON.stringify(i.item), baseHash: _itemHash(JSON.stringify(i.base)) })), deletes: [] });
     },
   };
-  return { data, today: userNow(userTz(prefs)).ymd, userName: String(user.name || user.email || "Owner") };
+  return { data, today: userNow(userTz(prefs)).ymd, tz: userTz(prefs), userName: String(user.name || user.email || "Owner") };
 }
 
 export function newIdAbove(taken: Iterable<unknown>, now = Date.now()): number {

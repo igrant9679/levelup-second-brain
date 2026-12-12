@@ -135,6 +135,7 @@ const EXPECT = [
   ['paste a word table into a task note', ['Managing Tasks', 'Notes & Knowledge']], // -318
   ['how do I reset a teammate password', ['Team']], // -320
   ['how do I see when a task was created', ['Managing Tasks']], // -322
+  ['how do I clean up old stale tasks', ['Process (GTD)']], // -324
 ];
 let hits = 0;
 for (const [q, want] of EXPECT) {
