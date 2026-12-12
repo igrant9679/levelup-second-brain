@@ -12580,6 +12580,8 @@ function _luQuotaWarn(kind,msg,key){
 // Last-saved shape of each task object (ignoring updatedAt, sortOrder and
 // transient _fields). A task first seen is only recorded; one whose shape
 // changed since the last save is stamped updatedAt = now.
+// -322: a task this device has never saved or synced also gets createdAt here if
+// the code that made it forgot (quick capture, AI-made tasks, next actions…).
 const _luTaskShape=new WeakMap();
 function _luTaskSig(t){
   const o={};for(const key of Object.keys(t)){if(key==='updatedAt'||key==='sortOrder'||key.charAt(0)==='_')continue;o[key]=t[key];}
@@ -12587,8 +12589,10 @@ function _luTaskSig(t){
 }
 function _luStampTaskEdits(){
   const now=new Date().toISOString();
+  const base=_serverSyncReady?_luBaseGet('tasks'):null; // null: can't tell new from old yet
   for(const t of (Array.isArray(D.tasks)?D.tasks:[])){
     if(!t||typeof t!=='object')continue;
+    if(base&&!t.createdAt&&!t.updatedAt&&!t.completedAt&&t.id!=null&&!_luTaskShape.has(t)&&!(String(t.id) in base))t.createdAt=now;
     const sig=_luTaskSig(t),prev=_luTaskShape.get(t);
     if(prev!==undefined&&prev!==sig)t.updatedAt=now;
     _luTaskShape.set(t,sig);

@@ -3555,7 +3555,7 @@ function _sharedTaskCard(t){
       <span style="flex-shrink:0;font-size:9px;font-weight:700;letter-spacing:.04em;color:var(--purp);background:color-mix(in srgb,var(--purp) 14%,transparent);padding:2px 6px;border-radius:6px">${badge}</span>
       <div style="flex:1;min-width:0">
         <div style="font-size:13px;font-weight:600;${done?'text-decoration:line-through;color:var(--t3)':'color:var(--t1)'};overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(t.title||'Untitled')}</div>
-        <div style="font-size:11px;color:var(--t3);margin-top:2px">${esc(pri)}${t.status?' · '+esc(t.status):''}${t.due?' · due '+esc(t.due):''} · ${sub}</div>
+        <div style="font-size:11px;color:var(--t3);margin-top:2px">${esc(pri)}${t.status?' · '+esc(t.status):''}${t.due?' · due '+esc(t.due):''} · ${sub}${(()=>{const c=_taskCreated(t);return c.iso?` · <span class="lu-created" title="${esc(_taskCreatedTip(c))}">created ${c.est?'~':''}${fmtDate(_dayOf(c.iso))}</span>`:'';})()}</div>
       </div>
     </div>
   </div>`;
@@ -3846,6 +3846,26 @@ function _tlResizeEnd(){
   document.body.style.cursor='';document.body.style.userSelect='';
   if(_tlRz){save('prefs');_tlRz=null;}
 }
+// When a task was created (-322). iso '' = not known. est = no stored date, read
+// from a clock-style id: close, not exact (nextId is "highest id + 1", so a
+// later task can carry an earlier stamp). Connected-app rows hold the day they
+// were fetched, not created, so they have none.
+function _taskCreated(t){
+  if(!t||(t._source&&t._source!=='local'))return {iso:'',est:false};
+  if(t.createdAt&&!isNaN(_pd(t.createdAt)))return {iso:typeof t.createdAt==='string'?t.createdAt:_pd(t.createdAt).toISOString(),est:false};
+  const n=typeof t.id==='number'?t.id:NaN;
+  if(n>1e12&&n<=Date.now()+86400000)return {iso:new Date(n).toISOString(),est:true};
+  return {iso:'',est:false};
+}
+function _taskCreatedTip(c){
+  if(c.est)return 'Created around this day (no exact time was saved)';
+  const d=_pd(c.iso);
+  return 'Created '+(/^\d{4}-\d{2}-\d{2}$/.test(c.iso)?fmtDate(c.iso):fmtDate(_dayOf(c.iso))+' at '+d.toLocaleTimeString([],{hour:'numeric',minute:'2-digit'}));
+}
+function _taskCreatedChip(t,word,style){
+  const c=_taskCreated(t);if(!c.iso)return '';
+  return `<span class="lu-created" style="font-size:11px;color:var(--t3);${style||''}" title="${esc(_taskCreatedTip(c))}">🕒 ${word?word+' ':''}${c.est?'~':''}${fmtDate(_dayOf(c.iso))}</span>`;
+}
 function renderTaskList(){
   const list=document.getElementById('tasks-list');
   if(!list)return;
@@ -3971,7 +3991,7 @@ function renderTaskList(){
         case 'end':return t.due||t.endDate||'9999';
         case 'project':{const p=findProj(t);return (p?p.name:t.project||'').toLowerCase();}
         case 'assignee':return (t.assignedTo||t.createdBy||'').toLowerCase();
-        case 'created':return t.createdAt||(typeof t.id==='number'&&t.id>1e9?_pd(t.id).toISOString():'9999');
+        case 'created':{const c=_taskCreated(t).iso;return c?_pd(c).getTime():null;}
         // Source: native tasks have no _source field (treated as Personal);
         // external rows carry _source ∈ {'smartsheet','nifty',…}. The sort
         // key is prefixed with a rank digit so ascending order matches the
@@ -3989,6 +4009,7 @@ function renderTaskList(){
     };
     filtered=[...filtered].sort((a,b)=>{
       const ka=keyFor(a),kb=keyFor(b);
+      if(ka===null||kb===null)return (ka===null?1:0)-(kb===null?1:0); // no created date: last, either way
       if(ka<kb)return _taskListSortDir==='asc'?-1:1;
       if(ka>kb)return _taskListSortDir==='asc'?1:-1;
       return 0;
@@ -4005,10 +4026,10 @@ function renderTaskList(){
     <span style="font-weight:600;text-transform:uppercase;letter-spacing:.05em">Group:</span>
     ${[['none','None'],['project','Project'],['due','Due'],['assignee','Assignee'],['status','Status']].map(([k,l])=>`<button class="btn btn-s" style="height:22px;font-size:11px;padding:0 8px;background:${_taskListGroupBy===k?'var(--ac)':'transparent'};color:${_taskListGroupBy===k?'#fff':'var(--t2)'}" onclick="setTaskListGroupBy('${_jsAttr(k)}')">${l}</button>`).join('')}
     <span style="margin-left:auto;font-weight:600;text-transform:uppercase;letter-spacing:.05em">Sort:</span>
-    <select class="inp" style="height:22px;font-size:11px;padding:0 4px" onchange="setTaskListSortValue(this.value)">
+    <select class="inp" aria-label="Sort tasks by" style="height:22px;font-size:11px;padding:0 4px;width:auto;min-width:0" onchange="setTaskListSortValue(this.value)">
       ${[['','Manual (drag)'],['title','Title'],['priority','Priority'],['status','Status'],['start','Start date'],['end','Due date'],['created','Created'],['source','Source']].map(([v,l])=>`<option value="${v}" ${_taskListSortBy===v?'selected':''}>${l}</option>`).join('')}
     </select>
-    ${_taskListSortBy?`<button class="btn btn-s" style="height:22px;width:24px;padding:0;font-size:11px" onclick="toggleTaskListSortDir()" title="Sort direction">${_taskListSortDir==='asc'?'↑':'↓'}</button>`:''}
+    ${_taskListSortBy?`<button class="btn btn-s" style="height:22px;width:24px;padding:0;font-size:11px;flex-shrink:0" onclick="toggleTaskListSortDir()" title="Sort direction">${_taskListSortDir==='asc'?'↑':'↓'}</button>`:''}
   </div>`;
   if(!filtered.length){list.innerHTML=groupBar+(_luTasksEmpty()||renderEmptyState({icon:'list',title:'Inbox zero — for now ✨',hint:'No tasks match your current filter. Capture the next thing on your plate, or relax the filter to see what else is around.',ctaLabel:'+ Add a task',ctaFn:"openFA('task')"}));return;}
   const today=_todayStr;
@@ -4044,7 +4065,7 @@ function renderTaskList(){
     const endDate=t.due||t.endDate||'';
     const assigned=t.assignedTo||t.createdBy||'';
     const initials=(assigned||'').split(' ').map(w=>w[0]||'').join('').slice(0,2).toUpperCase();
-    const createdISO=t.createdAt||(typeof t.id==='number'&&t.id>1e9?_pd(t.id).toISOString():'');
+    const createdISO=_taskCreated(t).iso;
     const createdStr=createdISO?fmtDate(_dayOf(createdISO)):'—';
     // D: bulk checkbox column when in _bulkMode
     const bulkChk=_bulkMode
@@ -4183,6 +4204,7 @@ function renderTaskList(){
           ${endDate?`<span class="${isOverdue?'tlc-odt':''}">📅 ${fmtDate(endDate)}</span>`:''}
           ${projName?`<span>${projColor?`<i style="display:inline-block;width:7px;height:7px;border-radius:2px;background:${projColor};margin-right:4px;vertical-align:middle"></i>`:''}${esc(projName)}</span>`:''}
           ${initials?`<span title="${esc(assigned)}">👤 ${esc(assigned.split(' ')[0])}</span>`:''}
+          ${_taskCreatedChip(t,'Created')}
           ${(()=>{const cl=t.clusterId!=null?(D.clusters||[]).find(c=>String(c.id)===String(t.clusterId)):null;return _bulkMode?'':`<span class="lu-pill-clickable" title="${cl?'Cluster: '+esc(cl.name)+' · click to change':'Move to a cluster'}" onclick="event.stopPropagation();openTaskClusterPicker(${_tidLit(t.id)},event)" style="${cl?'':'opacity:.55'}">⬡${cl?' '+esc((cl.icon?cl.icon+' ':'')+cl.name):''}</span>`;})()}
           ${t.pushedTo&&t.pushedTo.source==='nifty'?`<a title="Pushed to Nifty${t.pushedTo.projectName?' · '+esc(t.pushedTo.projectName):''} · open" style="color:var(--purp);text-decoration:none" ${t.pushedTo.url?`href="${esc(t.pushedTo.url)}" target="_blank" rel="noopener"`:''} onclick="event.stopPropagation()">↗ Nifty</a>`:''}
         </div>
@@ -4584,7 +4606,7 @@ function renderTaskBoard(){
           <span class="pill ${pillClass(t.priority)}" style="font-size:9px">${t.priority}</span>
            ${t.due?`<span style="font-size:11px;color:var(--t3)">${fmtDate(t.due)}</span>`:''}          ${t.project?`<span style="font-size:11px;color:var(--t3);white-space:nowrap">${_icon('folder',12,'currentColor')} ${esc(t.project)}</span>`:''}          ${isBlocked?`<span style="font-size:11px;color:var(--red);font-weight:600">🔒</span>`:''}
           ${t.assignedTo?`<span style="font-size:11px;color:var(--t3)">👤 ${esc(t.assignedTo.split(' ')[0])}</span>`:''}
-          ${(()=>{const ci=t.createdAt||(typeof t.id==='number'&&t.id>1e9?_pd(t.id).toISOString():'');return ci?`<span style="font-size:11px;color:var(--t3)" title="Created ${esc(ci)}">🕒 ${fmtDate(ci.slice(0,10))}</span>`:'';})()}
+          ${_taskCreatedChip(t,'')}
         </div>
         <div style="display:flex;gap:4px;margin-top:5px">
           <button class="btn btn-s" style="height:18px;font-size:9px;padding:0 4px" onclick="event.stopPropagation();toggleTask(${_tidLit(t.id)})">${t.status==='Done'?'↩ Undo':'✓ Done'}</button>
@@ -4840,7 +4862,7 @@ function renderTaskMatrix(){
           <span style="font-size:11px;color:var(--t3)">${t.estimatedMins||30}m</span>
           ${t.project?`<span style="font-size:11px;color:var(--t3)">${_icon('folder',12,'currentColor')} ${esc(t.project)}</span>`:''}
           ${t.due?`<span style="font-size:11px;color:var(--t3)">📅 ${fmtDate(t.due)}</span>`:''}
-          ${(()=>{const ci=t.createdAt||(typeof t.id==='number'&&t.id>1e9?_pd(t.id).toISOString():'');return ci?`<span style="font-size:11px;color:var(--t3)" title="Created ${esc(ci)}">🕒 ${fmtDate(ci.slice(0,10))}</span>`:'';})()}
+          ${_taskCreatedChip(t,'')}
         </div>
       </div>`;
     }).join('');
@@ -5433,7 +5455,7 @@ function renderTaskClusters(){
       <span style="flex:1;font-size:12px;font-weight:500;${done?'text-decoration:line-through;color:var(--t3)':(t.titleColor?`color:${_luAccentText(t.titleColor)};font-weight:700`:'color:var(--t1)')};white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(t.title)}${(()=>{if(!_isSubtaskRow(t))return '';const p=D.tasks.find(x=>String(x.id)===String(t.parentTaskId));return `<span style="font-size:10px;color:var(--t3);font-weight:400;margin-left:6px" title="A subtask filed into this cluster directly">↳ ${esc(p?p.title:'subtask')}</span>`;})()}</span>
       ${_bulkMode?'':`<button class="btn btn-s" style="height:20px;font-size:11px;padding:0 6px;flex-shrink:0" title="Move to another cluster" onclick="openTaskClusterPicker(${_tidLit(t.id)},event)">⬡</button>`}
       <span style="font-size:11px;padding:2px 8px;border-radius:4px;background:${pc.bg};color:${_luAccentText(pc.fg)};font-weight:600;flex-shrink:0">${priShort}</span>
-      ${(()=>{const ci=t.createdAt||(typeof t.id==='number'&&t.id>1e9?_pd(t.id).toISOString():'');return ci?`<span style="font-size:11px;color:var(--t3);min-width:70px;text-align:right;flex-shrink:0" title="Created ${esc(ci)}">🕒 ${fmtDate(ci.slice(0,10))}</span>`:'';})()}
+      ${_taskCreatedChip(t,'','min-width:70px;text-align:right;flex-shrink:0')}
       <span style="font-size:11px;${isOverdue?'color:var(--red);font-weight:600':'color:var(--t3)'};min-width:64px;text-align:right;flex-shrink:0">${dueLabel}</span>
     </div>`;
   }

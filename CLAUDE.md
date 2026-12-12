@@ -13,9 +13,9 @@ and update "Current state" below — keep this file short.
 
 ---
 
-## Current state (2026-12-09)
+## Current state (2026-12-12)
 
-- **Latest build:** `2026-12-11-321` (Team page tidy-up: Access select no longer clipped). **Next build -322.
+- **Latest build:** `2026-12-12-322` (Task List shows when each task was created). **Next build -323.
   Next migration 0069.** Check what is live with
   `curl -s https://levelupnow.tools/ | grep -o "APP_BUILD='[^']*'"`.
 - Recent: -310..-312 Home "Today across tools" card + AI Daily Focus follow the
