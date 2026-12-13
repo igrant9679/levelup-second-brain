@@ -3040,16 +3040,15 @@ async function _loadSharedTasks(){
       _sharedTasksLoaded=true;
       if(typeof curScreen!=='undefined'&&curScreen==='tasks'&&typeof renderCurrentTaskView==='function')renderCurrentTaskView();
       if(typeof curScreen!=='undefined'&&curScreen==='team'&&typeof renderTeam==='function')renderTeam();
+      if(typeof curScreen!=='undefined'&&curScreen==='projects'&&(projView==='team'||projView==='workload'))renderProjects();
     }
   }catch(e){ /* non-fatal — just show my own tasks */ }
 }
 function _userNameById(uid){
   if(uid==null)return '';
-  try{
-    const m=(D.teams||[]).flatMap(t=>t.members||[]).find(x=>x&&(x.userId===uid||x.id===uid));
-    if(m&&m.name)return m.name;
-  }catch(_){}
-  return 'a teammate';
+  // an account id: the old local list numbers its people differently (-330, -335)
+  const u=(_workspaceMembers||[]).find(x=>Number(x.id)===Number(uid));
+  return (u&&(u.name||u.email))||'a teammate';
 }
 // Read-only detail view for a shared task (it lives in another member's blob,
 // so it can be viewed but not edited from here).

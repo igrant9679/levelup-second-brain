@@ -46,6 +46,7 @@ const standIn = (meId) => `(()=>{
     const a={'auth.me':()=>({id:me.id,name:me.name,email:me.email,role:me.role,isOwner:me.owner}),'team.listMembers':()=>window.__down?null:people.filter(x=>!x.gone).map(x=>({...x,photo:shared()[x.id]||null})),
       'team.sendPasswordReset':()=>({sent:true,email:people.find(x=>x.id===input.userId).email}),'team.setRole':()=>{people.find(x=>x.id===input.userId).role=input.role;return {ok:true};},
       'team.deleteMember':()=>{people.find(x=>x.id===input.userId).gone=true;return {success:true};},'teamInvites.list':()=>[],
+      'appData.sharedTasksForMe':()=>window.__shared?{ok:true,tasks:window.__shared}:null,
       'team.uploadMemberAvatar':()=>({url:'/favicon-192.png?photo=n'+input.memberId}),
       'team.setPhoto':()=>{if(input.dataUrl!==null&&!/^data:image\\/(png|jpeg);base64,.{50}/.test(input.dataUrl))return null;const s=shared();s[input.userId]=input.dataUrl?'/favicon-192.png?photo='+input.userId:null;sessionStorage.setItem('photos',JSON.stringify(s));return {photo:s[input.userId]};}}[p[1]];
     const v=a&&a();if(/Avatar$|setPhoto/.test(p[1]))await new Promise(r=>setTimeout(r,window.__slow||0));
@@ -152,6 +153,25 @@ try {
   await br.evaluate(`(async()=>{_workspaceMembers=[];renderProjects();window.__early=document.querySelectorAll('#proj-main > div:last-child > div').length;await _loadWorkspaceMembers();})()`); await wait(500);
   t('and fills in when the members arrive after the page', JSON.stringify(await work()) === JSON.stringify(want) && await br.evaluate('window.__early') >= 2, await work());
   await br.evaluate(`D.teams[0].members.pop()`);
+  // teammates' project tasks (-335): project 901 is another project in Casey's own list
+  await br.evaluate(`nav('team');_sharedTasksLoaded=false;D._sharedTasks=[];projView='team';nav('projects')`); await wait(500);
+  t('Workload says so when the teammates’ tasks cannot load', /Could not load your teammates/.test(await br.evaluate(`document.getElementById('wl-load').textContent`)));
+  await br.evaluate(`(()=>{const s=(id,from,title,o)=>({id,title,priority:'Low',status:'Not Started',due:_todayStr,subtasks:[],projectId:901,_sharedFromUserId:from,...o});
+    D._sharedProjects=[{id:901,name:'Casey Plan',_sharedFromUserId:42}];
+    window.__shared=[s(1,42,'Theirs, unnamed'),s(2,42,'For the first Robin',{assignees:[2],primaryAssigneeId:2}),s(3,44,'Robin by name',{assignedTo:'Robin Ash'}),s(4,42,'Finished',{status:'Done'}),
+      s(5,42,'No project',{projectId:null}),s(6,42,'A subtask',{parentTaskId:1}),{...s(7,41,'Mine, delegated',{assignees:[42]}),_delegated:true}];return _loadSharedTasks();})()`); await wait(500);
+  const full = Object.fromEntries(await work()), both = [full['Casey Vale'], full['Robin Ash ' + R1], full['Robin Ash robin2@work.test'], full['Other people']];
+  t('teammates’ project tasks join the right columns; subtasks, loose and delegated ones do not', JSON.stringify(both) === JSON.stringify(['By Casey|Wrong id|Theirs, unnamed', 'First Robin|For the first Robin', 'Second Robin|By id list|Robin by name', 'Some Robin|Nobody here|Old spelling']), full);
+  const cardText = (title) => br.evaluate(`[...document.querySelectorAll('#proj-main .cd')].find(c=>c.innerText.includes(${JSON.stringify(title)})).innerText.replace(/\\s+/g,' ')`);
+  t('a teammate’s card names their own project and whose list it is in', /In Casey Vale’s list/.test(await cardText('For the first Robin')) && /Casey Plan/.test(await cardText('For the first Robin')) && !/Launch/.test(await cardText('Theirs, unnamed')) && /Launch/.test(await cardText('By Casey')) && /1 done/.test(await br.evaluate(`document.querySelectorAll('#proj-main > div:last-child > div')[1].innerText`)), await cardText('For the first Robin'));
+  await shot('workload-owner.png');
+  const open = (title) => br.evaluate(`[...document.querySelectorAll('#proj-main .cd')].find(c=>c.innerText.includes(${JSON.stringify(title)})).click()`);
+  await open('Theirs, unnamed'); await wait(400);
+  t('a teammate’s card opens their task, not mine with the same number', await br.evaluate(`document.getElementById('st-title').value+'|'+/owned by Casey Vale/.test(document.getElementById('modal-content').innerText)`) === 'Theirs, unnamed|true');
+  await br.evaluate(`document.getElementById('modal-capture').classList.remove('show')`);
+  await open('By Casey'); await wait(400);
+  t('and my own card opens mine', /By Casey/.test(await br.evaluate(`document.getElementById('drawer-content').innerHTML`)));
+  await br.evaluate(`dismissDrawer();D._sharedTasks=[];window.__shared=null;`); await wait(300);
   await br.evaluate(`projView='list';nav('projects')`); await wait(700); on.project = await br.evaluate(`[...document.querySelectorAll('#proj-main .pc-foot img[data-ini]')].map(i=>i.src.split('photo=')[1]).join()`); await shot('pics-projects.png');
   await br.evaluate(`nav('clusters')`); await wait(700); on.cluster = await br.evaluate(`[...document.querySelectorAll('#s-clusters img[data-ini]')].map(i=>i.src.split('photo=')[1]).join()`); await shot('pics-clusters.png');
   await br.evaluate(`_goalsView='team';nav('goals')`); await wait(700); on.goal = await br.evaluate(`[...document.querySelectorAll('#goals-grid img[data-ini]')].map(i=>i.src.split('photo=')[1]).join()`);

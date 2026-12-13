@@ -1958,9 +1958,11 @@ function _workloadCols(pool){
   const colOfTask=t=>{
     const id=[t.primaryAssigneeId].concat(Array.isArray(t.assignees)?t.assignees:[]).find(x=>x!=null&&members.some(u=>Number(u.id)===Number(x)));
     if(id!=null)return 'u:'+Number(id);
-    const n=k(t.assignedTo);if(!n)return null;
+    // nobody named on a task in a teammate's own list: it is theirs to do
+    const n=k(t.assignedTo);if(!n)return t._sharedFromUserId!=null&&members.some(u=>Number(u.id)===Number(t._sharedFromUserId))?'u:'+Number(t._sharedFromUserId):null;
     const same=members.filter(u=>k(u.name)===n);
-    if(same.length)return same.length===1?'u:'+Number(same[0].id):'__other__';
+    const by=t._sharedFromUserId!=null&&members.find(u=>Number(u.id)===Number(t._sharedFromUserId));
+    if(same.length)return same.length===1?'u:'+Number(same[0].id):by&&same.includes(by)?'u:'+Number(by.id):'__other__';
     if(names.some(m=>k(m.name)===n))return 'n:'+n;
     // an old-list spelling of somebody who has an account (a nickname beside their email)
     const m=_teamLocal().find(x=>k(x.name)===n),u=m&&_teamAcctOf(m);
@@ -1973,17 +1975,27 @@ function _workloadCols(pool){
   cols.push({key:null,label:'Unassigned',color:'var(--t3)',initials:'?'});
   return {cols,colOfTask};
 }
+/** Teammates' project tasks (-335): the owner gets everyone's, a member those assigned to them. My own delegated ones are already in D.tasks. */
+function _workloadShared(){return _topLevelTasks((D._sharedTasks||[]).filter(t=>!t._delegated)).filter(t=>t.projectId!=null&&t.projectId!=='');}
+/** A project's name. Ids repeat from person to person, so a teammate's task looks only among that teammate's projects. */
+function _workloadProject(t){
+  const l=t._sharedFromUserId!=null?(D._sharedProjects||[]).filter(p=>Number(p._sharedFromUserId)===Number(t._sharedFromUserId)):(D.projects||[]);
+  return t.project||(l.find(x=>String(x.id)===String(t.projectId))||{}).name||'';
+}
+function _workloadOpen(id,idx){if(idx!=null)_openSharedTaskView(idx);else openDrawer('task',D.tasks.find(x=>String(x.id)===String(id)));}
 function renderProjectsTeamKanban(header){
   // This lives on the PROJECTS page, so it shows project work only:
   // programs contain projects, projects contain tasks. Tasks without a
   // projectId belong to the Tasks page, not here — including them made the
   // Projects page look like a task dump on accounts with no projects yet.
   const activeProjects=(D.projects||[]).filter(p=>!p.archived);
-  if(!activeProjects.length){
+  const theirs=_workloadShared();
+  if(!_sharedTasksLoaded)_loadSharedTasks().then(()=>{const el=document.getElementById('wl-load');if(el&&!_sharedTasksLoaded)el.textContent=' Could not load your teammates’ tasks: reload the page to try again.';});
+  if(!activeProjects.length&&!theirs.length){
     $('proj-main').innerHTML=header+renderEmptyState({icon:'users',title:'No projects yet',hint:'Workload shows each person’s project tasks side by side. Create a project and link tasks to it to see the spread.',ctaLabel:'+ New Project',ctaFn:"openFA('project')"});
     return;
   }
-  const pool=_topLevelTasks(D.tasks).filter(t=>t.projectId!=null&&t.projectId!=='');
+  const pool=_topLevelTasks(D.tasks).filter(t=>t.projectId!=null&&t.projectId!=='').concat(theirs);
   const {cols,colOfTask}=_workloadCols(pool);
   const colHtml=cols.map(col=>{
     const tasks=pool.filter(t=>t.status!=='Done'&&colOfTask(t)===col.key);
@@ -1994,8 +2006,9 @@ function renderProjectsTeamKanban(header){
         <span style="font-size:11px;font-weight:600;flex:1;min-width:0;overflow-wrap:anywhere">${esc(col.label)}${col.sub?`<span style="display:block;font-weight:400;color:var(--t3)">${esc(col.sub)}</span>`:''}</span>
         <span style="font-size:11px;color:var(--t3)">${tasks.length} active · ${done} done</span>
       </div>
-      ${tasks.map(t=>{const pname=t.project||((D.projects||[]).find(x=>String(x.id)===String(t.projectId))||{}).name||'';return `<div class="cd" style="cursor:pointer;margin-bottom:6px;border-left:3px solid ${pillClass(t.priority)==='hi'?'var(--red)':pillClass(t.priority)==='md'?'var(--warn)':'var(--ok)'}" onclick="openDrawer('task',D.tasks.find(x=>x.id==${_tidLit(t.id)}))">
+      ${tasks.map(t=>{const pname=_workloadProject(t),from=t._sharedFromUserId;return `<div class="cd" style="cursor:pointer;margin-bottom:6px;border-left:3px solid ${pillClass(t.priority)==='hi'?'var(--red)':pillClass(t.priority)==='md'?'var(--warn)':'var(--ok)'}"${_act('_workloadOpen',[t.id,from!=null?t._idx:null])}>
         <div style="font-size:12px;font-weight:500;margin-bottom:3px">${esc(t.title)}</div>
+        ${from!=null&&col.key!=='u:'+Number(from)?`<div style="font-size:11px;color:var(--t3);margin-bottom:3px">In ${esc(_userNameById(from))}’s list</div>`:''}
         ${col.key==='__other__'?`<div style="font-size:11px;color:var(--t2);margin-bottom:3px">${_picMark(_taskPic(t))} ${esc(t.assignedTo)}</div>`:''}
         <div style="display:flex;gap:6px;font-size:11px;color:var(--t3)">
           <span class="pill ${pillClass(t.priority)}" style="font-size:9px">${t.priority}</span>
@@ -2005,7 +2018,7 @@ function renderProjectsTeamKanban(header){
       </div>`;}).join('')}
       ${tasks.length===0?`<div style="font-size:11px;color:var(--t3);padding:8px;text-align:center">No active tasks</div>`:''}
     </div>`}).join('');
-  $('proj-main').innerHTML=header+`<div style="font-size:11px;color:var(--t2);margin-bottom:10px">Project tasks grouped by assignee. Tasks not linked to a project live on the Tasks page. Click any card to edit assignment.</div><div style="display:flex;gap:12px;overflow-x:auto;padding-bottom:8px">${colHtml}</div>`;
+  $('proj-main').innerHTML=header+`<div style="font-size:11px;color:var(--t2);margin-bottom:10px">Project tasks grouped by assignee, with ${(_workspaceMembers||[]).some(u=>u.owner&&_photoMine(u.id))?'your teammates’ tasks':'the tasks teammates assigned to you'} included. Tasks not linked to a project live on the Tasks page. Click any card to edit assignment.<span id="wl-load" role="status">${_sharedTasksLoaded?'':' Loading your teammates’ tasks…'}</span></div><div style="display:flex;gap:12px;overflow-x:auto;padding-bottom:8px">${colHtml}</div>`;
 }
 function projectHealth(p){
   const pts=D.tasks.filter(t=>t.projectId===p.id&&t.status!=='Done');

@@ -22,6 +22,13 @@ Facts here were true when written; check the code before relying on one.
 
 **LIVE 2026-10-31:** -253..-255 + migration **0061** (`user_app_data.prefs` text → mediumtext; prefs outgrew 64 KB and every prefs save failed with "Sync to server failed … update user_app_data set prefs") pushed e5d370d, CI green, live -255. Next migration **0062**.
 
+**-335 (2026-12-12) — Workload includes teammates' project tasks.** No migration (next is still **0072**); APP_BUILD `2026-12-12-335`; next build **-336**.
+- `_workloadShared` adds `D._sharedTasks` (the owner gets everyone's; a member only those assigned to them, decided by the server as before), without subtasks, tasks with no project, and the person's own delegated tasks (already in `D.tasks`).
+- A teammate's task with nobody named goes in that teammate's column. A name two members share goes to the one whose list the task is in.
+- **Project and task ids repeat from person to person**: `_workloadProject` looks for a teammate's project only among that teammate's, and `_workloadOpen` opens the teammate's task, not the one of yours with the same number.
+- The page says when teammates' tasks are still loading or could not load, so a short column is not mistaken for a light load.
+- Also fixed: `_userNameById` (the "owned by" line on a shared task) matched the account id against the old list's own numbering and could name the wrong person.
+
 **-334 (2026-12-12) — Workload has a column for every member.** No migration (next is still **0072**); APP_BUILD `2026-12-12-334`; next build **-335**.
 - Projects → Workload built its columns from `D.teams` (the person's own old list), so members who were never added there were lumped into "Other people". `_workloadCols` (app-4) uses the accounts (`team.listMembers`): one column each, also with no tasks; names without an account only when they have project tasks; then "Other people" (cards there now say who) and "Unassigned".
 - A task goes by account id (primary, then any assignee), then by name. Two members with one name get two columns with their email under the name; a task that has only that name stays in "Other people".
