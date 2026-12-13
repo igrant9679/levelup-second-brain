@@ -383,7 +383,7 @@ function aiSuggestDelegate(id){
   <div style="font-size:11px;color:var(--t2);margin-bottom:10px">Task: <strong>${esc(t.title)}</strong></div>
   <div style="font-size:11px;color:var(--t3);margin-bottom:10px">Recommended based on role match and current workload:</div>
   ${top.map(({m:member,score,workload,matches})=>`<div style="padding:8px;margin-bottom:6px;border-radius:6px;background:var(--s2);display:flex;align-items:center;gap:10px">
-    <div style="width:32px;height:32px;border-radius:50%;background:var(--ac);display:flex;align-items:center;justify-content:center;font-size:11px;font-weight:700;color:#fff;flex-shrink:0">${member.name.split(' ').map(w=>w[0]).join('').slice(0,2)}</div>
+    <div style="width:32px;height:32px;border-radius:50%;background:var(--ac);display:flex;align-items:center;justify-content:center;font-size:11px;font-weight:700;color:#fff;flex-shrink:0">${_picIn(member,member.name.split(' ').map(w=>w[0]).join('').slice(0,2))}</div>
     <div style="flex:1"><div style="font-size:12px;font-weight:600">${esc(member.name)}</div><div style="font-size:11px;color:var(--t3)">${esc(member.role)} · ${workload} active task${workload!==1?'s':''} · ${matches} keyword match${matches!==1?'es':''}</div></div>
     <button class="btn btn-p" style="height:26px;font-size:11px" onclick="closeModal();handOff(${_tidLit(id)},{name:'${_jsAttr(member.name)}'})">Hand off</button>
   </div>`).join('')}
@@ -4087,7 +4087,7 @@ function renderTaskList(){
         <span style="font-size:11px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:${projName?'var(--t2)':'var(--t3)'}">${projName?esc(projName):'—'}</span>
       </span>
       <span style="display:flex;align-items:center;gap:5px;min-width:0">
-        ${initials?`<span style="width:18px;height:18px;border-radius:50%;background:var(--acs);color:var(--ach);font-size:10px;font-weight:600;display:flex;align-items:center;justify-content:center;flex-shrink:0">${initials}</span>`:''}
+        ${initials?`<span style="width:18px;height:18px;border-radius:50%;background:var(--acs);color:var(--ach);font-size:10px;font-weight:600;display:flex;align-items:center;justify-content:center;flex-shrink:0">${_picIn(_taskPic(t),initials)}</span>`:''}
         <span style="font-size:11px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:${assigned?'var(--t2)':'var(--t3)'}">${assigned?esc(assigned.split(' ')[0]):'—'}</span>
       </span>
       <span style="font-size:11px;color:var(--t3)" title="${createdISO?esc(createdISO):''}">${createdStr}</span>
@@ -4203,7 +4203,7 @@ function renderTaskList(){
           ${startDate?`<span>▶ ${fmtDate(startDate)}</span>`:''}
           ${endDate?`<span class="${isOverdue?'tlc-odt':''}">📅 ${fmtDate(endDate)}</span>`:''}
           ${projName?`<span>${projColor?`<i style="display:inline-block;width:7px;height:7px;border-radius:2px;background:${projColor};margin-right:4px;vertical-align:middle"></i>`:''}${esc(projName)}</span>`:''}
-          ${initials?`<span title="${esc(assigned)}">👤 ${esc(assigned.split(' ')[0])}</span>`:''}
+          ${initials?`<span title="${esc(assigned)}">${_picMark(_taskPic(t))} ${esc(assigned.split(' ')[0])}</span>`:''}
           ${_taskCreatedChip(t,'Created')}
           ${(()=>{const cl=t.clusterId!=null?(D.clusters||[]).find(c=>String(c.id)===String(t.clusterId)):null;return _bulkMode?'':`<span class="lu-pill-clickable" title="${cl?'Cluster: '+esc(cl.name)+' · click to change':'Move to a cluster'}" onclick="event.stopPropagation();openTaskClusterPicker(${_tidLit(t.id)},event)" style="${cl?'':'opacity:.55'}">⬡${cl?' '+esc((cl.icon?cl.icon+' ':'')+cl.name):''}</span>`;})()}
           ${t.pushedTo&&t.pushedTo.source==='nifty'?`<a title="Pushed to Nifty${t.pushedTo.projectName?' · '+esc(t.pushedTo.projectName):''} · open" style="color:var(--purp);text-decoration:none" ${t.pushedTo.url?`href="${esc(t.pushedTo.url)}" target="_blank" rel="noopener"`:''} onclick="event.stopPropagation()">↗ Nifty</a>`:''}
@@ -4514,7 +4514,7 @@ function renderTaskCards(){
       </div>`:''}
       <div style="display:flex;align-items:center;gap:8px;margin-top:auto;padding-top:6px;border-top:1px solid var(--bd1);font-size:11px;color:var(--t3)">
         ${projName?`<span style="display:inline-flex;align-items:center;gap:3px;min-width:0;max-width:60%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${projColor?`<i style="display:inline-block;width:7px;height:7px;border-radius:2px;background:${projColor};flex-shrink:0"></i>`:''}${esc(projName)}</span>`:'<span>—</span>'}
-        ${assigned?`<span style="flex-shrink:0">· 👤 ${esc(assigned.split(' ')[0])}</span>`:''}
+        ${assigned?`<span style="flex-shrink:0">· ${_picMark(_taskPic(t))} ${esc(assigned.split(' ')[0])}</span>`:''}
         <span style="flex:1"></span>
         <span style="color:var(--t3);font-size:14px">›</span>
       </div>
@@ -4541,7 +4541,7 @@ function renderTaskCards(){
       <div style="display:flex;align-items:center;gap:6px;margin-top:auto;padding-top:6px;border-top:1px solid var(--bd1);font-size:11px;color:var(--t3)">
         <span style="background:color-mix(in srgb,${sourceColor} 12%,transparent);color:${_luAccentText(sourceColor)};font-size:11px;font-weight:700;padding:1px 6px;border-radius:6px;flex-shrink:0">${sourceLabel}</span>
         ${c.project?`<span style="min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(c.project)}</span>`:''}
-        ${c.assignedTo?`<span style="flex-shrink:0">· 👤 ${esc(c.assignedTo.split(' ')[0])}</span>`:''}
+        ${c.assignedTo?`<span style="flex-shrink:0">· ${_picMark(c.assignedTo)} ${esc(c.assignedTo.split(' ')[0])}</span>`:''}
         <span style="flex:1"></span>
         <a ${_extOpenAttrs(et.externalUrl)} onclick="event.stopPropagation()" style="color:var(--t3);text-decoration:none;font-size:11px" title="Open in source">↗</a>
       </div>
@@ -4566,6 +4566,8 @@ function renderTaskCards(){
 // Map an external task's free-form status string to one of the Board columns.
 // Outline-style Smartsheet rows often have "Month 1" / "Phase 2" / blank
 // values — those fall through to Not Started.
+/** Who a task card names: the assignee, else the person who made it. */
+function _taskPic(t){return t.assignedTo?{userId:t.primaryAssigneeId,name:t.assignedTo}:{userId:t.createdById,name:t.createdBy};}
 function _extStatusToBoardCol(status){
   const s=(status||'').toLowerCase().trim();
   if(!s)return 'Not Started';
@@ -4605,7 +4607,7 @@ function renderTaskBoard(){
         <div style="display:flex;align-items:center;gap:4px;flex-wrap:wrap">
           <span class="pill ${pillClass(t.priority)}" style="font-size:9px">${t.priority}</span>
            ${t.due?`<span style="font-size:11px;color:var(--t3)">${fmtDate(t.due)}</span>`:''}          ${t.project?`<span style="font-size:11px;color:var(--t3);white-space:nowrap">${_icon('folder',12,'currentColor')} ${esc(t.project)}</span>`:''}          ${isBlocked?`<span style="font-size:11px;color:var(--red);font-weight:600">🔒</span>`:''}
-          ${t.assignedTo?`<span style="font-size:11px;color:var(--t3)">👤 ${esc(t.assignedTo.split(' ')[0])}</span>`:''}
+          ${t.assignedTo?`<span style="font-size:11px;color:var(--t3)">${_picMark(_taskPic(t))} ${esc(t.assignedTo.split(' ')[0])}</span>`:''}
           ${_taskCreatedChip(t,'')}
         </div>
         <div style="display:flex;gap:4px;margin-top:5px">
@@ -5486,7 +5488,7 @@ function renderTaskClusters(){
           <div style="font-size:13px;font-weight:600;color:var(--t1);white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(cl.name)}</div>
           <div style="font-size:11px;color:var(--t3);margin-top:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${subtitle}</div>
         </div>
-        <div title="${esc(cl.owner||'')}" style="width:24px;height:24px;border-radius:50%;background:${accent}33;color:${_luAccentText(accent)};display:flex;align-items:center;justify-content:center;font-size:11px;font-weight:600;flex-shrink:0">${ownerInitials}</div>
+        <div title="${esc(cl.owner||'')}" style="width:24px;height:24px;border-radius:50%;background:${accent}33;color:${_luAccentText(accent)};display:flex;align-items:center;justify-content:center;font-size:11px;font-weight:600;flex-shrink:0">${_picIn(cl.owner,ownerInitials)}</div>
         <div style="width:120px;flex-shrink:0">
           <div style="height:4px;background:var(--s3);border-radius:999px;overflow:hidden">
             <div style="height:100%;width:${pct}%;background:${progressColor};border-radius:999px;transition:width .3s"></div>

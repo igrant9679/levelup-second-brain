@@ -98,7 +98,7 @@ function renderCommandCenter(){
     const overdueN=rows.filter(t=>t.due&&t.due<today).length;
     const initials=(name||'?').split(/\s+/).map(s=>s[0]).filter(Boolean).join('').slice(0,2).toUpperCase()||'?';
     return `<div class="lr cc-assignee-row" style="padding:7px 10px;border-bottom:1px solid var(--bd1);display:flex;align-items:center;gap:9px;cursor:pointer" onclick="_ccDrillIntoAssignee('${_jsAttr(name)}')" title="Click to filter Tasks to this assignee">
-      <span style="width:24px;height:24px;border-radius:50%;background:var(--ac);color:#fff;display:flex;align-items:center;justify-content:center;font-size:11px;font-weight:600;flex-shrink:0">${esc(initials)}</span>
+      <span style="width:24px;height:24px;border-radius:50%;background:var(--ac);color:#fff;display:flex;align-items:center;justify-content:center;font-size:11px;font-weight:600;flex-shrink:0">${_picIn(name,initials)}</span>
       <span style="flex:1;font-size:12px;color:var(--t1);min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(name)}</span>
       <span style="font-size:11px;color:var(--t2)"><strong>${rows.length}</strong> open</span>
       ${overdueN?`<span style="font-size:11px;color:var(--red)">${overdueN} late</span>`:''}
@@ -1200,7 +1200,7 @@ Pick exactly 3 actions. Avoid actions already in existingTasks. Be specific (men
     window._oppAiActions=(out.actions||[]).slice(0,3);
     const actionRows=window._oppAiActions.map((a,i)=>`<div style="padding:9px 11px;background:var(--s3);border-radius:6px;margin-bottom:6px">
       <div style="display:flex;justify-content:space-between;align-items:center;gap:6px"><div style="font-size:12px;color:var(--t1);font-weight:600">${i+1}. ${esc(a.title||'')}</div><button class="btn btn-s" style="height:22px;font-size:11px;color:var(--ach)"${_act('_addAiActionToOpp',[String(oppId),i])}>+ Add task</button></div>
-      ${a.owner?`<div style="font-size:11px;color:var(--t3);margin-top:2px">👤 ${esc(a.owner)}</div>`:''}
+      ${a.owner?`<div style="font-size:11px;color:var(--t3);margin-top:2px">${_picMark(a.owner)} ${esc(a.owner)}</div>`:''}
       ${a.why?`<div style="font-size:11px;color:var(--t2);margin-top:3px">${esc(a.why)}</div>`:''}
     </div>`).join('');
     m.innerHTML=`<div style="padding:16px;max-width:560px">
@@ -1690,7 +1690,7 @@ function renderPrograms(){
         </div>
       </div>
       <div class="pc-foot">
-        <span>${prog.owner?'👤 '+esc(prog.owner.split(' ')[0]):''}</span>
+        <span>${prog.owner?_picMark(prog.owner)+' '+esc(prog.owner.split(' ')[0]):''}</span>
         <span class="pc-acts">
           <button class="btn btn-s" style="font-size:11px;padding:2px 7px" onclick="event.stopPropagation();openDrawer('program',D.programs.find(x=>x.id==${_tidLit(prog.id)}))" title="Edit">✏</button>
         </span>
@@ -1971,7 +1971,7 @@ function renderProjectsTeamKanban(header){
     if(memberNames.has(a.toLowerCase()))return allMembers.find(x=>String(x.name).trim().toLowerCase()===a.toLowerCase()).name;
     return '__other__';
   };
-  const cols=[...allMembers.map(m=>({key:m.name,label:m.name,color:m.color,initials:String(m.name).split(' ').map(w=>w[0]).join('')}))];
+  const cols=[...allMembers.map(m=>({pic:_picTeam(m),key:m.name,label:m.name,color:m.color,initials:String(m.name).split(' ').map(w=>w[0]).join('')}))];
   if(pool.some(t=>colOfTask(t)==='__other__'))cols.push({key:'__other__',label:'Other people',color:'var(--t2)',initials:'\u2026'});
   cols.push({key:null,label:'Unassigned',color:'var(--t3)',initials:'?'});
   const colHtml=cols.map(col=>{
@@ -1979,7 +1979,7 @@ function renderProjectsTeamKanban(header){
     const done=pool.filter(t=>t.status==='Done'&&colOfTask(t)===col.key).length;
     return`<div style="flex:1;min-width:200px;max-width:280px">
       <div style="display:flex;align-items:center;gap:6px;padding:6px 8px;border-radius:6px 6px 0 0;background:var(--s3);margin-bottom:6px">
-        <div style="width:22px;height:22px;border-radius:50%;background:${_luFillSafe(col.color)};display:flex;align-items:center;justify-content:center;font-size:11px;font-weight:700;color:#fff;flex-shrink:0">${col.initials}</div>
+        <div style="width:22px;height:22px;border-radius:50%;background:${_luFillSafe(col.color)};display:flex;align-items:center;justify-content:center;font-size:11px;font-weight:700;color:#fff;flex-shrink:0">${_picIn(col.pic,col.initials)}</div>
         <span style="font-size:11px;font-weight:600;flex:1">${esc(col.label)}</span>
         <span style="font-size:11px;color:var(--t3)">${tasks.length} active · ${done} done</span>
       </div>
@@ -2085,7 +2085,7 @@ function renderProjectsList(header){
       </div>
       ${ms.length?`<div class="pc-msbar">${ms.slice(0,12).map(m=>`<span class="${m.done?'on':''}" title="${esc(m.title||'Milestone')}"></span>`).join('')}</div>`:''}
       <div class="pc-foot">
-        <span>${p.owner?'👤 '+esc(p.owner.split(' ')[0]):''}</span>
+        <span>${p.owner?_picMark(p.owner)+' '+esc(p.owner.split(' ')[0]):''}</span>
         <span class="${dueOverdue?'pc-od':''}">${p.due&&p.due!=='TBD'?'📅 '+esc(p.due):'No due date'}</span>
         <span class="pc-acts">
           <button class="btn btn-s" style="font-size:11px;padding:2px 7px" onclick="event.stopPropagation();openDrawer('project',D.projects.find(x=>x.id==${_tidLit(p.id)}))" title="Edit">✏</button>
@@ -2195,7 +2195,7 @@ function openProjectDetail(pid){
       const sheetName=(p.autoSyncSource&&p.autoSyncSource.sheetName)?` · ${esc(p.autoSyncSource.sheetName)}`:'';
       return `<span class="pill" style="background:color-mix(in srgb,${color} 16%,transparent);color:${_luAccentText(color)};font-weight:600;font-size:11px" title="Auto-synced from ${esc(label)}${sheetName}">📊 Auto-synced${sheetName}</span>`;
     })():''}
-    ${p.owner?`<span style="font-size:11px;color:var(--t3);align-self:center">👤 ${esc(p.owner)}</span>`:''}
+    ${p.owner?`<span style="font-size:11px;color:var(--t3);align-self:center">${_picMark(p.owner)} ${esc(p.owner)}</span>`:''}
     <span style="font-size:11px;color:${p.due&&p.due!=='TBD'&&p.due<_todayStr?'var(--red)':'var(--t3)'};align-self:center">📅 ${esc(p.due||'No due date')}</span>
   </div>
   <div style="display:flex;align-items:center;gap:10px;margin-bottom:14px">

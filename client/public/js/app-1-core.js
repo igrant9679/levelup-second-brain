@@ -5351,7 +5351,7 @@ async function _loadWorkspaceMembers(){
     const res=await _trpc('team.listMembers',undefined,'query');
     if(Array.isArray(res)){
       _workspaceMembers=res;
-      if(typeof _photoSyncMe==='function')_photoSyncMe();
+      if(typeof _photoSyncMe==='function'){_photoSyncMe();_picLate();}
       if(typeof curScreen!=='undefined'&&curScreen==='team'&&typeof renderTeam==='function')renderTeam();
     }
   }catch(_){ /* non-fatal — fall back to blob members */ }
@@ -5408,7 +5408,7 @@ function _maRender(id){
     const ini=String(s.name||'?').split(' ').map(w=>w[0]||'').join('').substring(0,2).toUpperCase();
     const col=m.color||'#6366f1';
     return `<span style="display:inline-flex;align-items:center;gap:5px;background:var(--s2);border:1px solid ${s.primary?'var(--warn)':'var(--bd2)'};border-radius:999px;padding:2px 7px 2px 2px;margin:2px;font-size:11px">
-      <span style="width:18px;height:18px;border-radius:50%;background:${_luFillSafe(col)};color:#fff;display:inline-flex;align-items:center;justify-content:center;font-size:10px;font-weight:600;flex-shrink:0">${ini}</span>
+      <span style="width:18px;height:18px;border-radius:50%;background:${_luFillSafe(col)};color:#fff;display:inline-flex;align-items:center;justify-content:center;font-size:10px;font-weight:600;flex-shrink:0">${_picIn({userId:s.userId,name:s.name},ini)}</span>
       <span>${esc(s.name)}</span>
       <span title="${s.primary?'Primary Responsible':'Make Primary'}" onclick="_maSetPrimary('${_jsAttr(id)}',${s.userId})" style="cursor:pointer;color:${s.primary?'var(--warn)':'var(--t3)'}">★</span>
       <span title="Remove" onclick="_maRemove('${_jsAttr(id)}',${s.userId})" style="cursor:pointer;color:var(--t3);font-weight:700;font-size:13px;line-height:1">×</span>
@@ -5433,17 +5433,13 @@ function buildAssigneeDropdown(id,currentValue){
   const selInitials=sel?sel.name.split(' ').map(w=>w[0]||'').join('').substring(0,2).toUpperCase():'';
   const selColor=sel?sel.color||'var(--ac)':'var(--t3)';
   const triggerAvatar=sel
-    ?(sel.avatar
-        ?`<img src="${esc(sel.avatar)}" class="ca-avatar" style="object-fit:cover">`
-        :`<div class="ca-avatar" style="background:${selColor}">${selInitials}</div>`)
+    ?`<div class="ca-avatar" style="background:${selColor}">${_picIn(sel,selInitials)}</div>`
     :`<div class="ca-avatar" style="background:var(--s3);color:var(--t3)">—</div>`;
   const items=[`<div class="ca-item ${!currentValue?'selected':''}" onclick="_caSelect('${_jsAttr(id)}','')"><div class="ca-avatar" style="background:var(--s3);color:var(--t3)">—</div><span>Unassigned</span></div>`]
     .concat(members.map(m=>{
       const ini=m.name.split(' ').map(w=>w[0]||'').join('').substring(0,2).toUpperCase();
       const col=m.color||'var(--ac)';
-      const avatarEl=m.avatar
-        ?`<img src="${esc(m.avatar)}" class="ca-avatar" style="object-fit:cover">`
-        :`<div class="ca-avatar" style="background:${col}">${ini}</div>`;
+      const avatarEl=`<div class="ca-avatar" style="background:${col}">${_picIn(m,ini)}</div>`;
       return `<div class="ca-item ${currentValue===m.name?'selected':''}" onclick="_caSelect('${_jsAttr(id)}','${_jsAttr(m.name)}')">${avatarEl}<span>${esc(m.name)}<span style="font-size:11px;color:var(--t3);margin-left:4px">${esc(m.role)}</span></span></div>`;
     }));
   return `<div class="ca-wrap" id="${id}-wrap">
@@ -5475,9 +5471,7 @@ function _caSelect(id,value){
   const ini=sel?sel.name.split(' ').map(w=>w[0]||'').join('').substring(0,2).toUpperCase():'';
   const col=sel?sel.color||'var(--ac)':'var(--t3)';
   const avatarEl=sel
-    ?(sel.avatar
-        ?`<img src="${esc(sel.avatar)}" class="ca-avatar" style="object-fit:cover">`
-        :`<div class="ca-avatar" style="background:${col}">${ini}</div>`)
+    ?`<div class="ca-avatar" style="background:${col}">${_picIn(sel,ini)}</div>`
     :`<div class="ca-avatar" style="background:var(--s3);color:var(--t3)">—</div>`;
   trigger.innerHTML=`${avatarEl}<span class="ca-label">${sel?esc(sel.name):'Unassigned'}</span><span class="ca-caret">▾</span>`;
   // Update selected state in menu items
@@ -6440,7 +6434,6 @@ function taskRow(t,showActs=true){
   const isSomeday=t.status==='Someday';
   const _todayForRow=_ymd((new Date()));
   const isOverdueTask=t.status!=='Done'&&t.due&&t.due<_todayForRow;
-  const assigneeLabel=t.assignedTo?`👤 ${t.assignedTo.split(' ')[0]}`:'Delegate';
   const bulkChk=_bulkMode?`<div class="chk ${_bulkSelected.has(t.id)?'on':''}" style="flex-shrink:0;margin-right:2px" onclick="toggleBulkSelect(${_tidLit(t.id)},event)"></div>`:
     `<div class="chk ${t.status==='Done'?'on':''}" onclick="event.stopPropagation();toggleTask(${_tidLit(t.id)})"></div>`;
   // Blocked indicator: task is blocked if any predecessor task is not Done

@@ -3267,7 +3267,7 @@ function renderIdeaDetail(idea){
       <!-- Collaborators -->
       <div style="margin-bottom:16px">
         <div style="font-size:11px;font-weight:600;color:var(--t2);text-transform:uppercase;letter-spacing:.4px;margin-bottom:8px">Collaborators</div>
-        ${(idea.collaborators||[]).map(c=>`<div style="display:flex;align-items:center;gap:6px;padding:4px 0"><div style="width:24px;height:24px;border-radius:50%;background:var(--ac);display:flex;align-items:center;justify-content:center;font-size:11px;font-weight:700;color:#fff">${c.email[0].toUpperCase()}</div><div style="flex:1"><div style="font-size:11px">${esc(c.email)}</div><div style="font-size:11px;color:var(--t3)">${c.role}</div></div><button class="btn btn-s" style="font-size:11px;color:var(--red)" onclick="revokeIdeaCollaborator(${idea.id},'${_jsAttr(c.email)}')">✕</button></div>`).join('')}
+        ${(idea.collaborators||[]).map(c=>`<div style="display:flex;align-items:center;gap:6px;padding:4px 0"><div style="width:24px;height:24px;border-radius:50%;background:var(--ac);display:flex;align-items:center;justify-content:center;font-size:11px;font-weight:700;color:#fff">${_picIn({email:c.email},c.email[0].toUpperCase())}</div><div style="flex:1"><div style="font-size:11px">${esc(c.email)}</div><div style="font-size:11px;color:var(--t3)">${c.role}</div></div><button class="btn btn-s" style="font-size:11px;color:var(--red)" onclick="revokeIdeaCollaborator(${idea.id},'${_jsAttr(c.email)}')">✕</button></div>`).join('')}
         <button class="btn btn-s" style="width:100%;font-size:11px;margin-top:6px" onclick="openIdeaInvite(${idea.id})">+ Invite</button>
       </div>
 

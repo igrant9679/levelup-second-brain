@@ -122,6 +122,39 @@ try {
   await br.evaluate(`window.__slow=0;document.querySelector('#photo-share button').click()`); await wait(900);
   p = await pics(); t('sharing gives it to the account and clears the private copy', same(p, all) && !(await br.evaluate(`!!document.getElementById('photo-share')||D.teams[0].members.some(m=>m.id===2&&m.avatar)`)), p);
 
+  // the rest of the app (-333): a photo wherever there used to be only initials
+  const seen = (sel) => br.evaluate(`[...document.querySelectorAll(${JSON.stringify(sel)})].filter(e=>e.offsetParent).map(e=>{const i=e.querySelector('img[data-ini]');return i?new URL(i.src).search.slice(7):'-'}).join()`);
+  await br.evaluate(`(()=>{
+    const mk=(id,title,o)=>({id,title,priority:'High',status:'Not Started',due:_todayStr,subtasks:[],tags:[],projectId:901,project:'Launch',...o});
+    D.projects=[{id:901,name:'Launch',color:'#2F6FEB',status:'Active',owner:'Casey Vale',due:_todayStr,milestones:[],tasks:[]}];
+    D.tasks=[mk(1,'By Casey',{assignedTo:'Casey Vale',primaryAssigneeId:42,assignees:[42]}),mk(2,'First Robin',{assignedTo:'Robin Ash',primaryAssigneeId:2}),mk(3,'Second Robin',{assignedTo:'Robin Ash',primaryAssigneeId:44}),
+      mk(4,'Some Robin',{assignedTo:'Robin Ash'}),mk(5,'An old name',{assignedTo:'Old Name'}),mk(6,'Nobody here',{assignedTo:'Pat Doe'}),mk(7,'Wrong id',{assignedTo:'Pat Doe',primaryAssigneeId:42})];
+    D.clusters=[{id:1,name:'Group',color:'#0E7490',owner:'Casey Vale',collaborators:['Old Name'],projectIds:[901],icon:'📁'}];
+    D.goals=[{id:1,title:'Goal',icon:'🎯',pct:40,createdBy:'Casey Vale',milestones:[]}];
+    window._who=t=>(_picOf(_taskPic(t)).split('photo=')[1]||'-');
+  })()`);
+  const whoAll = await br.evaluate('D.tasks.map(_who).join()');
+  t('a name on a task gets that person’s photo, two people with one name never swap, strangers get none', whoAll === '42,2,-,-,n3,-,-', whoAll);
+  const views = {};
+  for (const [v, sel] of [['list', '#tasks-list [data-task-id]'], ['cards', '#tasks-list [data-task-id]'], ['board', '#tasks-list [data-drag="task"]']]) {
+    await br.evaluate(`nav('tasks');setTaskView('${v}')`); await wait(700);
+    views[v] = (await seen(sel)).split(',').filter((q) => q !== '-').sort().join(); await shot('pics-' + v + '.png');
+  }
+  t('tasks show photos as a list, as cards and on the board', Object.values(views).every((q) => q === '2,42,n3'), views);
+  const on = {};
+  await br.evaluate(`projView='team';nav('projects')`); await wait(700); on.workload = await br.evaluate(`[...document.querySelectorAll('#proj-main img[data-ini]')].map(i=>i.src.split('photo=')[1]).sort().join()`); await shot('pics-workload.png');
+  await br.evaluate(`projView='list';nav('projects')`); await wait(700); on.project = await br.evaluate(`[...document.querySelectorAll('#proj-main .pc-foot img[data-ini]')].map(i=>i.src.split('photo=')[1]).join()`); await shot('pics-projects.png');
+  await br.evaluate(`nav('clusters')`); await wait(700); on.cluster = await br.evaluate(`[...document.querySelectorAll('#s-clusters img[data-ini]')].map(i=>i.src.split('photo=')[1]).join()`); await shot('pics-clusters.png');
+  await br.evaluate(`_goalsView='team';nav('goals')`); await wait(700); on.goal = await br.evaluate(`[...document.querySelectorAll('#goals-grid img[data-ini]')].map(i=>i.src.split('photo=')[1]).join()`);
+  await br.evaluate(`document.body.insertAdjacentHTML('beforeend','<div id="pk">'+buildAssigneeDropdown('zz','Casey Vale')+'</div>');_caSelect('zz','Old Name')`); on.picker = await br.evaluate(`document.querySelector('#pk .ca-trigger img').src.split('photo=')[1]+' '+document.querySelectorAll('#pk .ca-item img').length`);
+  on.sheet = await br.evaluate(`(/photo=([0-9]+)/.exec(_picIn('Casey Vale','C'))||[])[1]`);
+  t('so do the workload, project, cluster and goal pages and the assignee picker', on.workload === '41,42,n3' && on.project === '42' && on.cluster === '42,n3' && on.goal === '42' && on.picker === 'n3 4' && on.sheet === '42', on);
+  await br.evaluate(`document.getElementById('pk').innerHTML='<div id="bad">'+_picIn({avatar:'/no-such-photo.png'},'C<V')+'</div>'`); await wait(500);
+  t('a photo that cannot load turns into the initials', await br.evaluate(`document.getElementById('bad').innerHTML`) === 'C&lt;V');
+  await br.evaluate(`(()=>{const k=_workspaceMembers;_workspaceMembers=[];document.getElementById('pk').innerHTML='<i id="late">'+_picIn({userId:42,name:'Casey Vale'},'CV')+'</i><i id="late2">'+_picIn('Pat "P" Doe','PD')+'</i>';window.__before=document.getElementById('late').textContent;_workspaceMembers=k;_picLate();})()`);
+  t('a page drawn before the member list fills in its photos', await br.evaluate(`window.__before+' '+/photo=42/.test(document.getElementById('late').innerHTML)+' '+document.getElementById('late2').innerHTML`) === 'CV true PD');
+  await br.evaluate(`document.getElementById('pk').remove();nav('team')`); await wait(700);
+
   await br.evaluate('window.__calls.length=0');
   await press('casey@work.test', '/Send reset link/');
   let calls = await br.evaluate('window.__calls.filter(c=>/^team\\./.test(c[0]))');

@@ -2551,6 +2551,37 @@ function _teamPhotoEntries(p){
 function _photoMine(id){return !!(D.creds&&D.creds.userId)&&Number(id)===Number(D.creds.userId);}
 function _photoCanSet(id){return _photoMine(id)||(_workspaceMembers||[]).some(u=>u.owner&&_photoMine(u.id));}
 function _photoOf(u){return u.photo||(_teamLocalFor(u)||{}).avatar||(_photoMine(u.id)&&D.creds.avatar)||'';}
+/**
+ * The photo of whoever a screen names (-333), or '' when there is none to show: p is a name, or
+ * {userId, name, email, avatar}. An id counts only while its account still has the name on screen, and
+ * a name only when exactly one account has it, so nobody gets somebody else's face.
+ */
+function _picOf(p){
+  if(typeof p==='string')p={name:p};
+  if(!p)return '';
+  if(p.avatar)return p.avatar;
+  const l=_workspaceMembers||[],k=v=>String(v||'').trim().toLowerCase(),n=k(p.name);
+  if(p.email){const u=l.find(x=>k(x.email)===k(p.email));return u?_photoOf(u):'';}
+  const u=p.userId==null?null:l.find(x=>Number(x.id)===Number(p.userId));
+  if(u&&(!n||n===k(u.name)))return _photoOf(u);
+  if(!n)return '';
+  const same=l.filter(x=>k(x.name)===n);
+  if(same.length)return same.length===1?_photoOf(same[0]):'';
+  return (_teamNamesOnly().find(m=>k(m.name)===n)||{}).avatar||'';
+}
+/** What goes inside a person's round marker: their photo, else the initials (also when the photo can't load). */
+function _picIn(p,ini){
+  const src=_picOf(p);
+  if(src)return '<img src="'+esc(src)+'" alt="" data-ini="'+esc(ini)+'" style="width:100%;height:100%;border-radius:50%;object-fit:cover;display:block">';
+  // drawn before the member list came in: _picLate fills it
+  return (_workspaceMembers||[]).length?esc(ini):'<span data-pic="'+esc(JSON.stringify(p==null?'':p))+'">'+esc(ini)+'</span>';
+}
+/** The small mark before a name on cards: the photo, else 👤. */
+function _picMark(p){return '<span style="display:inline-block;width:16px;height:16px;line-height:16px;text-align:center;vertical-align:middle">'+_picIn(p,'👤')+'</span>';}
+function _picLate(){
+  document.querySelectorAll('[data-pic]').forEach(el=>{try{el.outerHTML=_picIn(JSON.parse(el.getAttribute('data-pic')),el.textContent);}catch(_){}});
+}
+document.addEventListener('error',e=>{const i=e.target;if(i&&i.tagName==='IMG'&&i.hasAttribute('data-ini'))i.replaceWith(i.getAttribute('data-ini'));},true);
 function _photoCreds(url){
   if(url){D.creds.avatar=url;D.creds.avatarShared=true;}else{delete D.creds.avatar;delete D.creds.avatarShared;}
   localStorage.setItem('lu_creds',JSON.stringify(D.creds));updateProfileUI();
@@ -2735,7 +2766,7 @@ function _setTeamHtml(){
   if(!list.length)return '<div class="team-card">'+(_setTeamErr?'<p style="font-size:12px;color:var(--t2);margin:0 0 8px">Could not load the members.</p>'+btn('Try again','_setTeamLoad',[],'btn-s'):'<span class="lu-skel" role="status" aria-label="Loading"><i></i><i></i><i></i></span>')+'</div>';
   const owner=list.some(u=>u.owner&&Number(u.id)===me);
   const row=(av,name,sub,end)=>'<div class="member-row">'+av+'<div class="member-info"><div class="member-name" style="overflow-wrap:anywhere">'+name+'</div><div class="member-role" style="overflow-wrap:anywhere">'+sub+'</div></div>'+end+'</div>';
-  const av=(n,c,p)=>p?'<img class="member-av" src="'+esc(p)+'" alt="" style="object-fit:cover">':'<div class="member-av" aria-hidden="true" style="background:'+_luFillSafe(c||'#6366f1')+'">'+esc(String(n).split(' ').map(w=>w[0]||'').join('').slice(0,2).toUpperCase())+'</div>';
+  const av=(n,c,p)=>'<div class="member-av" aria-hidden="true" style="background:'+_luFillSafe(c||'#6366f1')+'">'+_picIn({avatar:p},String(n).split(' ').map(w=>w[0]||'').join('').slice(0,2).toUpperCase())+'</div>';
   return '<p style="font-size:11px;color:var(--t2);margin-bottom:10px">Everyone who can sign in to this workspace. '+(owner?'Invite people, change their access, send a password reset link or remove someone on the Team page.':'The workspace owner invites people and sets their access.')+'</p>'+
     '<div class="team-card"><div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-bottom:10px"><div style="font-size:14px;font-weight:600">'+list.length+(list.length===1?' member':' members')+'</div>'+btn(owner?'👥 Manage on the Team page':'👥 Open the Team page','nav',['team'],'btn-p')+'</div>'+
     list.map(u=>{const n=u.name||u.email||'No name',b=_teamLocalFor(u),seen=u.lastSignedIn?'last seen '+timeAgo(u.lastSignedIn):'never signed in';
@@ -6419,7 +6450,7 @@ function aiContactHealth(){
     const color=getColor(health);
     const label=getLabel(health);
     return`<div style="display:flex;align-items:center;gap:10px;padding:8px 10px;margin-bottom:4px;border-radius:6px;background:var(--s2);cursor:pointer" onclick="closeModal();openContactDetail(${c.id})">
-      <div style="width:36px;height:36px;border-radius:50%;background:var(--acs);display:flex;align-items:center;justify-content:center;font-size:14px;font-weight:600;color:var(--ach);flex-shrink:0">${(c.name||'?')[0].toUpperCase()}</div>
+      <div style="width:36px;height:36px;border-radius:50%;background:var(--acs);display:flex;align-items:center;justify-content:center;font-size:14px;font-weight:600;color:var(--ach);flex-shrink:0">${_picIn({email:c.email},(c.name||'?')[0].toUpperCase())}</div>
       <div style="flex:1;min-width:0">
         <div style="font-size:12px;font-weight:500">${esc(c.name)}</div>
         <div style="font-size:11px;color:var(--t3)">${daysSince===999?'Never contacted':daysSince===0?'Contacted today':'Last contact '+daysSince+'d ago'} · ${linkedTasks} task${linkedTasks!==1?'s':''}</div>
@@ -7388,7 +7419,7 @@ function contactRow(c,hasKey){
     <td style="padding:6px 8px" onclick="event.stopPropagation()"><input type="checkbox" ${_contactSelected.has(c.id)?'checked':''} onchange="toggleContactSelect(${c.id},this.checked)" style="cursor:pointer"></td>
     <td style="padding:6px 8px">
       <div style="display:flex;align-items:center;gap:8px">
-        <div style="width:28px;height:28px;border-radius:50%;background:${_luFillSafe(color)};display:flex;align-items:center;justify-content:center;font-size:11px;font-weight:700;color:#fff;flex-shrink:0">${initials}</div>
+        <div style="width:28px;height:28px;border-radius:50%;background:${_luFillSafe(color)};display:flex;align-items:center;justify-content:center;font-size:11px;font-weight:700;color:#fff;flex-shrink:0">${_picIn({email:c.email},initials)}</div>
         <div><div style="font-weight:500">${esc(c.name)}</div><div style="font-size:11px;color:var(--t3)">${esc(c.location||'')}</div></div>
       </div>
     </td>
@@ -7567,7 +7598,7 @@ function openContactDetail(id){
   const ov=document.getElementById('drawer-ov');
   d.innerHTML=`<h2>👤 ${esc(c.name)} <button class="close" onclick="dismissDrawer()">✕</button></h2>
   <div style="display:flex;align-items:center;gap:12px;margin-bottom:16px;padding:12px;background:var(--s2);border-radius:8px">
-    <div style="width:52px;height:52px;border-radius:50%;background:${_luFillSafe(color)};display:flex;align-items:center;justify-content:center;font-size:18px;font-weight:700;color:#fff;flex-shrink:0">${initials}</div>
+    <div style="width:52px;height:52px;border-radius:50%;background:${_luFillSafe(color)};display:flex;align-items:center;justify-content:center;font-size:18px;font-weight:700;color:#fff;flex-shrink:0">${_picIn({email:c.email},initials)}</div>
     <div style="flex:1">
       <div style="font-size:16px;font-weight:700">${esc(c.name)}</div>
       <div style="font-size:11px;color:var(--t2)">${esc(c.title||'')}${c.title&&c.company?' · ':''}${esc(c.company||'')}</div>
@@ -10880,7 +10911,7 @@ function _renderContactsImportList(){
     const initials=(c.name||c.email||'?').split(/\s+/).map(w=>w[0]||'').join('').slice(0,2).toUpperCase();
     return `<label style="display:flex;align-items:center;gap:10px;padding:7px 10px;border-bottom:1px solid var(--bd1);cursor:pointer;${dup?'opacity:.5':''}">
       <input type="checkbox" data-idx="${c._idx}" ${dup?'':'checked'} ${dup?'disabled':''} style="accent-color:var(--ac)">
-      <div style="width:28px;height:28px;border-radius:50%;background:var(--s3);display:flex;align-items:center;justify-content:center;font-size:11px;font-weight:600;flex-shrink:0">${esc(initials)}</div>
+      <div style="width:28px;height:28px;border-radius:50%;background:var(--s3);display:flex;align-items:center;justify-content:center;font-size:11px;font-weight:600;flex-shrink:0">${_picIn({email:c.email},initials)}</div>
       <div style="flex:1;min-width:0">
         <div style="font-size:12px;font-weight:600;color:var(--t1)">${esc(c.name||'(no name)')}${dup?' <span style=\"font-size:11px;color:var(--t3);font-weight:400\">— already imported</span>':''}</div>
         <div style="font-size:11px;color:var(--t3);white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(c.email||'')}${c.title||c.company?' · '+esc([c.title,c.company].filter(Boolean).join(', ')):''}</div>
@@ -11533,7 +11564,7 @@ async function loadTeamNotificationSenders(){
     if(!Array.isArray(users)||!users.length){el.innerHTML='<div style="color:var(--t3)">No users found.</div>';return;}
     el.innerHTML=users.map(u=>`
       <div style="display:flex;align-items:center;gap:8px;padding:6px 4px;border-bottom:1px solid var(--bd1)">
-        <div style="width:24px;height:24px;border-radius:50%;background:var(--s3);display:flex;align-items:center;justify-content:center;font-size:11px;font-weight:600;color:var(--t1)">${esc(((u.name||u.email||'?').charAt(0)||'?').toUpperCase())}</div>
+        <div style="width:24px;height:24px;border-radius:50%;background:var(--s3);display:flex;align-items:center;justify-content:center;font-size:11px;font-weight:600;color:var(--t1)">${_picIn({email:u.email,name:u.name},((u.name||u.email||'?').charAt(0)||'?').toUpperCase())}</div>
         <div style="flex:1;min-width:0">
           <div style="font-size:11px;font-weight:600;color:var(--t1)">${esc(u.name||'(unnamed)')} ${u.role==='admin'?'<span style=\"font-size:11px;color:var(--ach);margin-left:4px\">ADMIN</span>':''}</div>
           <div style="font-size:11px;color:var(--t3)">${esc(u.email||'')}</div>
@@ -14907,7 +14938,7 @@ function _shCellHtml(s,row,col){
     case 'rating':{ const v=Math.max(0,Math.min(5,Math.round(_shNum(raw)||0))); let st=''; for(let i=1;i<=5;i++)st+=`<span class="sh-star ${i<=v?'on':''}" onclick="shSetRating(${row.id},${col.id},${i})">★</span>`; return `<div class="sh-rating">${st}</div>`; }
     case 'progress':{ const p=Math.max(0,Math.min(100,Math.round(_shNum(typeof raw==='string'&&raw.charAt(0)==='='?_shEval(s,raw,0):raw)||0))); const cc=p>=100?'var(--color-status-ok)':p>=50?'var(--ac)':'var(--color-status-warn)'; return `<div class="sh-prog" onclick="shEditProgress(${row.id},${col.id})" title="Click to set %"><div class="sh-prog-bar" style="width:${p}%;background:${cc}"></div><span class="sh-prog-n">${p}%</span></div>`; }
     case 'select':{ const opt=(col.options||[]).find(o=>o.label===raw); const bg=opt?opt.color:'var(--t3)'; return raw?`<div class="sh-pill" style="background:${_luFillSafe(bg)};color:#fff" onclick="shOpenSelect(event,${row.id},${col.id})">${esc(String(raw))}<span class="sh-pill-ch">▾</span></div>`:`<div class="sh-pill sh-pill-empty" onclick="shOpenSelect(event,${row.id},${col.id})">— select —<span class="sh-pill-ch">▾</span></div>`; }
-    case 'person':{ return raw?`<div class="sh-pill sh-person" onclick="shOpenPerson(event,${row.id},${col.id})"><span class="sh-avatar">${esc((String(raw)[0]||'?').toUpperCase())}</span>${esc(String(raw))}</div>`:`<div class="sh-pill sh-pill-empty" onclick="shOpenPerson(event,${row.id},${col.id})">— assign —</div>`; }
+    case 'person':{ return raw?`<div class="sh-pill sh-person" onclick="shOpenPerson(event,${row.id},${col.id})"><span class="sh-avatar">${_picIn(String(raw),(String(raw)[0]||'?').toUpperCase())}</span>${esc(String(raw))}</div>`:`<div class="sh-pill sh-pill-empty" onclick="shOpenPerson(event,${row.id},${col.id})">— assign —</div>`; }
     default:{ const disp=_shCellDisplay(s,row,col); const isF=typeof raw==='string'&&raw.charAt(0)==='='; return `<div class="sh-cell-edit ${isF?'sh-formula':''}" contenteditable="true" data-row="${row.id}" data-col="${col.id}" data-raw="${esc(raw==null?'':String(raw))}" onfocus="shCellFocus(this)" onblur="shCellBlur(this)" onkeydown="shCellKey(event,this)" spellcheck="false" title="${isF?esc(String(raw)):''}">${disp}</div>`; }
   }
 }
@@ -14930,7 +14961,7 @@ function shToggleCheck(rid,cid){ const s=_sheetCurrent; const row=s.rows.find(r=
 function shSetRating(rid,cid,v){ const s=_sheetCurrent; const row=s.rows.find(r=>r.id===rid); if(!row)return; row.cells=row.cells||{}; const cur=Math.round(_shNum(row.cells[cid])||0); _shSnap(); row.cells[cid]=(cur===v?v-1:v)||0; if(!row.cells[cid])delete row.cells[cid]; saveSheets(); renderSheetGrid(); }
 function shEditProgress(rid,cid){ const s=_sheetCurrent; const row=s.rows.find(r=>r.id===rid); if(!row)return; const cur=Math.round(_shNum((row.cells||{})[cid])||0); const v=prompt('Progress % (0–100):',String(cur)); if(v==null)return; let n=Math.max(0,Math.min(100,Math.round(parseFloat(v)||0))); row.cells=row.cells||{}; _shSnap(); row.cells[cid]=n; saveSheets(); renderSheetGrid(); }
 function shOpenSelect(ev,rid,cid){ ev.stopPropagation(); const s=_sheetCurrent; const col=s.columns.find(c=>c.id===cid); col.options=col.options||[]; const items=col.options.map(o=>({html:`<span class="sh-dot" style="background:${_luSafeColor(o.color)||'#94a3b8'}"></span>${esc(o.label)}`,onClick:()=>shSetCell(rid,cid,o.label)})); items.push({html:'<span style="color:var(--ach)">＋ New option…</span>',onClick:()=>{ const lbl=prompt('New option label:'); if(!lbl)return; col.options.push({label:lbl.trim(),color:SHEET_PALETTE[col.options.length%SHEET_PALETTE.length]}); shSetCell(rid,cid,lbl.trim()); }}); items.push({html:'<span style="color:var(--t3)">Clear</span>',onClick:()=>shSetCell(rid,cid,'')}); _shPopMenu(ev,items); }
-function shOpenPerson(ev,rid,cid){ ev.stopPropagation(); const mem=(typeof _assigneeMembers==='function'?_assigneeMembers():[]).filter(m=>m&&m.name); const items=mem.length?mem.map(m=>({html:`<span class="sh-avatar">${esc((m.name[0]||'?').toUpperCase())}</span>${esc(m.name)}`,onClick:()=>shSetCell(rid,cid,m.name)})):[{html:'<span style="color:var(--t3)">No team members</span>',onClick:()=>{}}]; items.push({html:'<span style="color:var(--t3)">Clear</span>',onClick:()=>shSetCell(rid,cid,'')}); _shPopMenu(ev,items); }
+function shOpenPerson(ev,rid,cid){ ev.stopPropagation(); const mem=(typeof _assigneeMembers==='function'?_assigneeMembers():[]).filter(m=>m&&m.name); const items=mem.length?mem.map(m=>({html:`<span class="sh-avatar">${_picIn(m,(m.name[0]||'?').toUpperCase())}</span>${esc(m.name)}`,onClick:()=>shSetCell(rid,cid,m.name)})):[{html:'<span style="color:var(--t3)">No team members</span>',onClick:()=>{}}]; items.push({html:'<span style="color:var(--t3)">Clear</span>',onClick:()=>shSetCell(rid,cid,'')}); _shPopMenu(ev,items); }
 
 // ─── Column & row operations ─────────────────────────────────────────────────
 function _shColIdx(cid){ return _sheetCurrent.columns.findIndex(c=>c.id===cid); }

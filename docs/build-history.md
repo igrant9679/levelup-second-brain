@@ -22,6 +22,12 @@ Facts here were true when written; check the code before relying on one.
 
 **LIVE 2026-10-31:** -253..-255 + migration **0061** (`user_app_data.prefs` text → mediumtext; prefs outgrew 64 KB and every prefs save failed with "Sync to server failed … update user_app_data set prefs") pushed e5d370d, CI green, live -255. Next migration **0062**.
 
+**-333 (2026-12-12) — photos wherever there were only initials.** No migration (next is still **0072**); APP_BUILD `2026-12-12-333`; next build **-334**.
+- `_picIn(who, initials)` (app-part2) goes inside a person's round marker: the photo, else the initials. `who` is a name or `{userId, name, email, avatar}`. `_picMark(who)` is the small mark before a name on cards (photo, else 👤). Used on tasks (list, table, cards, board, AI delegation), assignee pickers, projects / portfolio / workload / stakeholders, clusters, team goals, idea collaborators, sheets' person column, the activity feed, notification senders, the Team page and Settings → Teams.
+- **Never the wrong face** (`_picOf`): an account id counts only while that account still has the name on screen (an old id beside a changed name shows none); a bare name only when exactly one account has it; a contact only by email address.
+- A photo that can't load turns back into the initials (one `error` listener on `img[data-ini]`). A page drawn before the member list arrives is filled in by `_picLate`.
+- `check:team` covers it on the real screens (45 checks).
+
 **-332 (2026-12-12) — Settings → Profile shows your real role.** No migration (next is still **0072**); APP_BUILD `2026-12-12-332`; next build **-333**. The word Owner was fixed text, so admins and members saw it too. `_profRole()` takes it from `auth.me` (blank until that has answered; `wsBoot` fills it in if Settings is already open). Display only: it never gave anyone access. `check:team` reads it as owner, admin and member.
 
 **-331 (2026-12-12) — one shared photo per person.** Migration **0071** (`users.photo`, nullable varchar(512)); next migration **0072**; APP_BUILD `2026-12-12-331`; next build **-332**.

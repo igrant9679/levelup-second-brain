@@ -15,8 +15,8 @@ and update "Current state" below — keep this file short.
 
 ## Current state (2026-12-12)
 
-- **Latest build:** `2026-12-12-332` (Profile shows your real role; no migration).
-  **Next build -333. Next migration 0072.** Check what is live with
+- **Latest build:** `2026-12-12-333` (photos wherever there were only initials; no migration).
+  **Next build -334. Next migration 0072.** Check what is live with
   `curl -s https://levelupnow.tools/ | grep -o "APP_BUILD='[^']*'"`.
 - Recent: -310..-312 Home "Today across tools" card + AI Daily Focus follow the
   day (CF column = only the owner's own Atlas activities); -313 shared projects
@@ -35,6 +35,7 @@ and update "Current state" below — keep this file short.
   (`team.sendPasswordReset` → `issuePasswordReset`; the link only goes into the email).
   -329: that button, Invite, Access and Remove were invisible until `D.creds.userId` was set at sign-in. `D.teams` entries have their own ids: match them to accounts only with `_teamAcctOf` (-330).
   -331: a member's photo is `users.photo`, set with `team.setPhoto` (your own; the owner anybody's); in the client read it with `_photoOf`, change it with `_photoSave`.
+  -333: new markup that shows a person's initials uses `_picIn(who, initials)` (photo, else initials), never bare initials.
 - Demo account (idris.a.grant@hotmail.com, persona **Jordan Ellis**) cleaned up
   2026-12-08 (`demoAdmin.cleanup`).
 
