@@ -1946,6 +1946,33 @@ function renderProjects(){
   else renderProjectsGantt(header);
   _renderProjRail();
 }
+/**
+ * Workload's columns (-334): one per account in the workspace, then names without an account that have
+ * project tasks, then "Other people" and "Unassigned". It used to read only D.teams, the person's own
+ * old list, so a member who was never added there had no column. A task goes by its account id, then by
+ * name; a name that two accounts share says nothing about which one, so it stays in "Other people".
+ */
+function _workloadCols(pool){
+  const k=v=>String(v||'').trim().toLowerCase(),members=_workspaceMembers||[],names=_teamNamesOnly();
+  const ini=n=>String(n||'?').split(' ').map(w=>w[0]||'').join('').slice(0,2).toUpperCase();
+  const colOfTask=t=>{
+    const id=[t.primaryAssigneeId].concat(Array.isArray(t.assignees)?t.assignees:[]).find(x=>x!=null&&members.some(u=>Number(u.id)===Number(x)));
+    if(id!=null)return 'u:'+Number(id);
+    const n=k(t.assignedTo);if(!n)return null;
+    const same=members.filter(u=>k(u.name)===n);
+    if(same.length)return same.length===1?'u:'+Number(same[0].id):'__other__';
+    if(names.some(m=>k(m.name)===n))return 'n:'+n;
+    // an old-list spelling of somebody who has an account (a nickname beside their email)
+    const m=_teamLocal().find(x=>k(x.name)===n),u=m&&_teamAcctOf(m);
+    return u?'u:'+Number(u.id):'__other__';
+  };
+  const used=new Set(pool.map(colOfTask));
+  const cols=members.map(u=>{const n=u.name||u.email||'No name';return {key:'u:'+Number(u.id),label:n,sub:members.filter(x=>k(x.name)===k(u.name)).length>1?u.email:'',color:(_teamLocalFor(u)||{}).color||'#6366f1',initials:ini(n),pic:{avatar:_photoOf(u)}};});
+  names.forEach(m=>{const key='n:'+k(m.name);if(used.has(key)||!members.length)cols.push({key,label:m.name,color:m.color,initials:ini(m.name),pic:{avatar:m.avatar}});});
+  if(used.has('__other__'))cols.push({key:'__other__',label:'Other people',color:'var(--t2)',initials:'\u2026'});
+  cols.push({key:null,label:'Unassigned',color:'var(--t3)',initials:'?'});
+  return {cols,colOfTask};
+}
 function renderProjectsTeamKanban(header){
   // This lives on the PROJECTS page, so it shows project work only:
   // programs contain projects, projects contain tasks. Tasks without a
@@ -1957,34 +1984,19 @@ function renderProjectsTeamKanban(header){
     return;
   }
   const pool=_topLevelTasks(D.tasks).filter(t=>t.projectId!=null&&t.projectId!=='');
-  // -275: someone in two teams got two columns, and a task assigned to a
-  // name not on any team appeared nowhere. One column per person (by account
-  // id, else name) plus "Other" and "Unassigned".
-  const seenM=new Set();const allMembers=[];
-  (D.teams||[]).flatMap(t=>t.members||[]).forEach(m=>{if(!m||!m.name)return;const k=m.userId!=null?'u:'+m.userId:'n:'+String(m.name).trim().toLowerCase();if(seenM.has(k))return;seenM.add(k);allMembers.push(m);});
-  const memberNames=new Set(allMembers.map(m=>String(m.name).trim().toLowerCase()));
-  const memberIds=new Set(allMembers.filter(m=>m.userId!=null).map(m=>String(m.userId)));
-  const colOfTask=t=>{
-    if(t.primaryAssigneeId!=null&&memberIds.has(String(t.primaryAssigneeId))){const m=allMembers.find(x=>String(x.userId)===String(t.primaryAssigneeId));if(m)return m.name;}
-    const a=String(t.assignedTo||'').trim();
-    if(!a)return null;
-    if(memberNames.has(a.toLowerCase()))return allMembers.find(x=>String(x.name).trim().toLowerCase()===a.toLowerCase()).name;
-    return '__other__';
-  };
-  const cols=[...allMembers.map(m=>({pic:_picTeam(m),key:m.name,label:m.name,color:m.color,initials:String(m.name).split(' ').map(w=>w[0]).join('')}))];
-  if(pool.some(t=>colOfTask(t)==='__other__'))cols.push({key:'__other__',label:'Other people',color:'var(--t2)',initials:'\u2026'});
-  cols.push({key:null,label:'Unassigned',color:'var(--t3)',initials:'?'});
+  const {cols,colOfTask}=_workloadCols(pool);
   const colHtml=cols.map(col=>{
     const tasks=pool.filter(t=>t.status!=='Done'&&colOfTask(t)===col.key);
     const done=pool.filter(t=>t.status==='Done'&&colOfTask(t)===col.key).length;
     return`<div style="flex:1;min-width:200px;max-width:280px">
       <div style="display:flex;align-items:center;gap:6px;padding:6px 8px;border-radius:6px 6px 0 0;background:var(--s3);margin-bottom:6px">
         <div style="width:22px;height:22px;border-radius:50%;background:${_luFillSafe(col.color)};display:flex;align-items:center;justify-content:center;font-size:11px;font-weight:700;color:#fff;flex-shrink:0">${_picIn(col.pic,col.initials)}</div>
-        <span style="font-size:11px;font-weight:600;flex:1">${esc(col.label)}</span>
+        <span style="font-size:11px;font-weight:600;flex:1;min-width:0;overflow-wrap:anywhere">${esc(col.label)}${col.sub?`<span style="display:block;font-weight:400;color:var(--t3)">${esc(col.sub)}</span>`:''}</span>
         <span style="font-size:11px;color:var(--t3)">${tasks.length} active · ${done} done</span>
       </div>
       ${tasks.map(t=>{const pname=t.project||((D.projects||[]).find(x=>String(x.id)===String(t.projectId))||{}).name||'';return `<div class="cd" style="cursor:pointer;margin-bottom:6px;border-left:3px solid ${pillClass(t.priority)==='hi'?'var(--red)':pillClass(t.priority)==='md'?'var(--warn)':'var(--ok)'}" onclick="openDrawer('task',D.tasks.find(x=>x.id==${_tidLit(t.id)}))">
         <div style="font-size:12px;font-weight:500;margin-bottom:3px">${esc(t.title)}</div>
+        ${col.key==='__other__'?`<div style="font-size:11px;color:var(--t2);margin-bottom:3px">${_picMark(_taskPic(t))} ${esc(t.assignedTo)}</div>`:''}
         <div style="display:flex;gap:6px;font-size:11px;color:var(--t3)">
           <span class="pill ${pillClass(t.priority)}" style="font-size:9px">${t.priority}</span>
           ${pname?`<span>${_icon('folder',12,'currentColor')} ${esc(pname)}</span>`:''}

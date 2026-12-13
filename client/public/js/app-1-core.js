@@ -5353,6 +5353,7 @@ async function _loadWorkspaceMembers(){
       _workspaceMembers=res;
       if(typeof _photoSyncMe==='function'){_photoSyncMe();_picLate();}
       if(typeof curScreen!=='undefined'&&curScreen==='team'&&typeof renderTeam==='function')renderTeam();
+      if(typeof curScreen!=='undefined'&&curScreen==='projects'&&(projView==='team'||projView==='workload'))renderProjects();
     }
   }catch(_){ /* non-fatal — fall back to blob members */ }
 }

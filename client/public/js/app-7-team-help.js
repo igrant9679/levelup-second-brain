@@ -11,8 +11,6 @@ function _teamAcctOf(m){
 }
 function _teamLocal(){return (D.teams||[]).flatMap(t=>(t&&t.members)||[]).filter(m=>m&&m.name);}
 function _teamAllFor(u){return _teamLocal().filter(m=>{const a=_teamAcctOf(m);return !!a&&Number(a.id)===Number(u.id);});}
-/** Who an entry of the old list is, for _picIn: its account, else the entry itself. */
-function _picTeam(m){const u=_teamAcctOf(m);return u?{userId:u.id}:{avatar:m.avatar,name:m.name};}
 function _teamLocalFor(u){const l=_teamAllFor(u);return l.find(m=>m.avatar)||l.find(m=>Number(m.userId)===Number(u.id))||l[0]||null;}
 function _teamNamesOnly(){
   const seen=new Set();

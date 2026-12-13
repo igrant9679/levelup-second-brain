@@ -22,6 +22,11 @@ Facts here were true when written; check the code before relying on one.
 
 **LIVE 2026-10-31:** -253..-255 + migration **0061** (`user_app_data.prefs` text → mediumtext; prefs outgrew 64 KB and every prefs save failed with "Sync to server failed … update user_app_data set prefs") pushed e5d370d, CI green, live -255. Next migration **0062**.
 
+**-334 (2026-12-12) — Workload has a column for every member.** No migration (next is still **0072**); APP_BUILD `2026-12-12-334`; next build **-335**.
+- Projects → Workload built its columns from `D.teams` (the person's own old list), so members who were never added there were lumped into "Other people". `_workloadCols` (app-4) uses the accounts (`team.listMembers`): one column each, also with no tasks; names without an account only when they have project tasks; then "Other people" (cards there now say who) and "Unassigned".
+- A task goes by account id (primary, then any assignee), then by name. Two members with one name get two columns with their email under the name; a task that has only that name stays in "Other people".
+- The page is redrawn when the member list arrives after it. It still counts only the project tasks in the person's own data, as before.
+
 **-333 (2026-12-12) — photos wherever there were only initials.** No migration (next is still **0072**); APP_BUILD `2026-12-12-333`; next build **-334**.
 - `_picIn(who, initials)` (app-part2) goes inside a person's round marker: the photo, else the initials. `who` is a name or `{userId, name, email, avatar}`. `_picMark(who)` is the small mark before a name on cards (photo, else 👤). Used on tasks (list, table, cards, board, AI delegation), assignee pickers, projects / portfolio / workload / stakeholders, clusters, team goals, idea collaborators, sheets' person column, the activity feed, notification senders, the Team page and Settings → Teams.
 - **Never the wrong face** (`_picOf`): an account id counts only while that account still has the name on screen (an old id beside a changed name shows none); a bare name only when exactly one account has it; a contact only by email address.

@@ -143,12 +143,21 @@ try {
   t('tasks show photos as a list, as cards and on the board', Object.values(views).every((q) => q === '2,42,n3'), views);
   const on = {};
   await br.evaluate(`projView='team';nav('projects')`); await wait(700); on.workload = await br.evaluate(`[...document.querySelectorAll('#proj-main img[data-ini]')].map(i=>i.src.split('photo=')[1]).sort().join()`); await shot('pics-workload.png');
+  // Workload (-334): a column for every account, not only for the names in the old list
+  const work = () => br.evaluate(`JSON.stringify([...document.querySelectorAll('#proj-main > div:last-child > div')].map(c=>[c.firstElementChild.querySelectorAll('span')[0].innerText.replace(/\\s+/g,' ').trim(),[...c.querySelectorAll('.cd')].map(e=>e.firstElementChild.innerText).join('|')]))`).then(JSON.parse);
+  await br.evaluate(`D.teams[0].members.push({id:9,name:'C. Vale',email:'casey@work.test',role:'Member',color:'#EC4899',perms:{}});D.tasks.push({...D.tasks[0],id:11,title:'Old spelling',assignedTo:'C. Vale',primaryAssigneeId:null,assignees:[]},{...D.tasks[0],id:8,title:'By id list',assignedTo:'',primaryAssigneeId:null,assignees:[44]},{...D.tasks[0],id:9,title:'Mine',assignedTo:'Jordan Ellis',primaryAssigneeId:null,assignees:[]},{...D.tasks[0],id:10,title:'Open',assignedTo:'',primaryAssigneeId:null,assignees:[]});projView='team';nav('projects')`); await wait(700);
+  const cols = await work(), want = [['Jordan Ellis', 'Mine'], ['Casey Vale', 'By Casey|Wrong id|Old spelling'], ['Robin Ash ' + R1, 'First Robin'], ['Robin Ash robin2@work.test', 'Second Robin|By id list'], ['Old Name', 'An old name'], ['Other people', 'Some Robin|Nobody here'], ['Unassigned', 'Open']];
+  t('Workload has a column for every member, and each task is in the right one', JSON.stringify(cols) === JSON.stringify(want), cols);
+  await shot('workload-owner.png');
+  await br.evaluate(`(async()=>{_workspaceMembers=[];renderProjects();window.__early=document.querySelectorAll('#proj-main > div:last-child > div').length;await _loadWorkspaceMembers();})()`); await wait(500);
+  t('and fills in when the members arrive after the page', JSON.stringify(await work()) === JSON.stringify(want) && await br.evaluate('window.__early') >= 2, await work());
+  await br.evaluate(`D.teams[0].members.pop()`);
   await br.evaluate(`projView='list';nav('projects')`); await wait(700); on.project = await br.evaluate(`[...document.querySelectorAll('#proj-main .pc-foot img[data-ini]')].map(i=>i.src.split('photo=')[1]).join()`); await shot('pics-projects.png');
   await br.evaluate(`nav('clusters')`); await wait(700); on.cluster = await br.evaluate(`[...document.querySelectorAll('#s-clusters img[data-ini]')].map(i=>i.src.split('photo=')[1]).join()`); await shot('pics-clusters.png');
   await br.evaluate(`_goalsView='team';nav('goals')`); await wait(700); on.goal = await br.evaluate(`[...document.querySelectorAll('#goals-grid img[data-ini]')].map(i=>i.src.split('photo=')[1]).join()`);
   await br.evaluate(`document.body.insertAdjacentHTML('beforeend','<div id="pk">'+buildAssigneeDropdown('zz','Casey Vale')+'</div>');_caSelect('zz','Old Name')`); on.picker = await br.evaluate(`document.querySelector('#pk .ca-trigger img').src.split('photo=')[1]+' '+document.querySelectorAll('#pk .ca-item img').length`);
   on.sheet = await br.evaluate(`(/photo=([0-9]+)/.exec(_picIn('Casey Vale','C'))||[])[1]`);
-  t('so do the workload, project, cluster and goal pages and the assignee picker', on.workload === '41,42,n3' && on.project === '42' && on.cluster === '42,n3' && on.goal === '42' && on.picker === 'n3 4' && on.sheet === '42', on);
+  t('so do the workload, project, cluster and goal pages and the assignee picker', on.workload === '2,41,42,n3' && on.project === '42' && on.cluster === '42,n3' && on.goal === '42' && on.picker === 'n3 4' && on.sheet === '42', on);
   await br.evaluate(`document.getElementById('pk').innerHTML='<div id="bad">'+_picIn({avatar:'/no-such-photo.png'},'C<V')+'</div>'`); await wait(500);
   t('a photo that cannot load turns into the initials', await br.evaluate(`document.getElementById('bad').innerHTML`) === 'C&lt;V');
   await br.evaluate(`(()=>{const k=_workspaceMembers;_workspaceMembers=[];document.getElementById('pk').innerHTML='<i id="late">'+_picIn({userId:42,name:'Casey Vale'},'CV')+'</i><i id="late2">'+_picIn('Pat "P" Doe','PD')+'</i>';window.__before=document.getElementById('late').textContent;_workspaceMembers=k;_picLate();})()`);
