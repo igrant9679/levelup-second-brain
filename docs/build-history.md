@@ -22,6 +22,8 @@ Facts here were true when written; check the code before relying on one.
 
 **LIVE 2026-10-31:** -253..-255 + migration **0061** (`user_app_data.prefs` text → mediumtext; prefs outgrew 64 KB and every prefs save failed with "Sync to server failed … update user_app_data set prefs") pushed e5d370d, CI green, live -255. Next migration **0062**.
 
+**-332 (2026-12-12) — Settings → Profile shows your real role.** No migration (next is still **0072**); APP_BUILD `2026-12-12-332`; next build **-333**. The word Owner was fixed text, so admins and members saw it too. `_profRole()` takes it from `auth.me` (blank until that has answered; `wsBoot` fills it in if Settings is already open). Display only: it never gave anyone access. `check:team` reads it as owner, admin and member.
+
 **-331 (2026-12-12) — one shared photo per person.** Migration **0071** (`users.photo`, nullable varchar(512)); next migration **0072**; APP_BUILD `2026-12-12-331`; next build **-332**.
 - `team.setPhoto({userId, dataUrl|null})`: your own, or anybody's in the workspace when you OWN it (an admin who is not the owner: only their own). The bytes are sniffed; the file is an ordinary private upload (`/api/files/x/…`, members of that workspace only), and only a link the server made itself is stored. Audited as `member.photo`. `team.listMembers` returns `photo`; `auth.me` carries it too.
 - The photo belongs to the member row, so a person in two workspaces sets one in each (a file opens only in its own workspace).

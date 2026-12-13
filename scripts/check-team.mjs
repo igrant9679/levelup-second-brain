@@ -152,7 +152,9 @@ try {
   await tab(); await br.evaluate(`document.getElementById('set-team').scrollIntoView({block:'start'})`); t('Settings → Teams fits on a phone', await br.evaluate('document.documentElement.scrollWidth') <= 390); await shot('settings-phone.png');
 
   await size(1326, 900);
+  const role = () => br.evaluate(`(()=>{const d=document.createElement('div');d.innerHTML=renderSettingsHTML();return d.querySelector('#prof-role').textContent;})()`);
   await signIn(42); v = await look();
+  t('Profile calls an admin Admin', await role() === 'Admin', await role());
   t('an admin can remove a member, and nothing else', !v.invite && v.cards.every((c) => !c.access && !c.reset) && card(v, 'robin2@work.test').remove && !card(v, 'jordan@work.test').remove, v);
   await signIn(44); v = await look();
   p = await pics();
@@ -162,7 +164,9 @@ try {
   await br.evaluate(`nav('settings')`); await wait(400); await br.evaluate('uploadUserAvatar()'); await wait(400); await br.evaluate(`document.getElementById('avatar-crop-save-btn').click()`); await wait(700);
   t('a Profile photo is the shared one', /photo=44/.test(await br.evaluate(`document.getElementById('prof-av').src||''`)) && (await br.evaluate(`window.__calls.filter(c=>c[0]==='team.setPhoto').map(c=>c[1].userId).join()`)) === '44');
   await shot('profile.png');
+  t('and a member Member', await role() === 'Member', await role());
   await signIn(41); p = await pics(); t('and the owner sees it', p['robin2@work.test'] === '?photo=44', p);
+  t('Profile calls the owner Owner', await role() === 'Owner', await role());
   await br.evaluate(`[...document.querySelectorAll('#team-cards .cd')].find(c=>c.innerText.includes('robin2@')).querySelector('[data-act="removeAvatarMember"]').click()`); await wait(400);
   await signIn(44); v = await look();
   t('the owner can take it away, and it goes from the top bar too', (await pics())['robin2@work.test'] === '' && await br.evaluate(`document.getElementById('topbar-avatar').tagName`) !== 'IMG');

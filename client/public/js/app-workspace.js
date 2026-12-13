@@ -151,6 +151,7 @@ async function wsBoot(){
   }catch(_){}
   _wsPaintSwitcher();
   _wsPaintUserMenu();
+  try{var pr=document.getElementById('prof-role');if(pr)pr.textContent=_profRole();}catch(_){} // Settings opened before the answer came
   try{
     if(typeof HC_ARTICLES!=='undefined'&&Array.isArray(HC_ARTICLES)){
       var drop=[];

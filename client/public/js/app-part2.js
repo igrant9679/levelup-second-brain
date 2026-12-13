@@ -51,7 +51,7 @@ function renderSettingsHTML(){
   <div style="flex:1">
     <div style="font-size:15px;font-weight:600" id="prof-name">${esc(name)}</div>
     <div style="font-size:11px;color:var(--t3)" id="prof-email">${esc(email)}</div>
-    <div style="font-size:11px;color:var(--ach);margin-top:2px">Owner</div>
+    <div style="font-size:11px;color:var(--ach);margin-top:2px" id="prof-role">${_profRole()}</div>
     ${(()=>{
       // Profile completeness: photo(25), bio(25), jobTitle(25), tz(25)
       const fields=[
@@ -2567,6 +2567,11 @@ async function _photoSave(userId,dataUrl){
   const old=_teamPhotoEntries({userId}).filter(m=>m.avatar);
   if(old.length){old.forEach(m=>{delete m.avatar;});save('teams');}
   if(_photoMine(userId))_photoCreds(r.photo);
+}
+/** Your role in this workspace, from the server's answer (auth.me); empty until it is in (-332: it said Owner to everyone). */
+function _profRole(){
+  const m=window._luMe;if(!m||!m.id)return '';
+  return m.isOwner?'Owner':m.role==='admin'?'Admin':'Member';
 }
 function _photoRedraw(){if(curScreen==='settings')renderSettings();else if(curScreen==='team')renderTeam();}
 function _photoToShare(){return (_workspaceMembers||[]).filter(u=>!u.photo&&_photoCanSet(u.id)&&_photoOf(u));}

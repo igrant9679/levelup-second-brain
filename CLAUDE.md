@@ -15,8 +15,8 @@ and update "Current state" below — keep this file short.
 
 ## Current state (2026-12-12)
 
-- **Latest build:** `2026-12-12-331` (one shared photo per person; migration 0071).
-  **Next build -332. Next migration 0072.** Check what is live with
+- **Latest build:** `2026-12-12-332` (Profile shows your real role; no migration).
+  **Next build -333. Next migration 0072.** Check what is live with
   `curl -s https://levelupnow.tools/ | grep -o "APP_BUILD='[^']*'"`.
 - Recent: -310..-312 Home "Today across tools" card + AI Daily Focus follow the
   day (CF column = only the owner's own Atlas activities); -313 shared projects
