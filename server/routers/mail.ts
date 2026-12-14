@@ -28,6 +28,11 @@ const rowOut = (r: store.MailRow) => ({
 const draftOut = (d: store.Draft) => ({ id: d.id, acct: d.acct, mode: d.mode, replyTo: d.replyTo, author: d.author, status: d.status, error: d.error, updatedAt: d.updatedAt, ...(d.content || { to: "", cc: "", bcc: "", subject: "", html: "" }) });
 const content = { to: z.string().max(20_000), cc: z.string().max(20_000).default(""), bcc: z.string().max(20_000).default(""), subject: z.string().max(998), html: z.string().max(5_000_000), tz: z.string().max(64).optional() };
 
+/** The look at the mailbox a moment after sending, still to come. */
+const later = new Set<ReturnType<typeof setTimeout>>();
+/** Tests: drop those, so one test's send can't reach the mailbox during the next. */
+export function cancelLaterSyncs(): void { later.forEach((t) => clearTimeout(t)); later.clear(); }
+
 export const mailRouter = router({
   /** Accounts and how far their copying is, folders, and counts. */
   overview: protectedProcedure.query(async ({ ctx }) => {
@@ -124,7 +129,7 @@ export const mailRouter = router({
     const r = await sendDraft(ctx.user.id, input.id);
     // the sent copy arrives with the next look at that account; give the provider a moment to file it
     const from = r.slot;
-    if (from) setTimeout(() => { void syncMailAccount(ctx.user.id, from, 10_000).catch(() => {}); }, 4000).unref?.();
+    if (from) { const t = setTimeout(() => { later.delete(t); void syncMailAccount(ctx.user.id, from, 10_000).catch(() => {}); }, 4000); later.add(t); t.unref?.(); }
     return { from: r.from };
   })),
 });

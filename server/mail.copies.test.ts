@@ -137,6 +137,7 @@ afterAll(async () => {
   try { await mem?.stop(); } catch { /* */ }
 });
 beforeEach(async () => {
+  (await import("./routers/mail")).cancelLaterSyncs(); // a send's look 4 s later must not land in the next test
   for (const t of ["mail_messages", "mail_bodies", "mail_folders", "mail_sync", "mail_drafts", "oauth_tokens", "smtp_imap_accounts"]) await conn.query("DELETE FROM " + t);
   ms.mail.clear(); ms.log = []; ms.calls = []; ms.sent = []; ms.fail = null; ms.page = 2;
   gm.mail.clear(); gm.hist = []; gm.calls = []; gm.sent = []; gm.oldest = 0;
