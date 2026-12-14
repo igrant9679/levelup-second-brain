@@ -976,11 +976,19 @@ function toggleNotePinned(id){
 // Set a note's color tag and re-render.
 // ── Tags typed into the open note's Tags row (-336). "a, #b" adds two; a tag the note
 //    already has (any case) is skipped. Saved like the other rows (type, colour).
+/** Every note tag once, whatever its capitals (-337): the spelling used on the most notes
+ *  (a tie: the one seen first), with the count of all spellings. Sorted most-used first. */
+function _noteTagSpellings(){
+  const by=new Map();
+  (D.notes||[]).forEach(n=>new Set((n.tags||[]).map(String)).forEach(t=>{const k=t.toLowerCase();let e=by.get(k);if(!e){e={n:0,s:new Map()};by.set(k,e);}e.n++;e.s.set(t,(e.s.get(t)||0)+1);}));
+  return [...by.values()].map(e=>{let best='',m=-1;e.s.forEach((c,t)=>{if(c>m){m=c;best=t;}});return {tag:best,n:e.n};}).sort((a,b)=>b.n-a.n||a.tag.localeCompare(b.tag));
+}
 function _noteTagsParse(v){return String(v||'').split(/[,;\n]/).map(s=>s.trim().replace(/^#+/,'').trim()).filter(Boolean);}
 function noteTagAdd(id,v){
   const n=(D.notes||[]).find(x=>String(x.id)===String(id));if(!n)return false;
   const have=new Set((n.tags||[]).map(t=>t.toLowerCase()));
-  const add=_noteTagsParse(v).filter(t=>{const k=t.toLowerCase();if(have.has(k))return false;have.add(k);return true;});
+  const use=new Map(_noteTagSpellings().map(x=>[x.tag.toLowerCase(),x.tag]));
+  const add=_noteTagsParse(v).map(t=>use.get(t.toLowerCase())||t).filter(t=>{const k=t.toLowerCase();if(have.has(k))return false;have.add(k);return true;});
   if(!add.length)return false;
   n.tags=[...(n.tags||[]),...add];_noteTouch(n);save('notes');
   if(typeof applyNotesFilters==='function')applyNotesFilters();
@@ -1003,7 +1011,7 @@ function _noteTagKey(e,el){
 function _noteTagBlur(el){if(el.value.trim()){const v=el.value;el.value='';noteTagAdd(el.dataset.id,v);}}
 function _noteTagsRow(n){
   const mine=new Set((n.tags||[]).map(t=>t.toLowerCase()));
-  const others=[...new Set((D.notes||[]).flatMap(x=>x.tags||[]))].filter(t=>!mine.has(String(t).toLowerCase())).sort((a,b)=>String(a).localeCompare(String(b))).slice(0,300);
+  const others=_noteTagSpellings().map(x=>x.tag).filter(t=>!mine.has(t.toLowerCase())).sort((a,b)=>a.localeCompare(b)).slice(0,300);
   return (n.tags||[]).map(t=>`<span class="chip"${_act('filterNotesByTag',[t])} title="Show notes with this tag">#${esc(t)}<button type="button" class="note-tag-x" aria-label="Remove tag ${esc(t)}" title="Remove tag"${_act('noteTagRemove',[n.id,t],{stop:true})}>✕</button></span>`).join('')
     +`<input id="note-tag-in" class="note-tag-in" data-id="${esc(String(n.id))}" list="note-tag-list" autocomplete="off" aria-label="Add a tag" placeholder="${(n.tags||[]).length?'Add tag…':'Add a tag, or type # in the note'}" onkeydown="_noteTagKey(event,this)" onblur="_noteTagBlur(this)">`
     +`<datalist id="note-tag-list">${others.map(t=>`<option value="${esc(t)}">`).join('')}</datalist>`;
@@ -2245,8 +2253,7 @@ function renderNotes(){
   })()}
   <div style="font-size:11px;font-weight:600;color:var(--t3);text-transform:uppercase;margin:10px 0 4px;padding:0 4px">Tag Cloud</div>
   <div style="padding:0 4px" id="notes-tag-cloud">${(()=>{
-    const freq={};
-    D.notes.forEach(n=>(n.tags||[]).forEach(t=>{freq[t]=(freq[t]||0)+1;}));
+    const freq=Object.fromEntries(_noteTagSpellings().map(x=>[x.tag,x.n]));
     const tags=Object.entries(freq).sort((a,b)=>b[1]-a[1]);
     if(!tags.length)return '<span style="font-size:11px;color:var(--t3)">No tags yet</span>';
     const maxF=tags[0][1];
@@ -2282,7 +2289,7 @@ function renderNotes(){
   // Populate Notes list panel
   const list=$('notes-list-panel');
   // Build unique tags and sources from notes data for filter chips
-  const _allNoteTags=[...new Set(D.notes.flatMap(n=>n.tags||[]))].sort();
+  const _allNoteTags=_noteTagSpellings().map(x=>x.tag).sort((a,b)=>a.localeCompare(b));
   const _allNoteSources=[...new Set(D.notes.map(n=>n.source||'Manual'))].sort();
   list.innerHTML=`<div style="display:flex;flex-direction:column;height:100%;overflow:hidden">
   <!-- Header row -->

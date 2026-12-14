@@ -411,7 +411,7 @@ try {
   await type('Client A', 'Enter');
   let r = await tagRow();
   ok(JSON.stringify(r.tags) === '["Client A"]' && r.focus === 'note-tag-in', 'Typing a tag and pressing Enter adds it and keeps the box ready for the next', r);
-  ok(r.opts.includes('Strategy') && !r.opts.includes('Client A'), 'The box suggests tags used on other notes', r.opts);
+  ok(r.opts.filter((t) => /^strategy$/i.test(t)).length === 1 && !r.opts.includes('Client A'), 'The box suggests tags used on other notes', r.opts);
   await type('#budget; q4', 'Enter'); await type('client a', ',');
   r = await tagRow();
   ok(JSON.stringify(r.tags) === '["Client A","budget","q4"]', 'Several at once, # dropped, and a tag the note has (any case) is not added twice', r.tags);
@@ -427,6 +427,18 @@ try {
   ok(JSON.stringify(r.tags) === '["Client A","budget","later"]' && filt === 0, '✕ removes the tag without filtering the list', { tags: r.tags, filt });
   await evaluate(`[...document.querySelectorAll('#note-tags-v .chip')].find(c=>c.textContent.includes('budget')).click()`); await evaluate('new Promise(r=>setTimeout(r,300))');
   ok(await evaluate("[..._notesFilterTags].join()") === 'budget', 'Clicking a tag still shows the notes that have it');
+
+  // -337: one tag in two spellings shows once (the usual spelling) in the suggestions, the
+  // Tag Cloud and the filter chips; typing the other spelling saves the usual one.
+  const one = await evaluate(`(async()=>{const wait=ms=>new Promise(r=>setTimeout(r,ms));_notesFilterTags=new Set();
+    D.notes.push({id:880103,title:'Two spellings 1',body:'x',tags:['ai'],updated:new Date().toISOString()},{id:880104,title:'Two spellings 2',body:'x',tags:['ai','Plan'],updated:new Date().toISOString()},{id:880105,title:'Two spellings 3',body:'x',tags:['AI'],updated:new Date().toISOString()});
+    renderNotes();await wait(300);showNoteInEditor(880102);await wait(400);
+    const n=(sel)=>[...document.querySelectorAll(sel)].map(e=>e.textContent.trim().replace(/^#/,'')).filter(t=>/^ai$/i.test(t));
+    return JSON.stringify({opts:[...document.querySelectorAll('#note-tag-list option')].map(o=>o.value).filter(t=>/^ai$/i.test(t)),cloud:n('#notes-tag-cloud *:not(:has(*))'),chips:n('.nf-tag-chip')});})()`).then(JSON.parse);
+  ok(JSON.stringify(one) === '{"opts":["ai"],"cloud":["ai"],"chips":["ai"]}', 'A tag in two spellings shows once, the usual way, in suggestions, Tag Cloud and filters', one);
+  await type('AI', 'Enter');
+  r = await tagRow();
+  ok(r.tags.includes('ai') && !r.tags.includes('AI'), 'Typing it in other capitals saves the usual spelling', r.tags);
 } catch (e) {
   failures++; console.log('FAIL  the check itself broke: ' + (e && e.stack || e));
 } finally {
