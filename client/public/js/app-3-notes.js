@@ -974,6 +974,43 @@ function toggleNotePinned(id){
   toast(n.pinned?'📌 Pinned to top':'Unpinned');
 }
 // Set a note's color tag and re-render.
+// ── Tags typed into the open note's Tags row (-336). "a, #b" adds two; a tag the note
+//    already has (any case) is skipped. Saved like the other rows (type, colour).
+function _noteTagsParse(v){return String(v||'').split(/[,;\n]/).map(s=>s.trim().replace(/^#+/,'').trim()).filter(Boolean);}
+function noteTagAdd(id,v){
+  const n=(D.notes||[]).find(x=>String(x.id)===String(id));if(!n)return false;
+  const have=new Set((n.tags||[]).map(t=>t.toLowerCase()));
+  const add=_noteTagsParse(v).filter(t=>{const k=t.toLowerCase();if(have.has(k))return false;have.add(k);return true;});
+  if(!add.length)return false;
+  n.tags=[...(n.tags||[]),...add];_noteTouch(n);save('notes');
+  if(typeof applyNotesFilters==='function')applyNotesFilters();
+  _noteRefreshOpen(n.id);
+  setTimeout(()=>{const el=document.getElementById('note-tag-in');if(el)el.focus();},0);
+  return true;
+}
+function noteTagRemove(id,tag){
+  const n=(D.notes||[]).find(x=>String(x.id)===String(id));if(!n)return;
+  const k=String(tag||'').toLowerCase();
+  n.tags=(n.tags||[]).filter(t=>t.toLowerCase()!==k);_noteTouch(n);save('notes');
+  if(typeof applyNotesFilters==='function')applyNotesFilters();
+  _noteRefreshOpen(n.id);
+}
+// Enter or a comma adds what was typed; leaving the box adds it too.
+function _noteTagKey(e,el){
+  if(e.key==='Enter'||e.key===','){e.preventDefault();const v=el.value;el.value='';noteTagAdd(el.dataset.id,v);}
+  else if(e.key==='Escape'){el.value='';el.blur();}
+}
+function _noteTagBlur(el){if(el.value.trim()){const v=el.value;el.value='';noteTagAdd(el.dataset.id,v);}}
+function _noteTagsRow(n){
+  const mine=new Set((n.tags||[]).map(t=>t.toLowerCase()));
+  const others=[...new Set((D.notes||[]).flatMap(x=>x.tags||[]))].filter(t=>!mine.has(String(t).toLowerCase())).sort((a,b)=>String(a).localeCompare(String(b))).slice(0,300);
+  return (n.tags||[]).map(t=>`<span class="chip"${_act('filterNotesByTag',[t])} title="Show notes with this tag">#${esc(t)}<button type="button" class="note-tag-x" aria-label="Remove tag ${esc(t)}" title="Remove tag"${_act('noteTagRemove',[n.id,t],{stop:true})}>✕</button></span>`).join('')
+    +`<input id="note-tag-in" class="note-tag-in" data-id="${esc(String(n.id))}" list="note-tag-list" autocomplete="off" aria-label="Add a tag" placeholder="${(n.tags||[]).length?'Add tag…':'Add a tag, or type # in the note'}" onkeydown="_noteTagKey(event,this)" onblur="_noteTagBlur(this)">`
+    +`<datalist id="note-tag-list">${others.map(t=>`<option value="${esc(t)}">`).join('')}</datalist>`;
+}
+(function(){if(document.getElementById('lu-note-tags'))return;const s=document.createElement('style');s.id='lu-note-tags';
+  s.textContent='.note-props .note-tag-in{min-width:120px;flex:1;max-width:220px;height:24px;font-size:12px;padding:0 8px;background:transparent;border:1px dashed var(--bd2);border-radius:12px;color:var(--t1)}.note-props .note-tag-in:focus{outline:none;border-style:solid;border-color:var(--ac)}.note-props .note-tag-x{background:none;border:none;padding:0 0 0 2px;margin:0;color:var(--t3);cursor:pointer;font-size:10px;line-height:1}.note-props .note-tag-x:hover,.note-props .note-tag-x:focus-visible{color:var(--red)}';
+  document.head.appendChild(s);})();
 function setNoteColor(id,hex){
   const n=D.notes.find(x=>x.id===id);if(!n)return;
   n.color=hex||'';save('notes');
@@ -3908,7 +3945,7 @@ function renderNoteEditor(n){
     <div class="k">⛓ Source</div>
     <div class="v" style="color:var(--t2)">${esc(n.source||'Manual')}</div>
     <div class="k">🏷 Tags</div>
-    <div class="v">${(n.tags||[]).length?(n.tags||[]).map(t=>`<span class="chip" onclick="filterNotesByTag('${_jsAttr(t)}')">#${esc(t)}</span>`).join(''):'<span style="color:var(--t3)">No tags — type # in the note to add one</span>'}</div>
+    <div class="v" id="note-tags-v">${_noteTagsRow(n)}</div>
     <div class="k">📅 Meetings</div>
     <div class="v">${_noteMeetings(n).map(mm=>`<span class="chip" title="Open this meeting on the calendar" onclick="openMeetingFromNote('${_jsAttr(String(mm.id))}')">📅 ${esc(mm.title)} · ${esc(mm.date)} <span style="cursor:pointer;opacity:.65" title="Unlink this meeting" onclick="event.stopPropagation();unlinkNoteMeeting(${_tidLit(n.id)},'${_jsAttr(String(mm.id))}')">✕</span></span>`).join('')}<span class="chip" style="color:var(--ach);cursor:pointer" title="Link this note to a calendar event" onclick="openMeetingPicker(${_tidLit(n.id)})">＋ Link meeting</span></div>
     <div class="k">🎨 Colour</div>

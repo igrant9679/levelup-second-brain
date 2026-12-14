@@ -22,6 +22,10 @@ Facts here were true when written; check the code before relying on one.
 
 **LIVE 2026-10-31:** -253..-255 + migration **0061** (`user_app_data.prefs` text → mediumtext; prefs outgrew 64 KB and every prefs save failed with "Sync to server failed … update user_app_data set prefs") pushed e5d370d, CI green, live -255. Next migration **0062**.
 
+**-336 (2026-12-13) — Tags can be typed on the open note.** No migration (next is still **0072**); APP_BUILD `2026-12-13-336`; next build **-337**.
+- The Tags row under a note's title only showed chips ("No tags — type # in the note"); changing them meant ⚙ Details. It now has an "Add tag…" box (`_noteTagsRow`, app-3): Enter, a comma or leaving the box adds; "a, #b; c" adds three; a tag the note has in any case is skipped; a datalist suggests tags from other notes; ✕ on a chip removes (`noteTagRemove`, without filtering); clicking a chip still filters. Saved like Type and Colour (`save('notes')` + `_noteRefreshOpen`, which autosaves the text first).
+- Search already covered tags (a word, `#tag`, `tag:name`). Help article 5 says how. Tested in `check-paste.mjs` (the note editor's browser check) with real key presses.
+
 **-335 (2026-12-12) — Workload includes teammates' project tasks.** No migration (next is still **0072**); APP_BUILD `2026-12-12-335`; next build **-336**.
 - `_workloadShared` adds `D._sharedTasks` (the owner gets everyone's; a member only those assigned to them, decided by the server as before), without subtasks, tasks with no project, and the person's own delegated tasks (already in `D.tasks`).
 - A teammate's task with nobody named goes in that teammate's column. A name two members share goes to the one whose list the task is in.

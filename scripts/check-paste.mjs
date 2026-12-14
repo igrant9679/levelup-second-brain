@@ -394,6 +394,39 @@ try {
   const lone = await evaluate(`(()=>{const dt=new DataTransfer();dt.setData('text/html','<img src="https://example.com/a.png">');
     dt.items.add(new File([new Uint8Array([137,80,78,71])],'a.png',{type:'image/png'}));return _notePasteRich({clipboardData:dt},'nie-body');})()`);
   ok(lone === false, 'A lone copied picture still goes through the image upload');
+
+  // -336: the open note's Tags row takes typed tags (Enter, comma, leaving the box), skips
+  // duplicates, removes with ✕, and the tags are found by the notes search.
+  const SHOTS = process.argv.includes('--shots') ? process.argv[process.argv.indexOf('--shots') + 1] : '';
+  await evaluate(`(async()=>{const wait=ms=>new Promise(r=>setTimeout(r,ms));
+    try{closeFA(true);}catch(_){}document.querySelectorAll('.toast,.lu-toast').forEach(e=>e.remove());D.notes.push({id:880101,title:'Tagged elsewhere',body:'x',tags:['Strategy'],updated:new Date().toISOString()},{id:880102,title:'Tag me',body:'',tags:[],updated:new Date().toISOString()});
+    nav('notes');await wait(300);showNoteInEditor(880102);await wait(400);
+    const b=document.getElementById('nie-body');b.focus();document.execCommand('insertText',false,'Body words typed first');})()`);
+  const tagRow = () => evaluate(`JSON.stringify({tags:D.notes.find(x=>x.id===880102).tags,ph:document.getElementById('note-tag-in')?.placeholder,focus:document.activeElement&&document.activeElement.id,opts:[...document.querySelectorAll('#note-tag-list option')].map(o=>o.value)})`).then(JSON.parse);
+  const first = await tagRow();
+  ok(first.ph === 'Add a tag, or type # in the note' && first.tags.length === 0, 'A note with no tags shows a box to add one', first);
+  const key = async (k) => { const e = k === 'Enter' ? { key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13, text: '\r' } : { key: ',', code: 'Comma', windowsVirtualKeyCode: 188, text: ',' };
+    await send('Input.dispatchKeyEvent', { type: 'keyDown', ...e }); await send('Input.dispatchKeyEvent', { type: 'keyUp', key: e.key, code: e.code, windowsVirtualKeyCode: e.windowsVirtualKeyCode }); };
+  const type = async (text, k) => { await evaluate(`document.getElementById('note-tag-in').focus()`); await send('Input.insertText', { text }); if (k) await key(k); await evaluate('new Promise(r=>setTimeout(r,200))'); };
+  await type('Client A', 'Enter');
+  let r = await tagRow();
+  ok(JSON.stringify(r.tags) === '["Client A"]' && r.focus === 'note-tag-in', 'Typing a tag and pressing Enter adds it and keeps the box ready for the next', r);
+  ok(r.opts.includes('Strategy') && !r.opts.includes('Client A'), 'The box suggests tags used on other notes', r.opts);
+  await type('#budget; q4', 'Enter'); await type('client a', ',');
+  r = await tagRow();
+  ok(JSON.stringify(r.tags) === '["Client A","budget","q4"]', 'Several at once, # dropped, and a tag the note has (any case) is not added twice', r.tags);
+  await type('later'); await evaluate(`document.getElementById('nie-body').focus()`); await evaluate('new Promise(r=>setTimeout(r,200))');
+  r = await tagRow();
+  ok(r.tags.includes('later'), 'Leaving the box adds what was typed', r.tags);
+  if (SHOTS) { await send('Emulation.setDeviceMetricsOverride', { width: 1326, height: 900, deviceScaleFactor: 1, mobile: false }); await evaluate(`document.getElementById('login-overlay')?.setAttribute('style','display:none');document.getElementById('note-tag-in').focus();new Promise(r=>setTimeout(r,600))`); const { data } = await send('Page.captureScreenshot', { format: 'png' }); (await import('node:fs')).writeFileSync(join(SHOTS, 'note-tags.png'), Buffer.from(data, 'base64')); }
+  const found = await evaluate(`(()=>{const n=D.notes.find(x=>x.id===880102);return ['budget','#q4','tag:client','later'].map(q=>_noteSearchScore(n,_noteParseQuery(q))>0).join()+'|'+_noteSearchText(n).text})()`);
+  ok(/^true,true,true,true\|.*Body words typed first/.test(found), 'The tags are found by the notes search, and the text typed before is kept', found);
+  await evaluate(`[...document.querySelectorAll('#note-tags-v .chip')].find(c=>c.textContent.includes('q4')).querySelector('.note-tag-x').click()`); await evaluate('new Promise(r=>setTimeout(r,300))');
+  r = await tagRow();
+  const filt = await evaluate('_notesFilterTags.size');
+  ok(JSON.stringify(r.tags) === '["Client A","budget","later"]' && filt === 0, '✕ removes the tag without filtering the list', { tags: r.tags, filt });
+  await evaluate(`[...document.querySelectorAll('#note-tags-v .chip')].find(c=>c.textContent.includes('budget')).click()`); await evaluate('new Promise(r=>setTimeout(r,300))');
+  ok(await evaluate("[..._notesFilterTags].join()") === 'budget', 'Clicking a tag still shows the notes that have it');
 } catch (e) {
   failures++; console.log('FAIL  the check itself broke: ' + (e && e.stack || e));
 } finally {
