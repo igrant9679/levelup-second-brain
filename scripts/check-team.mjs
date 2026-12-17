@@ -47,6 +47,9 @@ const standIn = (meId) => `(()=>{
       'team.sendPasswordReset':()=>({sent:true,email:people.find(x=>x.id===input.userId).email}),'team.setRole':()=>{people.find(x=>x.id===input.userId).role=input.role;return {ok:true};},
       'team.deleteMember':()=>{people.find(x=>x.id===input.userId).gone=true;return {success:true};},'teamInvites.list':()=>[],
       'emailAuth.resetPassword':()=>({success:true}),
+      'appData.sharedProjectsForMe':()=>window.__sharedProj?{ok:true,projects:window.__sharedProj}:null,
+      'appData.sharedNotesForMe':()=>window.__sharedNotes?{ok:true,notes:window.__sharedNotes}:null,
+      'appData.updateSharedNote':()=>({ok:true}),
       'appData.sharedTasksForMe':()=>window.__shared?{ok:true,tasks:window.__shared}:null,
       'team.uploadMemberAvatar':()=>({url:'/favicon-192.png?photo=n'+input.memberId}),
       'team.setPhoto':()=>{if(input.dataUrl!==null&&!/^data:image\\/(png|jpeg);base64,.{50}/.test(input.dataUrl))return null;const s=shared();s[input.userId]=input.dataUrl?'/favicon-192.png?photo='+input.userId:null;sessionStorage.setItem('photos',JSON.stringify(s));return {photo:s[input.userId]};}}[p[1]];
@@ -235,6 +238,35 @@ try {
   t('the owner can take it away, and it goes from the top bar too', (await pics())['robin2@work.test'] === '' && await br.evaluate(`document.getElementById('topbar-avatar').tagName`) !== 'IMG');
   t('a member sees no buttons', !v.invite && v.cards.length >= 4 && v.cards.every((c) => !c.access && !c.reset && !c.remove), v);
   t('Settings offers a member nothing to manage', /The workspace owner invites people/.test(s = await tab()) && !/Manage on/.test(s), s);
+
+  // -339: a project shared with me brings its tasks (with subtasks) and its notes; a portfolio brings its projects.
+  await br.evaluate(`(()=>{
+    window.__sharedProj=[{id:'P1',name:'Launch plan',status:'Active',_sharedFromUserId:42,assignees:[44]},{id:'P2',name:'Rollout',status:'Active',_sharedFromUserId:42,_viaPortfolio:true}];
+    const s=(id,title,o)=>({id,title,priority:'Low',status:'Not Started',projectId:'P1',_sharedFromUserId:42,_viaProject:'P1',...o});
+    window.__shared=[{id:'d1',title:'Mine directly',priority:'Low',status:'Not Started',_sharedFromUserId:42,assignees:[44]},s('t1','Draft the brief'),s('t2','Book the venue',{status:'Done'}),
+      s('t3','A subtask',{parentTaskId:'t1',projectId:null}),s('t4','Linked one',{projectId:null,linkedProjectIds:['P1']}),s('t5','Other project',{projectId:'P2',_viaProject:'P2'})];
+    window.__sharedNotes=[{id:'n1',title:'Kickoff notes',body:'x',linkedProjectIds:['P1'],_sharedFromUserId:42,_viaProject:'P1',_canEditBody:false,_readOnly:true}];
+    projView='list';nav('projects');return Promise.all([_loadSharedProjects(),_loadSharedTasks(),_loadSharedNotes()]);})()`); await wait(700);
+  const modalText = () => br.evaluate(`document.getElementById('modal-content').innerText.replace(/\\s+/g,' ')`);
+  t('a portfolio’s project says where it came from', /Rollout.*through a shared portfolio/.test(await br.evaluate(`document.getElementById('proj-main').innerText.replace(/\\s+/g,' ')`)));
+  await br.evaluate(`_openSharedProjectView(D._sharedProjects.findIndex(p=>p.id==='P1'))`); await wait(400);
+  let m = await modalText();
+  t('the shared project lists its tasks and notes', /Tasks 2 open of 3/i.test(m) && /Draft the brief/.test(m) && /Book the venue/.test(m) && /Linked one/.test(m) && /Notes 1/i.test(m) && /Kickoff notes/.test(m) && /👁 view/.test(m), m);
+  t('but not subtasks, other projects, or what is assigned to me directly', !/A subtask|Other project|Mine directly/.test(m), m);
+  if (shots) { await br.evaluate(`closeDigest();document.querySelectorAll('.toast,#lu-toasts').forEach(e=>e.remove())`); await wait(500); writeFileSync(join(shots, 'shared-project.png'), Buffer.from((await br.send('Page.captureScreenshot', { format: 'png' })).data, 'base64')); }
+  await br.evaluate(`[...document.querySelectorAll('#modal-content .lu-spc-row')].find(b=>b.innerText.includes('Draft the brief')).click()`); await wait(400);
+  t('a task in it opens, naming the project', await br.evaluate(`document.getElementById('st-title').value`) === 'Draft the brief' && /📁 Launch plan/.test(await modalText()), await modalText());
+  await br.evaluate(`_openSharedProjectView(D._sharedProjects.findIndex(p=>p.id==='P1'))`); await wait(300);
+  await br.evaluate(`[...document.querySelectorAll('#modal-content .lu-spc-row')].find(b=>b.innerText.includes('Kickoff notes')).click()`); await wait(400);
+  m = await modalText();
+  t('a note in it opens, saying it is shared through the project', /Kickoff notes/.test(await br.evaluate(`document.getElementById('snt-title').value`)) && /through the project 📁 Launch plan/.test(m) && !/Primary Responsible/.test(m), m);
+  await br.evaluate(`_saveSharedNote(D._sharedNotes.findIndex(n=>n.id==='n1'))`); await wait(400);
+  const np = await br.evaluate(`(window.__calls.filter(c=>c[0]==='appData.updateSharedNote').pop()||[])[1]||null`);
+  t('and saving it does not try to change who it is assigned to', np && np.noteId === 'n1' && !('assignees' in np.patch), np);
+  await br.evaluate(`document.getElementById('modal-capture').classList.remove('show');nav('tasks')`); await wait(700);
+  const sec = await br.evaluate(`(document.getElementById('shared-tasks-section')||{}).innerText||''`);
+  t('the task list groups a shared project’s open tasks under its name', /Mine directly[\s\S]*📁 Launch plan · shared project · 2[\s\S]*Draft the brief/.test(sec) && /📁 Rollout · shared project · 1/.test(sec), sec);
+  await br.evaluate(`D._sharedTasks=[];D._sharedNotes=[];D._sharedProjects=[];window.__shared=window.__sharedNotes=window.__sharedProj=null`);
 
   // -338: the emailed reset link (/?reset_token=…) left the teammate on "Restoring session…" for good:
   // the new-password box sits inside a wrapper that starts hidden, and nothing unhid it.

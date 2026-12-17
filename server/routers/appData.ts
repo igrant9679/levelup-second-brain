@@ -200,6 +200,81 @@ export function _idAssigned(p: any, userId: number): boolean {
   if (Array.isArray(p.assignees) && p.assignees.some((x: any) => Number(x) === userId)) return true;
   return p.primaryAssigneeId != null && Number(p.primaryAssigneeId) === userId;
 }
+/**
+ * -339: sharing a project shares what is in it. The projects shared with `user`, per owner:
+ * projects that name them by id, and every project of a portfolio (program) that names them
+ * by id. Other members' items only (my own come through my own data). The workspace owner
+ * sees everything anyway and never needs this.
+ */
+export async function _sharedProjectIds(db: any, user: { id: number }): Promise<Map<number, Set<string>>> {
+  const out = new Map<number, Set<string>>();
+  const add = (uid: number, pid: any) => {
+    if (pid == null || pid === '') return;
+    let s = out.get(uid);
+    if (!s) out.set(uid, (s = new Set()));
+    s.add(String(pid));
+  };
+  const scope = await _scope(user);
+  for (const col of ['projects', 'programs']) {
+    for (const r of await _allParsedBlobs(db, col, [], scope)) {
+      if (r.userId === user.id || !Array.isArray(r.value)) continue;
+      for (const p of r.value) {
+        if (!p || !_idAssigned(p, user.id)) continue;
+        if (col === 'projects') add(r.userId, p.id);
+        else if (Array.isArray(p.projectIds)) p.projectIds.forEach((pid: any) => add(r.userId, pid));
+      }
+    }
+  }
+  return out;
+}
+/** -339: the shared project (id) an owner's task or note belongs to, or null. */
+export function _sharedProjectOf(shared: Map<number, Set<string>>, ownerId: number, item: any): string | null {
+  const s = shared.get(Number(ownerId));
+  if (!s || !item) return null;
+  const ids = [item.projectId, ...(Array.isArray(item.linkedProjectIds) ? item.linkedProjectIds : [])];
+  for (const id of ids) if (id != null && id !== '' && s.has(String(id))) return String(id);
+  return null;
+}
+/**
+ * -339: the task or note rows of others that `user` gets through a shared project, with the
+ * project each one came through. Subtasks go with their parent task.
+ */
+export function _rowsViaSharedProjects(rows: any[], shared: Map<number, Set<string>>): Map<any, string> {
+  const via = new Map<any, string>();
+  if (!shared.size) return via;
+  const byKey = new Map<string, string>();
+  for (const r of rows) {
+    let t: any = null;
+    try { t = JSON.parse(r.raw || '{}'); } catch { continue; }
+    const p = _sharedProjectOf(shared, r.userId, t);
+    if (p) { via.set(r, p); if (r.taskId != null) byKey.set(r.userId + ':' + r.taskId, p); }
+  }
+  // Subtasks (any depth) of a task that came through a project.
+  for (let changed = true, round = 0; changed && round < 8; round++) {
+    changed = false;
+    for (const r of rows) {
+      if (via.has(r) || r.parentTaskId == null) continue;
+      const p = byKey.get(r.userId + ':' + r.parentTaskId);
+      if (p) { via.set(r, p); if (r.taskId != null) byKey.set(r.userId + ':' + r.taskId, p); changed = true; }
+    }
+  }
+  return via;
+}
+/** -339: is this task/note row in a project shared with `user`? (for the shared writes) */
+async function _rowInSharedProject(db: any, user: { id: number }, row: any, table: any): Promise<boolean> {
+  const shared = await _sharedProjectIds(db, user);
+  if (!shared.has(Number(row.userId))) return false;
+  if (_rowsViaSharedProjects([row], shared).has(row)) return true;
+  // a subtask: walk up to its top task (same owner)
+  let cur = row;
+  for (let i = 0; i < 8 && cur && cur.parentTaskId != null; i++) {
+    const [parent] = await db.select().from(table).where(and(eq(table.userId, row.userId), eq(table.taskId, cur.parentTaskId))).limit(1);
+    if (!parent) return false;
+    if (_rowsViaSharedProjects([parent], shared).has(parent)) return true;
+    cur = parent;
+  }
+  return false;
+}
 /** Does the item carry any id-based assignment at all? */
 function _hasIdAssignment(p: any): boolean {
   return !!p && (Array.isArray(p.assignees) || p.primaryAssigneeId != null);
@@ -1179,9 +1254,10 @@ export const appDataRouter = router({
       // never matched against my (editable) display name or email here.
       const isMineAssigned = (r: any): boolean => _taskAssignedTo(r, ctx.user.id);
       // Tasks owned by OTHERS: assigned to me (any assignee), or all if OWNER.
-      const sharedRows = owner
-        ? await db.select().from(tasksTable).where(await _othersCond(tasksTable, ctx.user))
-        : (await db.select().from(tasksTable).where(await _othersCond(tasksTable, ctx.user))).filter(isMineAssigned);
+      // -339: plus every task (and subtask) of a project shared with me, directly or through a portfolio.
+      const othersRows = await db.select().from(tasksTable).where(await _othersCond(tasksTable, ctx.user));
+      const via = owner ? new Map<any, string>() : _rowsViaSharedProjects(othersRows, await _sharedProjectIds(db, ctx.user));
+      const sharedRows = owner ? othersRows : othersRows.filter((r: any) => isMineAssigned(r) || via.has(r));
       // MY OWN tasks delegated to someone else (assignee set and != me; SQL
       // `!=` already excludes the null/unassigned rows).
       const delegatedRows = await db.select().from(tasksTable).where(and(eq(tasksTable.userId, ctx.user.id), ne(tasksTable.assigneeId, ctx.user.id)));
@@ -1201,6 +1277,7 @@ export const appDataRouter = router({
         if (isExternalOrigin(t)) return null;
         t._sharedFromUserId = r.userId;
         t._readOnly = true;
+        if (!delegated && via.has(r) && !isMineAssigned(r)) t._viaProject = via.get(r);
         if (delegated) { t._delegated = true; t._assigneeName = r.assignedTo || ''; }
         return t;
       };
@@ -1236,6 +1313,8 @@ export const appDataRouter = router({
       const meId = ctx.user.id;
       const assignedToMe = (p: any) => _idAssigned(p, meId); // F12: numeric ids only
       const assignedToOthers = (p: any) => Array.isArray(p.assignees) && p.assignees.map((x: any) => Number(x)).some((n: number) => n && n !== meId);
+      // -339: the projects of a portfolio shared with me come too.
+      const viaShare = owner ? new Map<number, Set<string>>() : await _sharedProjectIds(db, ctx.user);
       for (const r of rows) {
         const arr: any = r.value;
         if (!Array.isArray(arr)) continue;
@@ -1256,6 +1335,8 @@ export const appDataRouter = router({
             if (!p) continue;
             if (owner || assignedToMe(p)) {
               out.push({ ...p, _sharedFromUserId: r.userId, _readOnly: true });
+            } else if (viaShare.get(r.userId)?.has(String(p.id))) {
+              out.push({ ...p, _sharedFromUserId: r.userId, _readOnly: true, _viaPortfolio: true });
             }
           }
         }
@@ -1993,9 +2074,10 @@ export const appDataRouter = router({
         return _taskAssignedTo(r, ctx.user.id);
       };
       const owner = await isOwnerCtxUser(ctx.user as any);
-      const sharedRows = owner
-        ? await db.select().from(notesTable).where(await _othersCond(notesTable, ctx.user))
-        : (await db.select().from(notesTable).where(await _othersCond(notesTable, ctx.user))).filter(isMineAssigned);
+      // -339: plus the notes linked to a project shared with me.
+      const othersRows = await db.select().from(notesTable).where(await _othersCond(notesTable, ctx.user));
+      const via = owner ? new Map<any, string>() : _rowsViaSharedProjects(othersRows, await _sharedProjectIds(db, ctx.user));
+      const sharedRows = owner ? othersRows : othersRows.filter((r: any) => isMineAssigned(r) || via.has(r));
       const delegatedRows = await db.select().from(notesTable).where(and(eq(notesTable.userId, ctx.user.id), ne(notesTable.assigneeId, ctx.user.id)));
       const mapRow = (r: any, delegated: boolean) => {
         let t: any = null;
@@ -2007,6 +2089,7 @@ export const appDataRouter = router({
         // shareMode 'edit' lets them edit the body. Admins and the note's
         // owner (delegated rows) always can.
         t._canEditBody = admin || delegated || effShareMode(t, 'view') === 'edit';
+        if (!delegated && via.has(r) && !isMineAssigned(r)) t._viaProject = via.get(r);
         if (delegated) { t._delegated = true; t._assigneeName = t.assignedTo || ''; }
         return t;
       };
@@ -2056,7 +2139,8 @@ export const appDataRouter = router({
           // F12: numeric ids only (raw ids; the column only for a legacy note
           // with no id list). Same rule the reader uses.
           const isAssignee = _taskAssignedTo(row, ctx.user.id);
-          const allowed = admin || isItemOwner || isAssignee || rawNote.shareAll === true;
+          const allowed = admin || isItemOwner || isAssignee || rawNote.shareAll === true
+            || (await _rowInSharedProject(db, ctx.user, row, notesTable)); // -339: a note of a project shared with me (body edits still need shareMode 'edit')
           if (!allowed) return { ok: false as const, error: 'not authorized' };
           const p = input.patch;
           // Body edits need 'edit' permission (notes default to view-only).
@@ -2142,7 +2226,8 @@ export const appDataRouter = router({
             .limit(1));
           if (!row) return { ok: false as const, error: 'task not found' };
           const { canOverride } = await import("../_core/access");
-          const allowed = (await canOverride(ctx.user as any, row.userId)) || row.userId === ctx.user.id || _taskAssignedTo(row, ctx.user.id); // F12: numeric ids only
+          const allowed = (await canOverride(ctx.user as any, row.userId)) || row.userId === ctx.user.id || _taskAssignedTo(row, ctx.user.id) // F12: numeric ids only
+            || (await _rowInSharedProject(db, ctx.user, row, tasksTable)); // -339: a task of a project shared with me
           if (!allowed) return { ok: false as const, error: 'not authorized' };
 
           const isDone = /done|complete|completed|closed/i.test(input.status);
@@ -2208,7 +2293,8 @@ export const appDataRouter = router({
           // id list — never a name/email match.
           const override = await canOverride(ctx.user as any, row.userId);
           const isItemOwner = row.userId === ctx.user.id;
-          const allowed = override || isItemOwner || _taskAssignedTo(row, ctx.user.id);
+          const allowed = override || isItemOwner || _taskAssignedTo(row, ctx.user.id)
+            || (await _rowInSharedProject(db, ctx.user, row, tasksTable)); // -339: a task of a project shared with me
           if (!allowed) return { ok: false as const, error: 'not authorized' };
           const p = input.patch;
           const isDone = p.status != null && /done|complete|completed|closed/i.test(p.status);
@@ -2295,6 +2381,9 @@ export const appDataRouter = router({
         const { canOverride } = await import("../_core/access");
         // Audit F61: read-modify-write under a row lock (SELECT … FOR UPDATE in
         // a transaction) — a concurrent edit can't be lost between read and write.
+        // -339: a project of a portfolio shared with me (read before the lock is taken).
+        const viaPortfolio = input.ownerUserId !== ctx.user.id
+          && !!(await _sharedProjectIds(db, ctx.user)).get(input.ownerUserId)?.has(input.projectId);
         return await _lockedBlob(db, input.ownerUserId, 'projects', async (stored) => {
           if (!stored) return { result: { ok: false as const, error: 'project not found' } };
           let arr: any;
@@ -2306,7 +2395,7 @@ export const appDataRouter = router({
           // id (assignees / primaryAssigneeId). F12: the `assignee`/`assignedTo`
           // name or email string never authorizes — both are editable.
           const allowed = (await canOverride(ctx.user as any, input.ownerUserId)) || input.ownerUserId === ctx.user.id
-            || _idAssigned(proj, ctx.user.id);
+            || _idAssigned(proj, ctx.user.id) || viaPortfolio;
           if (!allowed) return { result: { ok: false as const, error: 'not authorized' } };
           const q = input.patch;
           if (q.name != null) proj.name = q.name;

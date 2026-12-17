@@ -3050,6 +3050,45 @@ function _userNameById(uid){
   const u=(_workspaceMembers||[]).find(x=>Number(x.id)===Number(uid));
   return (u&&(u.name||u.email))||'a teammate';
 }
+// -339: sharing a project shares its tasks (with subtasks) and the notes linked to it; sharing a
+// portfolio shares its projects. The server marks such an item _viaProject (the project's id).
+function _sharedProjName(ownerId,pid){
+  const p=(D._sharedProjects||[]).find(x=>String(x.id)===String(pid)&&Number(x._sharedFromUserId)===Number(ownerId));
+  return p?(p.name||'Untitled project'):'a shared project';
+}
+function _sharedProjTag(x){
+  return x&&x._viaProject?' · 📁 '+esc(_sharedProjName(x._sharedFromUserId,x._viaProject)):'';
+}
+// The tasks and notes of a teammate's project, from what has been shared with me.
+function _sharedProjItems(p){
+  const own=Number(p._sharedFromUserId),pid=String(p.id);
+  const inP=x=>x&&!x._delegated&&Number(x._sharedFromUserId)===own&&(String(x.projectId)===pid||(Array.isArray(x.linkedProjectIds)&&x.linkedProjectIds.map(String).includes(pid)));
+  return {tasks:(D._sharedTasks||[]).filter(t=>inP(t)&&!_isSubtaskRow(t)),notes:(D._sharedNotes||[]).filter(inP)};
+}
+function _sharedProjContents(p){
+  if(!p||p._delegated)return '';
+  const {tasks,notes}=_sharedProjItems(p);
+  const row=(fn,idx,title,meta)=>`<button type="button" class="lu-spc-row"${_act(fn,[Number(idx)||0])}><span class="lu-spc-t">${esc(title||'Untitled')}</span><span class="lu-spc-m">${meta}</span></button>`;
+  const open=tasks.filter(t=>!/done|complete/i.test(String(t.status||''))).length;
+  return `<div class="lu-spc">
+    <div class="lu-spc-h">Tasks <span>${tasks.length?(open+' open of '+tasks.length):'none yet'}</span></div>
+    ${tasks.map(t=>row('_openSharedTaskView',t._idx,t.title,esc([t.status,t.due?'due '+t.due:''].filter(Boolean).join(' · ')))).join('')}
+    <div class="lu-spc-h">Notes <span>${notes.length||'none yet'}</span></div>
+    ${notes.map(n=>row('_openSharedNoteView',n._idx,n.title,n._canEditBody?'✏ can edit':'👁 view')).join('')}
+  </div>`;
+}
+(function(){
+  if(typeof document==='undefined'||document.getElementById('lu-spc'))return;
+  const st=document.createElement('style');st.id='lu-spc';
+  st.textContent='.lu-spc{margin-top:12px;border-top:1px solid var(--bd1);padding-top:8px;max-height:34vh;overflow:auto}'
+    +'.lu-spc-h{font-size:11px;font-weight:700;color:var(--t2);text-transform:uppercase;letter-spacing:.4px;margin:8px 0 4px}'
+    +'.lu-spc-h span{font-weight:400;text-transform:none;letter-spacing:0;color:var(--t3);margin-left:4px}'
+    +'.lu-spc-row{display:flex;align-items:center;gap:8px;width:100%;text-align:left;background:var(--s2);border:1px solid var(--bd1);border-radius:8px;padding:7px 10px;margin-bottom:4px;cursor:pointer;color:var(--t1);font:inherit;white-space:normal}'
+    +'.lu-spc-row:hover{border-color:var(--purp)}'
+    +'.lu-spc-t{flex:1;min-width:0;font-size:13px;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}'
+    +'.lu-spc-m{font-size:11px;color:var(--t3);flex-shrink:0}';
+  (document.head||document.documentElement).appendChild(st);
+})();
 // Read-only detail view for a shared task (it lives in another member's blob,
 // so it can be viewed but not edited from here).
 async function _openSharedTaskView(idx){
@@ -3068,7 +3107,7 @@ async function _openSharedTaskView(idx){
   modal.innerHTML=`<div style="padding:16px;max-width:520px">
     <div style="display:flex;align-items:center;gap:8px;margin-bottom:10px">
       <span style="font-size:9px;font-weight:700;letter-spacing:.04em;color:var(--purp);background:color-mix(in srgb,var(--purp) 14%,transparent);padding:2px 6px;border-radius:6px">${t._delegated?'DELEGATED':'SHARED'} · EDITABLE</span>
-      <span style="font-size:11px;color:var(--t3)">${t._delegated?('assigned to '+esc(t._assigneeName||'someone')):('owned by '+esc(from))}</span>
+      <span style="font-size:11px;color:var(--t3)">${t._delegated?('assigned to '+esc(t._assigneeName||'someone')):('owned by '+esc(from))}${_sharedProjTag(t)}</span>
     </div>
     <div class="field"><label>Title</label><input class="inp" id="st-title" value="${esc(t.title||'')}"></div>
     <div class="field-row">
@@ -3201,8 +3240,18 @@ function _renderSharedTasksSection(){
       <span style="flex:1"></span>
       <span style="font-size:11px;color:var(--t3)">click to edit · assigned to/by you</span>
     </div>
-    ${open?(items.length?items.map(_sharedTaskCard).join(''):'<div style="font-size:11px;color:var(--t3);padding:4px 0">Nothing matches the current filter.</div>'):''}
+    ${open?(items.length?_sharedTaskCards(items):'<div style="font-size:11px;color:var(--t3);padding:4px 0">Nothing matches the current filter.</div>'):''}
   </div>`;
+}
+// -339: the tasks shared with me directly first, then those of each shared project under its name.
+function _sharedTaskCards(items){
+  const direct=items.filter(t=>!t._viaProject),byProj=new Map();
+  items.filter(t=>t._viaProject).forEach(t=>{const k=t._sharedFromUserId+':'+t._viaProject;if(!byProj.has(k))byProj.set(k,[]);byProj.get(k).push(t);});
+  let html=direct.map(_sharedTaskCard).join('');
+  byProj.forEach(list=>{
+    html+=`<div style="font-size:11px;font-weight:600;color:var(--t2);margin:10px 0 6px">📁 ${esc(_sharedProjName(list[0]._sharedFromUserId,list[0]._viaProject))} <span style="font-weight:400;color:var(--t3)">· shared project · ${list.length}</span></div>`+list.map(_sharedTaskCard).join('');
+  });
+  return html;
 }
 function _toggleSharedSection(){
   D.prefs=D.prefs||{};
@@ -3257,7 +3306,7 @@ async function _openSharedProjectView(idx){
   modal.innerHTML=`<div style="padding:16px;max-width:520px">
     <div style="display:flex;align-items:center;gap:8px;margin-bottom:10px">
       <span style="font-size:9px;font-weight:700;letter-spacing:.04em;color:var(--purp);background:color-mix(in srgb,var(--purp) 14%,transparent);padding:2px 6px;border-radius:6px">${p._delegated?'DELEGATED':'SHARED'} · EDITABLE</span>
-      <span style="font-size:11px;color:var(--t3)">${p._delegated?('assigned to '+esc(p._assigneeName||'someone')):('owned by '+esc(from))}</span>
+      <span style="font-size:11px;color:var(--t3)">${p._delegated?('assigned to '+esc(p._assigneeName||'someone')):('owned by '+esc(from))}${p._viaPortfolio?' · through a shared portfolio':''}</span>
     </div>
     <div class="field"><label>Name</label><input class="inp" id="sp-name" value="${esc(p.name||'')}"></div>
     <div class="field-row">
@@ -3266,6 +3315,7 @@ async function _openSharedProjectView(idx){
     </div>
     <div class="field"><label>Assignees <span style="font-size:11px;color:var(--t3);font-weight:400">★ = Primary Responsible</span></label>${buildMultiAssignee('sp-ma',p)}</div>
     <div class="field"><label>Description</label><textarea class="inp" id="sp-desc" style="min-height:90px">${esc(desc)}</textarea></div>
+    ${_sharedProjContents(p)}
     <div class="dr-actions" style="margin-top:14px;flex-wrap:wrap">
       <button class="btn btn-p" onclick="_saveSharedProject(${Number(idx)||0})">Save</button>
       ${adminSh&&!p._delegated?`<button class="btn btn-s" style="border-color:var(--ac);color:var(--ach)" onclick="_takeOwnership(${Number(idx)||0},'projects')" title="Move this project into your workspace; the current owner stays an assignee">⬇ Take ownership</button>`:''}
@@ -3468,7 +3518,7 @@ function _sharedNoteCard(p){
       <span style="font-size:9px;font-weight:700;color:var(--purp);background:color-mix(in srgb,var(--purp) 14%,transparent);padding:2px 6px;border-radius:6px;flex-shrink:0">${badge}</span>
       <span style="font-size:13px;font-weight:600;color:var(--t1);flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(p.title||'Untitled')}</span>
     </div>
-    <div style="font-size:11px;color:var(--t3);margin-top:2px">${sub} · ${p._canEditBody?'✏ can edit':'👁 view'}${p.shareAll?' · 🌐 everyone':''}</div>
+    <div style="font-size:11px;color:var(--t3);margin-top:2px">${sub}${_sharedProjTag(p)} · ${p._canEditBody?'✏ can edit':'👁 view'}${p.shareAll?' · 🌐 everyone':''}</div>
   </div>`;
 }
 async function _openSharedNoteView(idx){
@@ -3493,7 +3543,7 @@ async function _openSharedNoteView(idx){
     </div>
     <div class="field"><label>Title</label><input class="inp" id="snt-title" value="${esc(p.title||'')}" ${canEdit?'':'readonly'}></div>
     ${(bodyHtml||canEdit)?`<div class="note-doc" style="max-width:none;margin:0 0 10px;padding:0"><div class="note-body" id="snt-body" ${canEdit?'contenteditable="true" data-editable="1" spellcheck="true"':''} style="max-height:44vh;min-height:${canEdit?'90px':'0'};overflow-y:auto;-webkit-overflow-scrolling:touch;border:1px solid ${canEdit?'var(--bd2)':'var(--bd1)'};border-radius:8px;padding:12px 14px;background:var(--s1);outline:none">${bodyHtml}</div></div>`:''}
-    <div class="field"><label>Assignees <span style="font-size:11px;color:var(--t3);font-weight:400">★ = Primary Responsible</span></label>${buildMultiAssignee('snt-ma',p)}</div>
+    ${p._viaProject?`<div style="font-size:12px;color:var(--t2);margin:4px 0 6px">Shared with you through the project 📁 ${esc(_sharedProjName(p._sharedFromUserId,p._viaProject))}</div>`:`<div class="field"><label>Assignees <span style="font-size:11px;color:var(--t3);font-weight:400">★ = Primary Responsible</span></label>${buildMultiAssignee('snt-ma',p)}</div>`}
     <div class="dr-actions" style="margin-top:14px;flex-wrap:wrap">
       <button class="btn btn-p" onclick="_saveSharedNote(${Number(idx)||0})">Save</button>
       ${adminSh&&!p._delegated?`<button class="btn btn-s" style="border-color:var(--ac);color:var(--ach)" onclick="_takeOwnership(${Number(idx)||0},'notes')" title="Move this note into your workspace; the current owner stays an assignee">⬇ Take ownership</button>`:''}
@@ -3511,7 +3561,7 @@ async function _saveSharedNote(idx){
   const patch={ title:(g('snt-title')?.value||'').trim() };
   const bodyEl=g('snt-body');
   if(bodyEl&&bodyEl.dataset.editable==='1'){patch.bodyHtml=luSanitizeHtml(bodyEl.innerHTML);patch.body=luRTE_htmlToMd(patch.bodyHtml);}
-  if(typeof _maGet==='function'){ const ma=_maGet('snt-ma'); patch.assignees=ma.assignees; patch.assigneeNames=ma.assigneeNames; patch.primaryAssigneeId=ma.primaryAssigneeId; }
+  if(!p._viaProject&&typeof _maGet==='function'){ const ma=_maGet('snt-ma'); patch.assignees=ma.assignees; patch.assigneeNames=ma.assigneeNames; patch.primaryAssigneeId=ma.primaryAssigneeId; }
   try{
     const res=await _trpc('appData.updateSharedNote',{ownerUserId,noteId,patch},'mutation');
     if(res&&res.ok){
@@ -3537,7 +3587,7 @@ function _sharedProjectCard(p){
       <span style="font-size:13px;font-weight:600;color:var(--t1);flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(p.name||'Untitled')}</span>
       <span style="font-size:11px;color:var(--t3);flex-shrink:0">${p.pct!=null?esc(String(p.pct))+'%':''}</span>
     </div>
-    <div style="font-size:11px;color:var(--t3);margin-top:2px">${p.status?esc(p.status):''}${p.due?' · due '+esc(p.due):''} · ${sub}</div>
+    <div style="font-size:11px;color:var(--t3);margin-top:2px">${p.status?esc(p.status):''}${p.due?' · due '+esc(p.due):''} · ${sub}${p._viaPortfolio?' · through a shared portfolio':''}</div>
   </div>`;
 }
 // Read-only card for a task shared with me (assigned to me / admin view).
@@ -3547,7 +3597,7 @@ function _sharedTaskCard(t){
   const delegated=!!t._delegated;
   const who=delegated?(t._assigneeName||'someone'):_userNameById(t._sharedFromUserId);
   const badge=delegated?'DELEGATED':'SHARED';
-  const sub=delegated?('assigned to '+esc(who)):('from '+esc(who));
+  const sub=(delegated?('assigned to '+esc(who)):('from '+esc(who)))+_sharedProjTag(t);
   const tip=delegated?('Task you delegated — assigned to '+esc(who)+' (click to edit)'):('Shared task — owned by '+esc(who)+' (click to edit)');
   return `<div onclick="_openSharedTaskView(${Number(t._idx)||0})" style="background:var(--s2);border:1px solid var(--bd1);border-left:3px solid var(--purp);border-radius:10px;padding:10px 12px;margin-bottom:6px;opacity:.95;cursor:pointer" title="${tip}">
     <div style="display:flex;align-items:center;gap:8px">

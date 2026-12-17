@@ -15,8 +15,8 @@ and update "Current state" below — keep this file short.
 
 ## Current state (2026-12-12)
 
-- **Latest build:** `2026-12-17-338` (a password-reset link opens the new-password form; no migration).
-  **Next build -339. Next migration 0072.** Check what is live with
+- **Latest build:** `2026-12-17-339` (sharing a project or portfolio shares its tasks and notes; no migration).
+  **Next build -340. Next migration 0072.** Check what is live with
   `curl -s https://levelupnow.tools/ | grep -o "APP_BUILD='[^']*'"`.
 - Recent: -310..-312 Home "Today across tools" card + AI Daily Focus follow the
   day (CF column = only the owner's own Atlas activities); -313 shared projects
@@ -164,7 +164,8 @@ mail / calendar tools (-328) against real Gmail and Microsoft 365 accounts.
   on a per-user table (or mark it `// tenancy: <reason>`); `pnpm test:tenancy`
   runs every procedure as a second workspace on a real MySQL.
 - **Sharing is by account id only** (`assignees` / `primaryAssigneeId`;
-  `_idAssigned`). Names and emails never grant access. A legacy task/note with
+  `_idAssigned`). A project shared by id shares its tasks (with subtasks) and linked notes, and a
+  shared program shares its projects (`_sharedProjectIds`, -339). Names and emails never grant access. A legacy task/note with
   no id list is matched by the `assigneeId` column stamped on the owner's save.
   New shared readers gate full visibility on `isOwnerCtxUser`, never on admin;
   writes use `canOverride(actor, ownerId)`.

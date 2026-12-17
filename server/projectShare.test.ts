@@ -1,0 +1,206 @@
+/**
+ * -339: sharing a project shares what is in it — its tasks (with their subtasks) and the
+ * notes linked to it. Sharing a portfolio (program) shares its projects, and so theirs.
+ *
+ * Cast: user 1 = workspace OWNER; user 2 = Ann, a member who owns everything below;
+ * user 3 = Bea, named on Ann's project P1; user 4 = Quinn, named on Ann's portfolio G1
+ * (which holds project P2). Project P3 is shared with nobody.
+ */
+import { describe, it, expect, vi, beforeEach } from "vitest";
+import { tasksTable, notesTable, userAppData, users } from "../drizzle/schema";
+
+// ── in-memory DB that understands eq / ne / and ─────────────────────────────
+type Row = Record<string, any>;
+const store = new Map<any, Row[]>();
+function rows(t: any) { if (!store.has(t)) store.set(t, []); return store.get(t)!; }
+type Cmp = { col: string; op: "eq" | "ne"; value: any };
+/** Flatten a drizzle eq()/ne()/and() SQL tree into column comparisons. */
+function comparisons(cond: any): Cmp[] {
+  const out: Cmp[] = [];
+  let col: string | null = null, op: "eq" | "ne" = "eq";
+  const walk = (n: any) => {
+    if (!n || typeof n !== "object") return;
+    if (Array.isArray(n)) { n.forEach(walk); return; }
+    if (n.name && n.table && n.columnType) { col = n.name; op = "eq"; return; }
+    if (Array.isArray(n.value) && n.value.every((x: any) => typeof x === "string")) {
+      const s = n.value.join("");
+      if (s.includes("<>")) op = "ne"; else if (s.includes("=")) op = "eq";
+      return;
+    }
+    if ("value" in n && "encoder" in n) { if (col) { out.push({ col, op, value: n.value }); col = null; } return; }
+    if (n.queryChunks) walk(n.queryChunks);
+  };
+  walk(cond);
+  return out;
+}
+const matches = (r: Row, cs: Cmp[]) => cs.every((c) => c.op === "eq" ? String(r[c.col]) === String(c.value) : (r[c.col] != null && String(r[c.col]) !== String(c.value)));
+function selectQ(cols: any) {
+  let t: any, cond: any = null, lim = Infinity;
+  const q: any = {
+    from(x: any) { t = x; return q; },
+    where(c: any) { cond = c; return q; },
+    orderBy() { return q; },
+    limit(n: number) { lim = n; return q; },
+    then(res: any, rej: any) {
+      const cs = cond ? comparisons(cond) : [];
+      let out = rows(t).filter((r) => matches(r, cs)).sort((a, b) => a.id - b.id).slice(0, lim);
+      if (cols) out = out.map((r) => { const o: Row = {}; for (const [k, c] of Object.entries<any>(cols)) o[k] = r[c.name]; return o; });
+      return Promise.resolve(out).then(res, rej);
+    },
+  };
+  return q;
+}
+const fakeDb: any = {
+  select: (cols?: any) => selectQ(cols),
+  update: (t: any) => ({ set: (s: any) => ({ where: (c: any) => Promise.resolve().then(() => { const cs = comparisons(c); rows(t).filter((r) => matches(r, cs)).forEach((r) => Object.assign(r, s)); return [{ affectedRows: 1 }]; }) }) }),
+  insert: (t: any) => ({
+    values: (v: any) => {
+      const list = Array.isArray(v) ? v : [v];
+      const add = () => { for (const r of list) rows(t).push({ id: rows(t).length + 100, ...r }); };
+      // userAppData upsert: never adds a row here (the test seeds them)
+      return { then: (a: any, b: any) => Promise.resolve().then(add).then(a, b), onDuplicateKeyUpdate: () => Promise.resolve() };
+    },
+  }),
+  delete: () => ({ where: () => Promise.resolve() }),
+  transaction: async (fn: any) => fn(fakeDb),
+};
+
+const ACCOUNTS: Row[] = [
+  { id: 1, openId: "owner-oid", role: "admin", name: "Owner", email: "owner@team.test" },
+  { id: 2, openId: "email:ann@team.test", role: "user", name: "Ann", email: "ann@team.test" },
+  { id: 3, openId: "email:quinn@team.test", role: "user", name: "Pat Lee", email: "quinn@team.test" },
+  { id: 4, openId: "email:q4@team.test", role: "user", name: "Quinn", email: "q4@team.test" },
+];
+vi.mock("./db", () => ({
+  getDb: vi.fn(async () => fakeDb),
+  getUserById: vi.fn(async (id: number) => ACCOUNTS.find((u) => u.id === id) ?? null),
+  adminListAllUsers: vi.fn(async () => ACCOUNTS.map((u) => ({ id: u.id, name: u.name, email: u.email, role: u.role, hasSmtp: false, lastSignedIn: null }))),
+  getUserByEmail: vi.fn(async (e: string) => ACCOUNTS.find((u) => u.email === e) ?? undefined),
+  updateUserName: vi.fn(async () => {}),
+  updateUserEmail: vi.fn(async () => {}),
+}));
+// updateEmail re-issues the session cookie; no JWT secret in tests.
+vi.mock("./_core/sdk", () => ({ sdk: { createSessionToken: vi.fn(async () => "tok"), authenticateRequest: vi.fn() } }));
+vi.mock("./routers/appData", async (orig) => ({ ...(await orig<any>()), isOwnerCtxUser: vi.fn(async (u: any) => u?.id === 1) }));
+
+
+import { appDataRouter, _invalidateUserIdMap, _rowsViaSharedProjects } from "./routers/appData";
+
+const as = (router: any, user: any) => router.createCaller({ user, req: { headers: {} }, res: { cookie: vi.fn(), clearCookie: vi.fn() } } as any);
+const OWNER = ACCOUNTS[0], BEA = ACCOUNTS[2], QUINN = ACCOUNTS[3];
+
+const PROJECTS = [
+  { id: "P1", name: "Launch", assignees: [3], assigneeNames: ["Bea"], primaryAssigneeId: 3 },
+  { id: "P2", name: "Rollout" },
+  { id: "P3", name: "Private" },
+];
+const PROGRAMS = [{ id: "G1", name: "Portfolio", projectIds: ["P2"], assignees: [4], assigneeNames: ["Quinn"] }];
+function seed(projects: any[] = PROJECTS, programs: any[] = PROGRAMS) {
+  store.clear();
+  rows(users).push(...ACCOUNTS.map((u) => ({ ...u })));
+  let tid = 0, nid = 0;
+  const t = (id: string, json: any, parentTaskId: string | null = null) => ({ id: ++tid, userId: 2, taskId: id, title: id, assignedTo: null, assigneeId: null, parentTaskId, projectId: json.projectId ?? null, raw: JSON.stringify({ id, title: id, status: "Not Started", ...json }) });
+  rows(tasksTable).push(
+    t("tA", { projectId: "P1" }),
+    t("tA-sub", {}, "tA"),
+    t("tA-sub-sub", {}, "tA-sub"),
+    t("tB", { linkedProjectIds: ["P1"] }),
+    t("tC", { projectId: "P2" }),
+    t("tD", { projectId: "P3" }),
+    t("tE", {}),
+  );
+  const n = (id: string, json: any) => ({ id: ++nid, userId: 2, noteId: id, title: id, assigneeId: null, raw: JSON.stringify({ id, title: id, body: "x", ...json }) });
+  rows(notesTable).push(
+    n("nA", { linkedProjectIds: ["P1"] }),
+    n("nA-edit", { linkedProjectIds: ["P1"], shareMode: "edit" }),
+    n("nC", { linkedProjectIds: ["P2"] }),
+    n("nD", { linkedProjectIds: ["P3"] }),
+  );
+  rows(userAppData).push(
+    { id: 1, userId: 2, projects: JSON.stringify(projects), programs: JSON.stringify(programs), prefs: "{}" },
+    { id: 2, userId: 3, projects: "[]", programs: "[]", prefs: "{}" },
+    { id: 3, userId: 4, projects: "[]", programs: "[]", prefs: "{}" },
+  );
+}
+beforeEach(() => { seed(); _invalidateUserIdMap(); });
+const ids = (list: any[]) => list.map((x) => String(x.id)).sort();
+
+describe("-339: a shared project brings its tasks and notes", () => {
+  it("Bea gets every task of P1, its subtasks at any depth, and tasks linked to it — nothing else", async () => {
+    const r: any = await as(appDataRouter, BEA).sharedTasksForMe();
+    expect(r.ok).toBe(true);
+    expect(ids(r.tasks)).toEqual(["tA", "tA-sub", "tA-sub-sub", "tB"]);
+    expect(r.tasks.every((t: any) => t._viaProject === "P1" && t._sharedFromUserId === 2)).toBe(true);
+  });
+  it("and the notes linked to P1, view-only unless the note allows editing", async () => {
+    const r: any = await as(appDataRouter, BEA).sharedNotesForMe();
+    expect(ids(r.notes)).toEqual(["nA", "nA-edit"]);
+    const byId = Object.fromEntries(r.notes.map((x: any) => [x.id, x]));
+    expect(byId["nA"]._canEditBody).toBe(false);
+    expect(byId["nA-edit"]._canEditBody).toBe(true);
+    expect(byId["nA"]._viaProject).toBe("P1");
+  });
+  it("she can edit those tasks, but not a task of a project she isn't on", async () => {
+    const me = as(appDataRouter, BEA);
+    expect(await me.updateSharedTask({ ownerUserId: 2, taskId: "tA", patch: { status: "In Progress" } })).toMatchObject({ ok: true });
+    expect(await me.updateSharedTask({ ownerUserId: 2, taskId: "tA-sub-sub", patch: { title: "Renamed" } })).toMatchObject({ ok: true });
+    expect(await me.updateSharedTaskStatus({ ownerUserId: 2, taskId: "tB", status: "Done" })).toMatchObject({ ok: true });
+    for (const taskId of ["tC", "tD", "tE"]) {
+      expect(await me.updateSharedTask({ ownerUserId: 2, taskId, patch: { title: "pwned" } })).toMatchObject({ ok: false, error: "not authorized" });
+      expect(await me.updateSharedTaskStatus({ ownerUserId: 2, taskId, status: "Done" })).toMatchObject({ ok: false, error: "not authorized" });
+    }
+    expect(rows(tasksTable).some((r) => r.title === "pwned")).toBe(false);
+  });
+  it("a note: title yes, body only when the note allows it, and never one outside the project", async () => {
+    const me = as(appDataRouter, BEA);
+    expect(await me.updateSharedNote({ ownerUserId: 2, noteId: "nA", patch: { title: "Seen" } })).toMatchObject({ ok: true });
+    expect(await me.updateSharedNote({ ownerUserId: 2, noteId: "nA", patch: { bodyHtml: "<p>x</p>" } })).toMatchObject({ ok: false });
+    expect(await me.updateSharedNote({ ownerUserId: 2, noteId: "nA-edit", patch: { bodyHtml: "<p>ok</p>" } })).toMatchObject({ ok: true });
+    expect(await me.updateSharedNote({ ownerUserId: 2, noteId: "nD", patch: { title: "pwned" } })).toMatchObject({ ok: false, error: "not authorized" });
+  });
+  it("taking Bea off the project takes the tasks and notes away", async () => {
+    seed([{ ...PROJECTS[0], assignees: [], primaryAssigneeId: null }, PROJECTS[1], PROJECTS[2]]);
+    const me = as(appDataRouter, BEA);
+    expect(((await me.sharedTasksForMe()) as any).tasks).toEqual([]);
+    expect(((await me.sharedNotesForMe()) as any).notes).toEqual([]);
+    expect(await me.updateSharedTask({ ownerUserId: 2, taskId: "tA", patch: { title: "late" } })).toMatchObject({ ok: false, error: "not authorized" });
+  });
+  it("a name on the project is not enough (ids only, F12)", async () => {
+    seed([{ id: "P1", name: "Launch", assignedTo: "Pat Lee", assignee: "pat lee" }, PROJECTS[1], PROJECTS[2]], [{ ...PROGRAMS[0], assignees: [], assignedTo: "Quinn" }]);
+    expect(((await as(appDataRouter, BEA).sharedTasksForMe()) as any).tasks).toEqual([]);
+    expect(((await as(appDataRouter, QUINN).sharedTasksForMe()) as any).tasks).toEqual([]);
+  });
+});
+
+describe("-339: a shared portfolio brings its projects, and their tasks and notes", () => {
+  it("Quinn gets P2 (marked as through the portfolio), its task and its note", async () => {
+    const me = as(appDataRouter, QUINN);
+    const p: any = await me.sharedProjectsForMe();
+    expect(ids(p.projects)).toEqual(["P2"]);
+    expect(p.projects[0]._viaPortfolio).toBe(true);
+    expect(ids(((await me.sharedTasksForMe()) as any).tasks)).toEqual(["tC"]);
+    expect(ids(((await me.sharedNotesForMe()) as any).notes)).toEqual(["nC"]);
+  });
+  it("and may edit P2 and its task, not P3's", async () => {
+    const me = as(appDataRouter, QUINN);
+    expect(await me.updateSharedProject({ ownerUserId: 2, projectId: "P2", patch: { status: "Active" } })).toMatchObject({ ok: true });
+    expect(await me.updateSharedProject({ ownerUserId: 2, projectId: "P3", patch: { name: "pwned" } })).toMatchObject({ ok: false, error: "not authorized" });
+    expect(await me.updateSharedTask({ ownerUserId: 2, taskId: "tC", patch: { status: "Done" } })).toMatchObject({ ok: true });
+    expect(await me.updateSharedTask({ ownerUserId: 2, taskId: "tA", patch: { status: "Done" } })).toMatchObject({ ok: false, error: "not authorized" });
+  });
+});
+
+describe("-339: nothing else changes", () => {
+  it("the workspace owner still sees all of Ann's tasks, with no 'through a project' mark", async () => {
+    const r: any = await as(appDataRouter, OWNER).sharedTasksForMe();
+    expect(r.tasks.filter((t: any) => t._sharedFromUserId === 2).length).toBe(7);
+    expect(r.tasks.some((t: any) => t._viaProject)).toBe(false);
+  });
+  it("the helper ignores the caller's own rows and unknown owners", () => {
+    const shared = new Map([[2, new Set(["P1"])]]);
+    const row = (userId: number, raw: any) => ({ userId, taskId: "x", parentTaskId: null, raw: JSON.stringify(raw) });
+    expect(_rowsViaSharedProjects([row(5, { projectId: "P1" })], shared).size).toBe(0);
+    expect(_rowsViaSharedProjects([row(2, { projectId: "P9" })], shared).size).toBe(0);
+    expect(_rowsViaSharedProjects([row(2, "not json")], shared).size).toBe(0);
+  });
+});
