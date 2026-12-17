@@ -4741,6 +4741,11 @@ function initLoginScreen(){
   if(resetToken){
     // Store token for use in attemptResetPassword
     window._pendingResetToken=resetToken;
+    // -338: the form wrapper starts hidden behind the "Restoring session…" spinner; a reset
+    // link must swap them itself, or the person stares at the spinner forever.
+    const sc=document.getElementById('login-session-check'),fw=document.getElementById('login-form-wrapper');
+    if(sc)sc.style.display='none';
+    if(fw)fw.style.display='';
     showLoginTab('reset');
     return;
   }

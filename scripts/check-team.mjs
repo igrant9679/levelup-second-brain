@@ -46,6 +46,7 @@ const standIn = (meId) => `(()=>{
     const a={'auth.me':()=>({id:me.id,name:me.name,email:me.email,role:me.role,isOwner:me.owner}),'team.listMembers':()=>window.__down?null:people.filter(x=>!x.gone).map(x=>({...x,photo:shared()[x.id]||null})),
       'team.sendPasswordReset':()=>({sent:true,email:people.find(x=>x.id===input.userId).email}),'team.setRole':()=>{people.find(x=>x.id===input.userId).role=input.role;return {ok:true};},
       'team.deleteMember':()=>{people.find(x=>x.id===input.userId).gone=true;return {success:true};},'teamInvites.list':()=>[],
+      'emailAuth.resetPassword':()=>({success:true}),
       'appData.sharedTasksForMe':()=>window.__shared?{ok:true,tasks:window.__shared}:null,
       'team.uploadMemberAvatar':()=>({url:'/favicon-192.png?photo=n'+input.memberId}),
       'team.setPhoto':()=>{if(input.dataUrl!==null&&!/^data:image\\/(png|jpeg);base64,.{50}/.test(input.dataUrl))return null;const s=shared();s[input.userId]=input.dataUrl?'/favicon-192.png?photo='+input.userId:null;sessionStorage.setItem('photos',JSON.stringify(s));return {photo:s[input.userId]};}}[p[1]];
@@ -234,6 +235,25 @@ try {
   t('the owner can take it away, and it goes from the top bar too', (await pics())['robin2@work.test'] === '' && await br.evaluate(`document.getElementById('topbar-avatar').tagName`) !== 'IMG');
   t('a member sees no buttons', !v.invite && v.cards.length >= 4 && v.cards.every((c) => !c.access && !c.reset && !c.remove), v);
   t('Settings offers a member nothing to manage', /The workspace owner invites people/.test(s = await tab()) && !/Manage on/.test(s), s);
+
+  // -338: the emailed reset link (/?reset_token=…) left the teammate on "Restoring session…" for good:
+  // the new-password box sits inside a wrapper that starts hidden, and nothing unhid it.
+  for (const remembered of [false, true]) {
+    await br.send('Page.removeScriptToEvaluateOnNewDocument', { identifier: script });
+    await br.loadApp(srv.origin + '/robots.txt').catch(() => {});
+    await br.evaluate(`localStorage.clear();${remembered ? `localStorage.setItem('lu_session',JSON.stringify({memberId:44,expires:Date.now()+864e5}))` : ''}`);
+    script = (await br.send('Page.addScriptToEvaluateOnNewDocument', { source: standIn(44) })).identifier;
+    await br.loadApp(srv.origin + '/?reset_token=tok338');
+    await wait(600);
+    const seen = (id) => `(e=>!!e&&e.getBoundingClientRect().height>0&&getComputedStyle(e).visibility!=='hidden')(document.getElementById('${id}'))`;
+    const r = await br.evaluate(`({spinner:${seen('login-session-check')},box:${seen('login-box-reset')},pw:${seen('reset-password')},signin:${seen('login-box-signin')}})`);
+    const who = remembered ? ' (browser remembers a sign-in)' : '';
+    t('a reset link shows the new-password form' + who, !r.spinner && r.box && r.pw && !r.signin, r);
+    if (!remembered) await shot('reset-link.png');
+    await br.evaluate(`document.getElementById('reset-password').value=document.getElementById('reset-confirm').value='new-pass-338';attemptResetPassword()`); await wait(500);
+    const c = await br.evaluate(`(window.__calls.find(c=>c[0]==='emailAuth.resetPassword')||[])[1]||null`);
+    t('and saving sends the token' + who, c && c.token === 'tok338' && c.newPassword === 'new-pass-338' && /Password updated/.test(await br.evaluate(`document.getElementById('reset-success').textContent`)), c);
+  }
 } finally { await br.close(); srv.close(); }
 console.log(failed ? `\nteam check: ${failed} failed` : '\nteam check OK');
 process.exit(failed ? 1 : 0);

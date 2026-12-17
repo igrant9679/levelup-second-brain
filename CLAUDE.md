@@ -15,8 +15,8 @@ and update "Current state" below — keep this file short.
 
 ## Current state (2026-12-12)
 
-- **Latest build:** `2026-12-13-337` (a note tag shows once, whatever its capitals; no migration).
-  **Next build -338. Next migration 0072.** Check what is live with
+- **Latest build:** `2026-12-17-338` (a password-reset link opens the new-password form; no migration).
+  **Next build -339. Next migration 0072.** Check what is live with
   `curl -s https://levelupnow.tools/ | grep -o "APP_BUILD='[^']*'"`.
 - Recent: -310..-312 Home "Today across tools" card + AI Daily Focus follow the
   day (CF column = only the owner's own Atlas activities); -313 shared projects

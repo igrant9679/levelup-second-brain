@@ -22,6 +22,10 @@ Facts here were true when written; check the code before relying on one.
 
 **LIVE 2026-10-31:** -253..-255 + migration **0061** (`user_app_data.prefs` text → mediumtext; prefs outgrew 64 KB and every prefs save failed with "Sync to server failed … update user_app_data set prefs") pushed e5d370d, CI green, live -255. Next migration **0062**.
 
+**-338 (2026-12-17) — a password-reset link opens the new-password form.** No migration (next is still **0072**); APP_BUILD `2026-12-17-338`; next build **-339**.
+- Every emailed reset link (`/?reset_token=…`, from Forgot password or the owner's Send reset link) sat on "Restoring session…" for good: `initLoginScreen` showed the reset box but returned before un-hiding `#login-form-wrapper` (it starts `display:none`) or hiding `#login-session-check`. Found when a teammate opened the owner's reset email. The reset branch now swaps them itself.
+- Tested in `check-team.mjs` (with and without a remembered sign-in on the browser): the form shows and Save sends the token. It failed on the old code.
+
 **-337 (2026-12-13) — a note tag shows once, whatever its capitals.** No migration (next is still **0072**); APP_BUILD `2026-12-13-337`; next build **-338**.
 - Tags are stored as typed, so "ai" and "AI" were two entries in the new Tags box's suggestions, the Tag Cloud and the Filter chips (filtering already ignored case). `_noteTagSpellings()` (app-3) gives each tag once, in the spelling used on the most notes, with the count of all spellings; all three use it.
 - A tag typed in other capitals is saved in that usual spelling (`noteTagAdd`), so new duplicates don't start. Stored tags are not changed by this build. Tested in `check-paste.mjs`.
