@@ -63,7 +63,7 @@ export async function isOwnerCtxUser(user: { id: number; openId?: string | null 
  * the tests' no-workspace mode it is every account, through the same helper
  * as before workspaces existed.
  */
-async function _people(user: any): Promise<Array<{ id: number; name: string | null; email: string | null; role: string }>> {
+export async function _people(user: any): Promise<Array<{ id: number; name: string | null; email: string | null; role: string }>> {
   const dbm: any = await import("../db");
   const { wsIdOf } = await import("../_core/workspace");
   const w = await wsIdOf(user);

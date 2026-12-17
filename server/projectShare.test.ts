@@ -7,7 +7,7 @@
  * (which holds project P2). Project P3 is shared with nobody.
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { tasksTable, notesTable, userAppData, users } from "../drizzle/schema";
+import { tasksTable, notesTable, userAppData, users, pmRecords, pmPeople } from "../drizzle/schema";
 
 // ── in-memory DB that understands eq / ne / and ─────────────────────────────
 type Row = Record<string, any>;
@@ -85,6 +85,7 @@ vi.mock("./routers/appData", async (orig) => ({ ...(await orig<any>()), isOwnerC
 
 
 import { appDataRouter, _invalidateUserIdMap, _rowsViaSharedProjects } from "./routers/appData";
+import { pmRouter } from "./routers/pm";
 
 const as = (router: any, user: any) => router.createCaller({ user, req: { headers: {} }, res: { cookie: vi.fn(), clearCookie: vi.fn() } } as any);
 const OWNER = ACCOUNTS[0], BEA = ACCOUNTS[2], QUINN = ACCOUNTS[3];
@@ -202,5 +203,69 @@ describe("-339: nothing else changes", () => {
     expect(_rowsViaSharedProjects([row(5, { projectId: "P1" })], shared).size).toBe(0);
     expect(_rowsViaSharedProjects([row(2, { projectId: "P9" })], shared).size).toBe(0);
     expect(_rowsViaSharedProjects([row(2, "not json")], shared).size).toBe(0);
+  });
+});
+
+describe("-340: a shared project brings its PM workspace records, read-only and summarized", () => {
+  function seedPm() {
+    let id = 0;
+    const rec = (projectKey: string, kind: string, title: string, data: any, extra: any = {}) =>
+      ({ id: ++id, userId: 2, projectKey, kind, refType: null, refId: null, title, status: extra.status ?? null, data: JSON.stringify(data), sortOrder: extra.sortOrder ?? 0, deletedAt: extra.deletedAt ?? null });
+    rows(pmRecords).push(
+      rec("p:P1", "risk", "Vendor slips", { no: 1, probability: 4, impact: 3, owner: "u:3", mitigation: "Second vendor", secret: "x@y.test" }, { status: "open" }),
+      rec("p:P1", "raci", "Design", { cells: { "me": "A", "u:3": "R", "p:7": "C" } }),
+      rec("p:P1", "stakeholder", "Client lead", { personKey: "p:7", influence: 5, role: "Sponsor" }),
+      rec("p:P1", "budgetline", "Labour", { amount: 12000, category: "Labour" }),
+      rec("p:P1", "delegation", "Collect quotes", { personKey: "p:7", expectedBy: "2026-12-20", updates: [{ from: "dana@client.test", text: "on it" }] }, { status: "waiting" }),
+      rec("p:P1", "report", "Week 50", { rag: "green", summary: "On track", html: "<p>full report</p>" }),
+      rec("p:P1", "risk", "Deleted one", { no: 2 }, { deletedAt: new Date() }),
+      rec("p:P1", "pmsettings", "", { peopleSource: "both" }),
+      rec("", "template", "My template", { name: "T" }),
+      rec("p:P2", "milestone", "Go live", { date: "2027-01-15" }),
+      rec("p:P3", "issue", "Private issue", { no: 1 }),
+      rec("g:G1", "decision", "Pick region", { no: 1, decidedBy: "me", date: "2026-12-01" }),
+    );
+    rows(pmPeople).push({ id: 7, userId: 2, name: "Dana Client", email: "dana@client.test", phone: "555", archived: 0 });
+  }
+  const titles = (r: any) => r.groups.flatMap((g: any) => g.items.map((i: any) => i.title)).sort();
+
+  it("Bea sees P1's records — numbered, people by name, nothing deleted, no settings or templates", async () => {
+    seedPm();
+    const r: any = await as(pmRouter, BEA).sharedProject({ ownerUserId: 2, projectId: "P1" });
+    expect(r.ok).toBe(true);
+    expect(r.groups.map((g: any) => g.kind)).toEqual(["delegation", "raci", "risk", "stakeholder", "budgetline", "report"]);
+    expect(titles(r)).toEqual(["Client lead", "Collect quotes", "Design", "Labour", "Vendor slips", "Week 50"]);
+    const risk = r.groups.find((g: any) => g.kind === "risk").items[0];
+    expect(risk.no).toBe("R-1");
+    expect(risk.status).toBe("open");
+    expect(risk.fields).toContainEqual({ l: "Owner", v: "Pat Lee", t: "person" });
+    expect(risk.fields).toContainEqual({ l: "Mitigation", v: "Second vendor", t: "text" });
+    const raci = r.groups.find((g: any) => g.kind === "raci").items[0].fields;
+    expect(raci).toEqual([{ l: "Responsible", v: "Pat Lee", t: "text" }, { l: "Accountable", v: "Ann", t: "text" }, { l: "Consulted", v: "Dana Client", t: "text" }]);
+    expect(r.groups.find((g: any) => g.kind === "budgetline").items[0].fields).toContainEqual({ l: "Amount", v: 12000, t: "money" });
+  });
+  it("only the summary leaves the server: no addresses, phones, mail threads or report HTML", async () => {
+    seedPm();
+    const json = JSON.stringify(await as(pmRouter, BEA).sharedProject({ ownerUserId: 2, projectId: "P1" }));
+    for (const bad of ["dana@client.test", "x@y.test", "555", "on it", "full report", "peopleSource"]) expect(json).not.toContain(bad);
+  });
+  it("Quinn gets P2's through the portfolio, and the portfolio's own records; not P1's", async () => {
+    seedPm();
+    const me = as(pmRouter, QUINN);
+    expect(titles(await me.sharedProject({ ownerUserId: 2, projectId: "P2" }))).toEqual(["Go live"]);
+    const g: any = await me.sharedProject({ ownerUserId: 2, programId: "G1" });
+    expect(g.groups[0].items[0]).toMatchObject({ title: "Pick region", no: "D-1" });
+    expect(g.groups[0].items[0].fields).toContainEqual({ l: "Decided by", v: "Ann", t: "person" });
+    await expect(me.sharedProject({ ownerUserId: 2, projectId: "P1" })).rejects.toThrow(/isn't shared/);
+  });
+  it("a project or program not shared with you is refused; the workspace owner sees any", async () => {
+    seedPm();
+    await expect(as(pmRouter, BEA).sharedProject({ ownerUserId: 2, projectId: "P3" })).rejects.toThrow(/isn't shared/);
+    await expect(as(pmRouter, BEA).sharedProject({ ownerUserId: 2, programId: "G1" })).rejects.toThrow(/isn't shared/);
+    expect(titles(await as(pmRouter, OWNER).sharedProject({ ownerUserId: 2, projectId: "P3" }))).toEqual(["Private issue"]);
+  });
+  it("asking for your own project returns nothing (your PM screen has it)", async () => {
+    seedPm();
+    expect(await as(pmRouter, { ...ACCOUNTS[1] }).sharedProject({ ownerUserId: 2, projectId: "P1" })).toEqual({ ok: true, groups: [] });
   });
 });

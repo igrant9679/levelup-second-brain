@@ -50,6 +50,7 @@ const standIn = (meId) => `(()=>{
       'appData.sharedProjectsForMe':()=>window.__sharedProj?{ok:true,projects:window.__sharedProj}:null,
       'appData.sharedNotesForMe':()=>window.__sharedNotes?{ok:true,notes:window.__sharedNotes}:null,
       'appData.updateSharedNote':()=>({ok:true}),
+      'pm.sharedProject':()=>{window.__pmAsk=decodeURIComponent(String(u&&u.url||u));return window.__sharedPm||null;},
       'appData.sharedTasksForMe':()=>window.__shared?{ok:true,tasks:window.__shared}:null,
       'team.uploadMemberAvatar':()=>({url:'/favicon-192.png?photo=n'+input.memberId}),
       'team.setPhoto':()=>{if(input.dataUrl!==null&&!/^data:image\\/(png|jpeg);base64,.{50}/.test(input.dataUrl))return null;const s=shared();s[input.userId]=input.dataUrl?'/favicon-192.png?photo='+input.userId:null;sessionStorage.setItem('photos',JSON.stringify(s));return {photo:s[input.userId]};}}[p[1]];
@@ -218,7 +219,8 @@ try {
   await tab(); await br.evaluate(`document.getElementById('set-team').scrollIntoView({block:'start'})`); t('Settings → Teams fits on a phone', await br.evaluate('document.documentElement.scrollWidth') <= 390); await shot('settings-phone.png');
 
   await size(1326, 900);
-  const role = () => br.evaluate(`(()=>{const d=document.createElement('div');d.innerHTML=renderSettingsHTML();return d.querySelector('#prof-role').textContent;})()`);
+  // The label waits for auth.me (window._luMe), which can land after sign-in returns: wait for it.
+  const role = async () => { let r = ''; for (let i = 0; i < 24 && !r; i++) { r = await br.evaluate(`(()=>{const d=document.createElement('div');d.innerHTML=renderSettingsHTML();return d.querySelector('#prof-role').textContent;})()`); if (!r) await wait(250); } return r; };
   await signIn(42); v = await look();
   t('Profile calls an admin Admin', await role() === 'Admin', await role());
   t('an admin can remove a member, and nothing else', !v.invite && v.cards.every((c) => !c.access && !c.reset) && card(v, 'robin2@work.test').remove && !card(v, 'jordan@work.test').remove, v);
@@ -253,7 +255,29 @@ try {
   let m = await modalText();
   t('the shared project lists its tasks and notes', /Tasks 2 open of 3/i.test(m) && /Draft the brief/.test(m) && /Book the venue/.test(m) && /Linked one/.test(m) && /Notes 1/i.test(m) && /Kickoff notes/.test(m) && /👁 view/.test(m), m);
   t('but not subtasks, other projects, or what is assigned to me directly', !/A subtask|Other project|Mine directly/.test(m), m);
-  if (shots) { await br.evaluate(`closeDigest();document.querySelectorAll('.toast,#lu-toasts').forEach(e=>e.remove())`); await wait(500); writeFileSync(join(shots, 'shared-project.png'), Buffer.from((await br.send('Page.captureScreenshot', { format: 'png' })).data, 'base64')); }
+  // -340: and its PM workspace records, read-only (the server sends a summary).
+  const pmShot = async (name) => { if (!shots) return; await br.evaluate(`try{closeDigest()}catch(_){};try{D.prefs.workspace=Object.assign(D.prefs.workspace||{},{onboarded:true});closeSetupWizard()}catch(_){};document.querySelectorAll('#lu-wiz-ov').forEach(e=>e.remove());document.querySelectorAll('.toast,#lu-toasts').forEach(e=>e.remove());(document.querySelector('#modal-content .lu-spm')||{scrollIntoView(){}}).scrollIntoView({block:'center'})`); await wait(500); writeFileSync(join(shots, name), Buffer.from((await br.send('Page.captureScreenshot', { format: 'png' })).data, 'base64')); };
+  await br.evaluate(`window.__sharedPm={ok:true,groups:[
+    {kind:'risk',label:'Risks',items:[{id:1,title:'Vendor slips',status:'open',no:'R-1',fields:[{l:'Owner',v:'Pat Lee',t:'person'},{l:'Trigger date',v:'2026-12-20',t:'date'}]}]},
+    {kind:'budgetline',label:'Budget',items:[{id:2,title:'Labour',status:null,no:null,fields:[{l:'Amount',v:12000,t:'money'},{l:'Reserve',v:true,t:'bool'}]}]},
+    {kind:'raci',label:'RACI',items:[{id:3,title:'Design <b>x</b>',status:null,no:null,fields:[{l:'Responsible',v:'Pat Lee',t:'text'}]}]}]};
+    _openSharedProjectView(D._sharedProjects.findIndex(p=>p.id==='P1'))`); await wait(600);
+  m = await modalText();
+  t('the shared project shows its PM records, grouped', /Project management 3 items · view only/i.test(m) && /Risks 1/.test(m) && /Budget 1/.test(m) && /RACI 1/.test(m), m);
+  const ask = await br.evaluate('window.__pmAsk||""');
+  t('asking the owner’s server for that project', /"ownerUserId":42/.test(ask) && /"projectId":"P1"/.test(ask), ask);
+  await br.evaluate(`document.querySelectorAll('#modal-content .lu-spm-g').forEach(d=>d.open=true)`); await wait(200);
+  m = await modalText();
+  t('each record opens to its fields: number, people by name, money, dates', /R-1 Vendor slips open/.test(m) && /Owner Pat Lee/.test(m) && /Amount \$12,000/.test(m) && /Reserve Yes/.test(m) && /Dec 20, 2026/.test(m), m);
+  t('and text from the record is shown as text', /Design <b>x<\/b>/.test(m) && await br.evaluate(`![...document.querySelectorAll('#modal-content .lu-spm-t b')].some(b=>b.textContent==='x')`), m);
+  await pmShot('shared-project-pm.png');
+  await br.evaluate(`window.__sharedPm=null;_openSharedProjectView(D._sharedProjects.findIndex(p=>p.id==='P1'))`); await wait(600);
+  t('if they can’t be loaded it says so', /Project management could not load/i.test(await modalText()), await modalText());
+  await br.evaluate(`window.__sharedPm={ok:true,groups:[]};D._sharedPrograms=[{id:'G1',name:'Portfolio',status:'Active',_sharedFromUserId:42,assignees:[44],_idx:0}];_openSharedProgramView(0)`); await wait(600);
+  const ask2 = await br.evaluate('window.__pmAsk||""');
+  t('a shared program asks for its own records too', /Project management none yet/i.test(await modalText()) && /"programId":"G1"/.test(ask2), [await modalText(), ask2]);
+  await br.evaluate(`D._sharedPrograms=[];_openSharedProjectView(D._sharedProjects.findIndex(p=>p.id==='P1'))`); await wait(400);
+  if (shots) { await br.evaluate(`try{closeDigest()}catch(_){};try{D.prefs.workspace=Object.assign(D.prefs.workspace||{},{onboarded:true});closeSetupWizard()}catch(_){};document.querySelectorAll('#lu-wiz-ov').forEach(e=>e.remove());document.querySelectorAll('.toast,#lu-toasts').forEach(e=>e.remove())`); await wait(500); writeFileSync(join(shots, 'shared-project.png'), Buffer.from((await br.send('Page.captureScreenshot', { format: 'png' })).data, 'base64')); }
   await br.evaluate(`[...document.querySelectorAll('#modal-content .lu-spc-row')].find(b=>b.innerText.includes('Draft the brief')).click()`); await wait(400);
   t('a task in it opens, naming the project', await br.evaluate(`document.getElementById('st-title').value`) === 'Draft the brief' && /📁 Launch plan/.test(await modalText()), await modalText());
   await br.evaluate(`_openSharedProjectView(D._sharedProjects.findIndex(p=>p.id==='P1'))`); await wait(300);

@@ -22,6 +22,9 @@ import { pmPeople, pmRecords } from "../../drizzle/schema";
 import { knownRecipientEmails, processDelegationNudges, sendDelegateNudge } from "../_core/pmDelegation";
 import { sendEmail } from "../_core/sendEmail";
 import { spendQuota } from "../_core/quota";
+import { _allParsedBlobs, _idAssigned, _people, _sharedProjectIds, isOwnerCtxUser } from "./appData";
+import { personKeysOf, summarizePmRecords } from "../_core/pmShare";
+import { sameWorkspace, scopeIds } from "../_core/workspace";
 
 const KINDS = ["delegation", "raci", "risk", "issue", "assumption", "decision", "stakeholder", "commplan", "report",
   "milestone", "baseline", "wbs", "alloc", "budgetline", "cost", "change", "lesson", "template", "pmsettings", "action", "evmsnap",
@@ -242,6 +245,56 @@ export const pmRouter = router({
       if (ok) sent++; else failed.push(to);
     }
     return { sent, failed };
+  }),
+
+  /**
+   * -340: the PM records of a project (or program) another member shares with me, read-only
+   * and summarized (_core/pmShare.ts). Allowed when the project is shared with me by id —
+   * directly or through its portfolio, the same rule as its tasks and notes (-339) — or the
+   * program names me; the workspace owner sees every member's.
+   */
+  sharedProject: protectedProcedure.input(z.object({
+    ownerUserId: z.number().int(),
+    projectId: z.union([z.string(), z.number()]).optional(),
+    programId: z.union([z.string(), z.number()]).optional(),
+  })).query(async ({ ctx, input }) => {
+    const db = await requireDb();
+    const ownerId = input.ownerUserId;
+    const isProgram = input.programId != null && input.programId !== "";
+    const id = String(isProgram ? input.programId : (input.projectId ?? ""));
+    if (!id || ownerId === ctx.user.id) return { ok: true as const, groups: [] as any[] };
+    if (!(await sameWorkspace(ctx.user, ownerId))) throw new TRPCError({ code: "NOT_FOUND", message: "No such project" });
+    let allowed = await isOwnerCtxUser(ctx.user as any);
+    if (!allowed && isProgram) {
+      const blob = (await _allParsedBlobs(db, "programs", [], await scopeIds(ctx.user))).find((r) => r.userId === ownerId);
+      allowed = Array.isArray(blob?.value) && blob!.value.some((p: any) => p && String(p.id) === id && _idAssigned(p, ctx.user.id));
+    } else if (!allowed) {
+      allowed = !!(await _sharedProjectIds(db, ctx.user)).get(ownerId)?.has(id);
+    }
+    if (!allowed) throw new TRPCError({ code: "FORBIDDEN", message: "That project isn't shared with you" });
+    // tenancy: the owner is in the caller's workspace (sameWorkspace above) and shares this project with them
+    const rows = await db.select().from(pmRecords).where(and(eq(pmRecords.userId, ownerId), eq(pmRecords.projectKey, (isProgram ? "g:" : "p:") + id))).limit(5000);
+    const live = rows.filter((r: any) => !r.deletedAt).map(shapeRecord);
+    const keys = new Set<string>();
+    for (const r of live) for (const k of personKeysOf(r)) keys.add(k);
+    const names = new Map<string, string>();
+    if (keys.size) {
+      const people = await _people(ctx.user);
+      for (const u of people) names.set("u:" + u.id, u.name || "Teammate");
+      names.set("me", people.find((u) => u.id === ownerId)?.name || "Owner");
+      if (Array.from(keys).some((k) => k.startsWith("p:"))) {
+        // tenancy: the owner's own project people, same check as above
+        const pp = await db.select({ id: pmPeople.id, name: pmPeople.name }).from(pmPeople).where(eq(pmPeople.userId, ownerId));
+        for (const p of pp as any[]) names.set("p:" + p.id, p.name);
+      }
+      if (Array.from(keys).some((k) => k.startsWith("c:"))) {
+        try {
+          const blob = (await _allParsedBlobs(db, "contacts", [], [ownerId])).find((r) => r.userId === ownerId);
+          if (Array.isArray(blob?.value)) for (const c of blob!.value) if (c && c.id != null) names.set("c:" + c.id, String(c.name || "Contact"));
+        } catch { /* names fall back below */ }
+      }
+    }
+    return { ok: true as const, groups: summarizePmRecords(live, (k) => names.get(k) || "(someone)") };
   }),
 
   // Acts on the caller's own delegations only (the cron covers everyone).

@@ -3077,6 +3077,38 @@ function _sharedProjContents(p){
     ${notes.map(n=>row('_openSharedNoteView',n._idx,n.title,n._canEditBody?'✏ can edit':'👁 view')).join('')}
   </div>`;
 }
+// -340: a shared project's (or program's) PM workspace records — risks, RACI, budget, contract,
+// milestones… — read-only. The server sends a summary (pm.sharedProject); loaded when the window opens.
+let _sharedPmSeq=0;
+function _sharedPmBox(p,isProgram){
+  if(!p||p._delegated)return '';
+  const id='lu-spm-'+(++_sharedPmSeq);
+  setTimeout(()=>_sharedPmLoad(id,Number(p._sharedFromUserId),String(p.id),!!isProgram),0);
+  return `<div class="lu-spc lu-spm" id="${id}"><div class="lu-spc-h">Project management <span>loading…</span></div></div>`;
+}
+async function _sharedPmLoad(elId,ownerUserId,id,isProgram){
+  let res=null,err='';
+  try{res=await _trpc('pm.sharedProject',isProgram?{ownerUserId,programId:id}:{ownerUserId,projectId:id});}catch(e){err=String((e&&e.message)||'');}
+  const el=document.getElementById(elId);if(!el)return;
+  el.innerHTML=_sharedPmHtml(res,err);
+}
+function _sharedPmVal(f){
+  const v=f.v;
+  if(f.t==='money'){const n=Number(v)||0;return (n<0?'-$':'$')+Math.abs(Math.round(n)).toLocaleString();}
+  if(f.t==='date'){const d=_pd(String(v).slice(0,10));return d&&!isNaN(d)?d.toLocaleDateString(undefined,{month:'short',day:'numeric',year:'numeric'}):String(v);}
+  if(f.t==='pct')return v+'%';
+  if(f.t==='days')return (Number(v)>0?'+':'')+v+' days';
+  if(f.t==='bool')return 'Yes';
+  return String(v);
+}
+function _sharedPmHtml(res,err){
+  const head=(n)=>`<div class="lu-spc-h">Project management <span>${n}</span></div>`;
+  if(!res||!res.ok)return head(/shared/i.test(err)?'no longer shared with you':'could not load — reopen to try again');
+  const groups=Array.isArray(res.groups)?res.groups:[];
+  const total=groups.reduce((a,g)=>a+(g.items||[]).length,0);
+  if(!total)return head('none yet');
+  return head(total+(total===1?' item':' items')+' · view only')+groups.map(g=>`<details class="lu-spm-g"><summary>${esc(g.label)} <span>${(g.items||[]).length}</span></summary>${(g.items||[]).map(i=>`<div class="lu-spm-i"><div class="lu-spm-t">${i.no?'<b>'+esc(i.no)+'</b> ':''}${esc(i.title||'Untitled')}${i.status?' <span class="lu-spm-s">'+esc(i.status)+'</span>':''}</div>${(i.fields||[]).length?'<div class="lu-spm-f">'+i.fields.map(f=>'<span><i>'+esc(f.l)+'</i> '+esc(_sharedPmVal(f))+'</span>').join('')+'</div>':''}</div>`).join('')}</details>`).join('');
+}
 (function(){
   if(typeof document==='undefined'||document.getElementById('lu-spc'))return;
   const st=document.createElement('style');st.id='lu-spc';
@@ -3086,7 +3118,16 @@ function _sharedProjContents(p){
     +'.lu-spc-row{display:flex;align-items:center;gap:8px;width:100%;text-align:left;background:var(--s2);border:1px solid var(--bd1);border-radius:8px;padding:7px 10px;margin-bottom:4px;cursor:pointer;color:var(--t1);font:inherit;white-space:normal}'
     +'.lu-spc-row:hover{border-color:var(--purp)}'
     +'.lu-spc-t{flex:1;min-width:0;font-size:13px;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}'
-    +'.lu-spc-m{font-size:11px;color:var(--t3);flex-shrink:0}';
+    +'.lu-spc-m{font-size:11px;color:var(--t3);flex-shrink:0}'
+    +'.lu-spm-g{border:1px solid var(--bd1);border-radius:8px;margin-bottom:4px;background:var(--s2)}'
+    +'.lu-spm-g>summary{cursor:pointer;padding:6px 10px;font-size:13px;font-weight:600;color:var(--t1)}'
+    +'.lu-spm-g>summary span{font-weight:400;color:var(--t3);margin-left:4px}'
+    +'.lu-spm-i{border-top:1px solid var(--bd1);padding:6px 10px}'
+    +'.lu-spm-t{font-size:13px;color:var(--t1);overflow-wrap:anywhere}'
+    +'.lu-spm-t b{color:var(--t2);font-weight:700;margin-right:3px}'
+    +'.lu-spm-s{font-size:11px;color:var(--t2);background:var(--s3,var(--s1));border:1px solid var(--bd1);border-radius:6px;padding:0 5px;margin-left:4px}'
+    +'.lu-spm-f{display:flex;flex-wrap:wrap;gap:2px 12px;margin-top:2px;font-size:12px;color:var(--t2);overflow-wrap:anywhere}'
+    +'.lu-spm-f i{font-style:normal;color:var(--t3)}';
   (document.head||document.documentElement).appendChild(st);
 })();
 // Read-only detail view for a shared task (it lives in another member's blob,
@@ -3316,6 +3357,7 @@ async function _openSharedProjectView(idx){
     <div class="field"><label>Assignees <span style="font-size:11px;color:var(--t3);font-weight:400">★ = Primary Responsible</span></label>${buildMultiAssignee('sp-ma',p)}</div>
     <div class="field"><label>Description</label><textarea class="inp" id="sp-desc" style="min-height:90px">${esc(desc)}</textarea></div>
     ${_sharedProjContents(p)}
+    ${_sharedPmBox(p,false)}
     <div class="dr-actions" style="margin-top:14px;flex-wrap:wrap">
       <button class="btn btn-p" onclick="_saveSharedProject(${Number(idx)||0})">Save</button>
       ${adminSh&&!p._delegated?`<button class="btn btn-s" style="border-color:var(--ac);color:var(--ach)" onclick="_takeOwnership(${Number(idx)||0},'projects')" title="Move this project into your workspace; the current owner stays an assignee">⬇ Take ownership</button>`:''}
@@ -3406,6 +3448,7 @@ async function _openSharedProgramView(idx){
     <div class="field"><label>Status</label><select class="inp" id="sg-status">${statusOpts.map(s=>`<option ${p.status===s?'selected':''}>${s}</option>`).join('')}</select></div>
     <div class="field"><label>Assignees <span style="font-size:11px;color:var(--t3);font-weight:400">★ = Primary Responsible</span></label>${buildMultiAssignee('sg-ma',p)}</div>
     <div class="field"><label>Description</label><textarea class="inp" id="sg-desc" style="min-height:90px">${esc(desc)}</textarea></div>
+    ${_sharedPmBox(p,true)}
     <div class="dr-actions" style="margin-top:14px;flex-wrap:wrap">
       <button class="btn btn-p" onclick="_saveSharedProgram(${Number(idx)||0})">Save</button>
       ${adminSh&&!p._delegated?`<button class="btn btn-s" style="border-color:var(--ac);color:var(--ach)" onclick="_takeOwnership(${Number(idx)||0},'programs')" title="Move this program into your workspace; the current owner stays an assignee">⬇ Take ownership</button>`:''}
