@@ -352,7 +352,9 @@ export const pmRouter = router({
     let next: ReturnType<typeof cleanSharedEdit>;
     try { next = cleanSharedEdit(row.kind, shapeRecord(row), input.values, new Set(people.map((p) => p.key))); }
     catch (e: any) { throw new TRPCError({ code: "BAD_REQUEST", message: String(e?.message || e) }); }
-    next.data._sharedEdit = { by: ctx.user.id, at: new Date().toISOString() };
+    // rev = the version this save makes (upsertOne writes baseRev + 1 or refuses): the owner's PM screen shows
+    // "Changed by" only while the record is still at that version (-343).
+    next.data._sharedEdit = { by: ctx.user.id, at: new Date().toISOString(), rev: input.baseRev + 1 };
     const saved: any = await upsertOne(db, ownerId, {
       id: row.id, projectKey: row.projectKey, kind: row.kind as any, data: next.data, baseRev: input.baseRev,
       ...(next.title !== undefined ? { title: next.title } : {}),

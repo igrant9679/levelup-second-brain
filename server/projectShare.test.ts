@@ -306,7 +306,7 @@ describe("-342: teammates can change the shared PM records (checked fields only)
     expect(s.status).toBe("monitoring");
     expect(s.title).toBe("Vendor slips");
     expect(s.data).toMatchObject({ mitigation: "Third vendor lined up", probability: 5, owner: "u:2", impact: 3, no: 1, secret: "keep me", _rev: 3 });
-    expect(s.data._sharedEdit.by).toBe(3);
+    expect(s.data._sharedEdit).toMatchObject({ by: 3, rev: 3 }); // -343: the version it made = data._rev
   });
   it("a stale version is refused and nothing is written", async () => {
     seedPm2();

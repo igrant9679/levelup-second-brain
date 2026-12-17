@@ -210,6 +210,22 @@ try {
   await shot('settings-owner.png');
   await br.evaluate(`[...document.querySelectorAll('#set-team button')].find(b=>/Take off/.test(b.textContent)).click()`); await wait(300);
   t('an old name can be taken off', !/Old Name/.test(await br.evaluate(`document.getElementById('set-team').innerText`)) && await br.evaluate(`D.teams[0].members.length`) === 2);
+  // -343: on the owner's own PM screen, a record a teammate changed from the shared project says who did it,
+  // until the owner saves it again (data._sharedEdit.rev = the version that change made).
+  const chg = await br.evaluate(`(()=>{const keep=PM.records;const se={by:42,at:'2026-12-17T15:00:00Z',rev:3};
+    PM.records=[{id:901,kind:'risk',projectKey:'p:PX',title:'Theirs now',status:'open',data:{no:1,_rev:3,_sharedEdit:se}},
+      {id:902,kind:'risk',projectKey:'p:PX',title:'Saved since',status:'open',data:{no:2,_rev:4,_sharedEdit:se}},
+      {id:903,kind:'risk',projectKey:'p:PX',title:'Never shared',status:'open',data:{no:3,_rev:1}},
+      {id:904,kind:'cost',projectKey:'p:PX',title:'Hotel',status:'',data:{_rev:3,amount:100,_sharedEdit:se}}].map(_pmTagRec);
+    const box=document.createElement('div');box.innerHTML=_pmRaidTable('risk',pmRecs('risk','p:PX'),false);
+    const rows=[...box.querySelectorAll('tr')].slice(1).map(tr=>tr.innerText.replace(/\\s+/g,' '));
+    const tip=(box.querySelector('.pm-chg')||{}).title||'';
+    pmRaidDialog('risk',901);const dlg=(document.querySelector('#pm-modal .pm-chg-line')||{}).textContent||'';pmCloseModal(true);
+    pmRaidDialog('risk',902);const dlg2=!!document.querySelector('#pm-modal .pm-chg-line');pmCloseModal(true);
+    pmCostDialog('p:PX',904);const dlg3=(document.querySelector('#pm-modal .pm-chg-line')||{}).textContent||'';pmCloseModal(true);
+    PM.records=keep;return JSON.stringify({rows,tip,dlg,dlg2,dlg3});})()`).then(JSON.parse);
+  t('PM screen: a record a teammate changed says who, until you save it', /Theirs now ✎ Casey/.test(chg.rows[0]) && !/✎/.test(chg.rows[1]) && !/✎/.test(chg.rows[2]) && /Changed by Casey Vale on Dec 17/.test(chg.tip), chg);
+  t('and its edit window says it in full', /Changed by Casey Vale on Dec 17.*shared project/.test(chg.dlg) && !chg.dlg2 && /Changed by Casey Vale/.test(chg.dlg3), chg);
   await br.evaluate(`window.__down=true;_workspaceMembers=[];`); s = await tab();
   t('says so when the members cannot load', /Could not load the members[\s\S]*Try again/.test(s), s);
 

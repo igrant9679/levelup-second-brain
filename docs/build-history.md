@@ -22,6 +22,12 @@ Facts here were true when written; check the code before relying on one.
 
 **LIVE 2026-10-31:** -253..-255 + migration **0061** (`user_app_data.prefs` text → mediumtext; prefs outgrew 64 KB and every prefs save failed with "Sync to server failed … update user_app_data set prefs") pushed e5d370d, CI green, live -255. Next migration **0062**.
 
+**-343 (2026-12-17) — the owner's PM screen shows who changed a shared record.** No migration (next is still **0072**); APP_BUILD `2026-12-17-343`; next build **-344**.
+- Owner's request: show "changed by" on records a teammate edited through -342.
+- Server: `pm.sharedRecordUpdate` now stamps `data._sharedEdit = {by, at, rev}`, `rev` = `baseRev + 1` = the version `upsertOne` writes (it refuses otherwise). The owner's next save moves `data._rev` on, so the note stops matching; `_sharedEdit` itself stays in the data (harmless). -342 stamps without `rev` never show.
+- Client (`app-pm.js`): `pmSharedEditOf(r)` (only while `_sharedEdit.rev === data._rev`), `pmChangedBy(r)` = a small "✎ First-name" pill with the full name and day in its title, `pmChangedBy(r,1)` = a line under the heading of the 13 edit windows (RAID, stakeholder, comm plan, change, lesson, milestone, allocation, budget line, cost, contract, CLIN, invoice, deliverable). The pill is in each kind's list row, the milestone row of the schedule and the contract card. Names through `_userNameById` ("a teammate" if unknown).
+- Tests: projectShare.test.ts checks the stamp's `rev`; check-team: the pill only on the record still at that version, the tooltip, the edit-window line (risk + cost), none after a later save.
+
 **-342 (2026-12-17) — teammates can change a shared project's PM records.** No migration (next is still **0072**); APP_BUILD `2026-12-17-342`; next build **-343**.
 - Owner's request: "Let teammates edit the shared PM records too" (-340 made them view-only).
 - Who: the same rule as seeing them (`pmShareAllowed` in `routers/pm.ts`, now shared by both procedures): same workspace, and the project shared by id directly or through its portfolio, or the program names them; the workspace owner for any member's.

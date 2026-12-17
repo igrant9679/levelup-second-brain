@@ -61,6 +61,8 @@ function _pmCSS(){
     '.pm-h{font-size:13px;font-weight:650;margin:0 0 8px;display:flex;align-items:center;gap:8px}',
     '.pm-h .sp{flex:1}',
     '.pm-muted{color:var(--t3);font-size:11.5px}',
+    '.pm-chg{display:inline-block;font-size:10.5px;font-weight:600;padding:0 6px;border-radius:8px;background:color-mix(in srgb,#7c3aed 15%,transparent);color:var(--t2);white-space:nowrap;vertical-align:1px}',
+    '.pm-chg-line{font-size:12px;color:var(--t2);background:color-mix(in srgb,#7c3aed 10%,transparent);border-radius:8px;padding:6px 10px;margin:0 0 10px}',
     '.pm-table{width:100%;border-collapse:collapse;font-size:12.5px}',
     '.pm-table th{text-align:left;font-size:10.5px;color:var(--t3);font-weight:650;text-transform:uppercase;letter-spacing:.4px;padding:6px 8px;border-bottom:1px solid var(--bd1);white-space:nowrap;background:var(--s1);position:sticky;top:0;z-index:1}',
     '.pm-table td{padding:6px 8px;border-bottom:1px solid var(--bd1);vertical-align:top}',
@@ -175,6 +177,14 @@ function pmRecs(kind,projectKey){return PM.records.filter(function(r){return r.k
 // By server id or local key (_lk). An empty key finds nothing: rows rendered
 // before the server returned an id used to pass undefined, which matched the
 // first unsaved record — so clicking a new row could open or delete another.
+// -343: a record a teammate changed from a shared project (pm.sharedRecordUpdate stamps
+// data._sharedEdit {by, at, rev}). Shown only while the record is still at the version that
+// change made: the owner's next save moves data._rev on and the note goes away.
+function pmSharedEditOf(r){var d=r&&r.data,e=d&&d._sharedEdit;if(!e||!e.by||e.rev==null)return null;return Number(e.rev)===Number(d._rev)?e:null;}
+function _pmSharedEditWho(e){var n=(typeof _userNameById==='function'&&_userNameById(e.by))||'';return n||'a teammate';}
+function pmChangedBy(r,long){var e=pmSharedEditOf(r);if(!e)return '';var who=_pmSharedEditWho(e),day=e.at?_dayOf(e.at):'',when=day?_pmDate(day):'';
+  if(long)return '<div class="pm-chg-line">✎ Changed by <b>'+_pmE(who)+'</b>'+(when?' on '+_pmE(when):'')+' from the shared project. This note goes away when you save the record.</div>';
+  return ' <span class="pm-chg" title="'+_pmE('Changed by '+who+(when?' on '+when:'')+' from the shared project')+'">✎ '+_pmE(String(who).split(' ')[0])+'</span>';}
 function pmRec(id){if(id==null||id==='')return null;return PM.records.find(function(r){return (r.id!=null&&r.id===id)||r._lk===id||(r.id!=null&&String(r.id)===String(id));})||null;}
 /** Save a record: updates the local store at once, persists in the background
  *  (chained per record, so rapid edits land in order). Returns a promise. */
@@ -1146,8 +1156,8 @@ function _pmRaidTable(kind,list,all){
   return '<table class="pm-table"><thead><tr>'+cols.map(function(c){return '<th>'+c+'</th>';}).join('')+'</tr></thead><tbody>'+list.map(function(r){
     var d=r.data||{},closed=['closed','resolved','invalid','superseded'].indexOf(r.status)>=0;
     var cells={ID:'<span class="pm-muted pm-nw">'+_pmE(_pmRaidNo(r))+'</span>',Project:'<span class="pm-muted">'+_pmE(_pmProjName(r.projectKey))+'</span>',
-      Risk:'<b style="display:inline-block;min-width:140px">'+_pmE(r.title)+'</b>'+(d.category?' <span class="pm-muted">· '+_pmE(d.category)+'</span>':''),
-      Issue:'<b>'+_pmE(r.title)+'</b>'+(d.escalated?' '+_pmPill('escalated','#dc2626'):''),Assumption:'<b>'+_pmE(r.title)+'</b>',Decision:'<b>'+_pmE(r.title)+'</b>',
+      Risk:'<b style="display:inline-block;min-width:140px">'+_pmE(r.title)+'</b>'+pmChangedBy(r)+(d.category?' <span class="pm-muted">· '+_pmE(d.category)+'</span>':''),
+      Issue:'<b>'+_pmE(r.title)+'</b>'+pmChangedBy(r)+(d.escalated?' '+_pmPill('escalated','#dc2626'):''),Assumption:'<b>'+_pmE(r.title)+'</b>'+pmChangedBy(r),Decision:'<b>'+_pmE(r.title)+'</b>'+pmChangedBy(r),
       Score:(function(){var s=pmRiskScore(r);return s?_pmPill(s+' ('+d.probability+'×'+d.impact+')',_pmHeatColor(s))+(d.trend?' '+({up:'↑',down:'↓',flat:'→'})[d.trend]:''):'—';})(),
       Owner:_pmE(pmPersonName(d.owner)||'—'),'Decided by':_pmE(pmPersonName(d.decidedBy)||'—'),Response:_pmE(d.response||'—'),
       Trigger:d.triggerDate?(d.triggerDate<today&&!closed?'<b style="color:var(--red)">'+_pmDate(d.triggerDate)+'</b>':_pmDate(d.triggerDate)):'—',
@@ -1183,7 +1193,7 @@ function pmRaidDialog(kind,id,key){
     body+=f('Rationale',ta('pmr-rat',d.rationale))+f('Alternatives',ta('pmr-alt',d.alternatives))+f('Decided by',pmPersonSelect('pmr-by',d.decidedBy||''))+f('Date',inp('pmr-date',d.date||_pmToday(),'date'))+f('Impact',ta('pmr-imp',d.impact));
   }
   body+=f('Status',sel('pmr-status',K.statuses,r?r.status:K.statuses[0]));
-  pmModal('<h3>'+_pmIcon('alertTriangle',18)+' '+(r?_pmE(_pmRaidNo(r))+' '+K.one:'New '+K.one)+'<button class="x" onclick="pmCloseModal()">×</button></h3>'+body+
+  pmModal('<h3>'+_pmIcon('alertTriangle',18)+' '+(r?_pmE(_pmRaidNo(r))+' '+K.one:'New '+K.one)+'<button class="x" onclick="pmCloseModal()">×</button></h3>'+pmChangedBy(r,1)+body+
     '<div class="pm-acts">'+(r?'<button class="btn btn-s" style="margin-right:auto;color:var(--red)" onclick="pmCloseModal();pmDel(pmRec(\''+_pmJ(r._lk)+'\'),\''+_pmJ(_pmRaidNo(r))+' deleted\')">Delete</button>':'')+
     (r&&kind==='risk'?'<button class="btn btn-s" onclick="pmRiskToIssue(\''+_pmJ(r._lk)+'\')">It happened → issue</button>':'')+
     '<button class="btn btn-s" onclick="pmCloseModal()">Cancel</button><button class="btn btn-p" id="pmr-save">Save</button></div>',true);
@@ -1249,9 +1259,9 @@ function pmTab_stakeholders(key){
   var html='<div class="pm-bar"><button class="btn btn-p" onclick="pmStakeholderDialog(\''+_pmJ(key)+'\')">'+_pmIcon('plus',14,'#fff')+' Add stakeholder</button><button class="btn btn-s" onclick="pmCommPlanDialog(\''+_pmJ(key)+'\')">＋ Communication</button><span class="sp"></span><button class="btn btn-s" onclick="pmStakeExport(\''+_pmJ(key)+'\')">Excel</button></div>';
   html+='<div class="pm-split wide"><div class="pm-card"><div class="pm-h">Influence / interest</div>'+(list.length?grid:'<div class="pm-muted">Add stakeholders to see them on the grid.</div>')+'</div>'+
     '<div class="pm-card pm-scroll" style="padding:0">'+(list.length?'<table class="pm-table"><thead><tr><th>Stakeholder</th><th>Role</th><th>Strategy</th><th>Attitude</th><th>Engagement</th><th>Needs</th></tr></thead><tbody>'+list.map(function(r){var d=r.data||{};var p=pmPerson(d.personKey);
-      return '<tr class="clk" onclick="pmStakeholderDialog(\''+_pmJ(key)+'\','+r.id+')"><td><b>'+_pmE(p?p.name:'?')+'</b>'+(p&&p.org?'<div class="pm-muted">'+_pmE(p.org)+'</div>':'')+'</td><td>'+_pmE(d.role||'—')+'</td><td>'+_pmE(_pmQuadrant(d.influence,d.interest))+'</td><td>'+_pmE(d.attitude||'—')+'</td><td class="pm-muted">'+_pmE((d.engageNow||'?')+' → '+(d.engageWant||'?'))+'</td><td class="pm-muted" style="max-width:220px">'+_pmE(d.needs||'')+'</td></tr>';}).join('')+'</tbody></table>':'<div class="pm-empty"><b>No stakeholders yet</b>Add the people who care about this project — sponsors, client contacts, approvers.</div>')+'</div></div>';
+      return '<tr class="clk" onclick="pmStakeholderDialog(\''+_pmJ(key)+'\','+r.id+')"><td><b>'+_pmE(p?p.name:'?')+'</b>'+pmChangedBy(r)+(p&&p.org?'<div class="pm-muted">'+_pmE(p.org)+'</div>':'')+'</td><td>'+_pmE(d.role||'—')+'</td><td>'+_pmE(_pmQuadrant(d.influence,d.interest))+'</td><td>'+_pmE(d.attitude||'—')+'</td><td class="pm-muted">'+_pmE((d.engageNow||'?')+' → '+(d.engageWant||'?'))+'</td><td class="pm-muted" style="max-width:220px">'+_pmE(d.needs||'')+'</td></tr>';}).join('')+'</tbody></table>':'<div class="pm-empty"><b>No stakeholders yet</b>Add the people who care about this project — sponsors, client contacts, approvers.</div>')+'</div></div>';
   html+='<div class="pm-card pm-scroll" style="margin-top:12px;padding:0"><div class="pm-h" style="padding:12px 14px 0">'+_pmIcon('mail',15)+' Communication plan</div>'+(plans.length?'<table class="pm-table"><thead><tr><th>What</th><th>Audience</th><th>Channel</th><th>How often</th><th>Owner</th><th>Last sent</th><th>Next due</th><th></th></tr></thead><tbody>'+plans.map(function(r){var d=r.data||{};var next=_pmCommNext(r);var late=next&&next<=today;
-      return '<tr><td class="clk" onclick="pmCommPlanDialog(\''+_pmJ(key)+'\','+r.id+')"><b>'+_pmE(r.title)+'</b></td><td>'+_pmE((d.audience||[]).map(pmPersonName).concat(d.audienceText?[d.audienceText]:[]).join(', ')||'—')+'</td><td>'+_pmE(d.channel||'')+'</td><td>'+_pmE(({weekly:'Weekly',biweekly:'Every 2 weeks',monthly:'Monthly',quarterly:'Quarterly',adhoc:'As needed'})[d.frequency]||'')+'</td><td>'+_pmE(pmPersonName(d.owner)||'You')+'</td><td class="pm-muted">'+(d.lastSent?_pmDate(d.lastSent):'never')+'</td><td>'+(next?(late?'<b style="color:var(--warn)">'+_pmDate(next)+'</b>':_pmDate(next)):'—')+'</td>'+
+      return '<tr><td class="clk" onclick="pmCommPlanDialog(\''+_pmJ(key)+'\','+r.id+')"><b>'+_pmE(r.title)+'</b>'+pmChangedBy(r)+'</td><td>'+_pmE((d.audience||[]).map(pmPersonName).concat(d.audienceText?[d.audienceText]:[]).join(', ')||'—')+'</td><td>'+_pmE(d.channel||'')+'</td><td>'+_pmE(({weekly:'Weekly',biweekly:'Every 2 weeks',monthly:'Monthly',quarterly:'Quarterly',adhoc:'As needed'})[d.frequency]||'')+'</td><td>'+_pmE(pmPersonName(d.owner)||'You')+'</td><td class="pm-muted">'+(d.lastSent?_pmDate(d.lastSent):'never')+'</td><td>'+(next?(late?'<b style="color:var(--warn)">'+_pmDate(next)+'</b>':_pmDate(next)):'—')+'</td>'+
         '<td style="white-space:nowrap"><button class="btn btn-s" style="height:24px;font-size:11px" onclick="pmGo(null,\'reports\');setTimeout(function(){pmReportNew(\''+_pmJ(key)+'\','+r.id+')},50)">Draft report</button> <button class="btn btn-s" style="height:24px;font-size:11px" onclick="pmCommMarkSent(\''+_pmJ(r._lk)+'\')">Mark sent</button></td></tr>';}).join('')+'</tbody></table>':'<div class="pm-empty" style="padding:16px">Plan who hears what and when — e.g. a weekly status email to the client, a monthly steering update.</div>')+'</div>';
   return html;
 }
@@ -1261,7 +1271,7 @@ function pmStakeholderDialog(key,id){
   var r=id?pmRec(id):null,d=r?(r.data||{}):{};
   var s=function(idn,arr,val){return '<select class="inp" id="'+idn+'">'+arr.map(function(o){return '<option'+(o===val?' selected':'')+'>'+_pmE(o)+'</option>';}).join('')+'</select>';};
   var n5=function(idn,val,lo,hi){return '<select class="inp" id="'+idn+'">'+[1,2,3,4,5].map(function(n){return '<option value="'+n+'"'+(Number(val||3)===n?' selected':'')+'>'+n+(n===1?' — '+lo:n===5?' — '+hi:'')+'</option>';}).join('')+'</select>';};
-  pmModal('<h3>'+_pmIcon('user',18)+' '+(r?'Stakeholder':'Add stakeholder')+'<button class="x" onclick="pmCloseModal()">×</button></h3>'+
+  pmModal('<h3>'+_pmIcon('user',18)+' '+(r?'Stakeholder':'Add stakeholder')+'<button class="x" onclick="pmCloseModal()">×</button></h3>'+pmChangedBy(r,1)+
     '<div class="pm-row"><label>Person</label>'+pmPersonSelect('pms-person',d.personKey||'')+'</div>'+
     '<div class="pm-row"><label>Role on project</label><input class="inp" id="pms-role" value="'+_pmE(d.role||'')+'" placeholder="Sponsor, client lead, approver…"></div>'+
     '<div class="pm-row"><label>Influence</label>'+n5('pms-inf',d.influence,'little say','can stop it')+'</div>'+
@@ -1283,7 +1293,7 @@ function pmCommPlanDialog(key,id){
   var stake=pmRecs('stakeholder',key).map(function(s){return (s.data||{}).personKey;}).filter(Boolean);
   var ppl=pmPeopleAll().filter(function(p){return stake.indexOf(p.key)>=0||(d.audience||[]).indexOf(p.key)>=0;});
   if(!ppl.length)ppl=pmPeopleAll();
-  pmModal('<h3>'+_pmIcon('mail',18)+' '+(r?'Communication':'Plan a communication')+'<button class="x" onclick="pmCloseModal()">×</button></h3>'+
+  pmModal('<h3>'+_pmIcon('mail',18)+' '+(r?'Communication':'Plan a communication')+'<button class="x" onclick="pmCloseModal()">×</button></h3>'+pmChangedBy(r,1)+
     '<div class="pm-row"><label>What</label><input class="inp" id="pmc-title" value="'+_pmE(r?r.title:'Weekly status report')+'"></div>'+
     '<div class="pm-row" style="align-items:start"><label>Audience</label><div style="max-height:150px;overflow:auto;border:1px solid var(--bd2);border-radius:6px;padding:6px">'+ppl.map(function(p){return '<label style="display:flex;gap:6px;align-items:center;font-size:12.5px;padding:2px 0"><input type="checkbox" class="pmc-aud" value="'+_pmE(p.key)+'" '+((d.audience||[]).indexOf(p.key)>=0?'checked':'')+'> '+_pmE(p.name)+(p.email?' <span class="pm-muted">'+_pmE(p.email)+'</span>':'')+'</label>';}).join('')+'</div></div>'+
     '<div class="pm-row"><label>Also (free text)</label><input class="inp" id="pmc-audt" value="'+_pmE(d.audienceText||'')+'" placeholder="e.g. Steering committee"></div>'+
@@ -1483,11 +1493,11 @@ function pmTab_changes(key){
     '<div class="pm-bar"><button class="btn btn-p" onclick="pmChangeDialog(\''+_pmJ(key)+'\')">'+_pmIcon('plus',14,'#fff')+' New change request</button><span class="pm-muted">Approved cost changes are added to the budget (Budget tab).</span></div>';
   if(!list.length)return html+'<div class="pm-card pm-empty"><b>No change requests</b>Log scope, schedule or cost changes the client or team asks for, then approve or reject them.</div>';
   return html+'<div class="pm-card pm-scroll" style="padding:0"><table class="pm-table"><thead><tr><th>ID</th><th>Change</th><th>Requested by</th><th>Schedule</th><th>Cost</th><th>Status</th><th>Decided</th></tr></thead><tbody>'+list.map(function(r){var d=r.data||{};
-    return '<tr class="clk" onclick="pmChangeDialog(\''+_pmJ(key)+'\','+r.id+')"><td class="pm-muted">CR-'+(d.no||'?')+'</td><td><b>'+_pmE(r.title)+'</b>'+(d.scope?'<div class="pm-muted">'+_pmE(String(d.scope).slice(0,120))+'</div>':'')+'</td><td>'+_pmE(pmPersonName(d.requestedBy)||d.requestedByText||'—')+'</td><td>'+(d.scheduleDays?d.scheduleDays+' d':'—')+'</td><td>'+(d.costImpact?_pmMoney(d.costImpact):'—')+'</td><td>'+_pmPill(r.status||'proposed',{proposed:'#d97706',approved:'#16a34a',rejected:'#94a3b8',implemented:'#0891b2'}[r.status]||'#64748b')+'</td><td class="pm-muted">'+(d.decidedAt?_pmDate(d.decidedAt):'—')+'</td></tr>';}).join('')+'</tbody></table></div>';
+    return '<tr class="clk" onclick="pmChangeDialog(\''+_pmJ(key)+'\','+r.id+')"><td class="pm-muted">CR-'+(d.no||'?')+'</td><td><b>'+_pmE(r.title)+'</b>'+pmChangedBy(r)+(d.scope?'<div class="pm-muted">'+_pmE(String(d.scope).slice(0,120))+'</div>':'')+'</td><td>'+_pmE(pmPersonName(d.requestedBy)||d.requestedByText||'—')+'</td><td>'+(d.scheduleDays?d.scheduleDays+' d':'—')+'</td><td>'+(d.costImpact?_pmMoney(d.costImpact):'—')+'</td><td>'+_pmPill(r.status||'proposed',{proposed:'#d97706',approved:'#16a34a',rejected:'#94a3b8',implemented:'#0891b2'}[r.status]||'#64748b')+'</td><td class="pm-muted">'+(d.decidedAt?_pmDate(d.decidedAt):'—')+'</td></tr>';}).join('')+'</tbody></table></div>';
 }
 function pmChangeDialog(key,id){
   var r=id?pmRec(id):null,d=r?(r.data||{}):{};
-  pmModal('<h3>'+_pmIcon('refresh',18)+' '+(r?'CR-'+(d.no||''):'New change request')+'<button class="x" onclick="pmCloseModal()">×</button></h3>'+
+  pmModal('<h3>'+_pmIcon('refresh',18)+' '+(r?'CR-'+(d.no||''):'New change request')+'<button class="x" onclick="pmCloseModal()">×</button></h3>'+pmChangedBy(r,1)+
     '<div class="pm-row"><label>Change</label><input class="inp" id="pmcr-title" value="'+_pmE(r?r.title:'')+'"></div>'+
     '<div class="pm-row" style="align-items:start"><label>Scope / description</label><textarea class="inp" id="pmcr-scope" rows="3">'+_pmE(d.scope||'')+'</textarea></div>'+
     '<div class="pm-row"><label>Requested by</label>'+pmPersonSelect('pmcr-by',d.requestedBy||'')+'</div>'+
@@ -1515,14 +1525,14 @@ function pmTab_lessons(key){
   var others=pmRecs('lesson').filter(function(r){return r.projectKey!==key;}).slice(-12).reverse();
   var html='<div class="pm-bar"><button class="btn btn-p" onclick="pmLessonDialog(\''+_pmJ(key)+'\')">'+_pmIcon('plus',14,'#fff')+' Add a lesson</button><button class="btn btn-s" onclick="pmLessonsExport()">Export all lessons</button></div>';
   html+=list.length?'<div class="pm-card pm-scroll" style="padding:0"><table class="pm-table"><thead><tr><th>Lesson</th><th>Category</th><th>Went</th><th>Recommendation</th><th>Date</th></tr></thead><tbody>'+list.map(function(r){var d=r.data||{};
-    return '<tr class="clk" onclick="pmLessonDialog(\''+_pmJ(key)+'\','+r.id+')"><td><b>'+_pmE(r.title)+'</b>'+(d.detail?'<div class="pm-muted">'+_pmE(String(d.detail).slice(0,140))+'</div>':'')+'</td><td>'+_pmE(d.category||'')+'</td><td>'+(d.went==='well'?_pmPill('well','#16a34a'):_pmPill('badly','#dc2626'))+'</td><td>'+_pmE(d.recommendation||'')+'</td><td class="pm-muted">'+_pmDate(d.date)+'</td></tr>';}).join('')+'</tbody></table></div>'
+    return '<tr class="clk" onclick="pmLessonDialog(\''+_pmJ(key)+'\','+r.id+')"><td><b>'+_pmE(r.title)+'</b>'+pmChangedBy(r)+(d.detail?'<div class="pm-muted">'+_pmE(String(d.detail).slice(0,140))+'</div>':'')+'</td><td>'+_pmE(d.category||'')+'</td><td>'+(d.went==='well'?_pmPill('well','#16a34a'):_pmPill('badly','#dc2626'))+'</td><td>'+_pmE(d.recommendation||'')+'</td><td class="pm-muted">'+_pmDate(d.date)+'</td></tr>';}).join('')+'</tbody></table></div>'
     :'<div class="pm-card pm-empty"><b>No lessons yet</b>Capture what went well and what to do differently — now, not at the end when it is forgotten.</div>';
   if(others.length)html+='<div class="pm-card" style="margin-top:12px"><div class="pm-h">'+_pmIcon('lightbulb',15)+' Lessons from other projects</div>'+others.map(function(r){var d=r.data||{};return '<div style="font-size:12.5px;padding:4px 0"><b>'+_pmE(r.title)+'</b> <span class="pm-muted">· '+_pmE(_pmProjName(r.projectKey))+'</span>'+(d.recommendation?' — '+_pmE(d.recommendation):'')+'</div>';}).join('')+'</div>';
   return html;
 }
 function pmLessonDialog(key,id){
   var r=id?pmRec(id):null,d=r?(r.data||{}):{};
-  pmModal('<h3>'+_pmIcon('lightbulb',18)+' Lesson learned<button class="x" onclick="pmCloseModal()">×</button></h3>'+
+  pmModal('<h3>'+_pmIcon('lightbulb',18)+' Lesson learned<button class="x" onclick="pmCloseModal()">×</button></h3>'+pmChangedBy(r,1)+
     '<div class="pm-row"><label>Lesson</label><input class="inp" id="pml2-t" value="'+_pmE(r?r.title:'')+'" placeholder="One line"></div>'+
     '<div class="pm-row"><label>Went</label><select class="inp" id="pml2-w"><option value="well"'+(d.went==='well'?' selected':'')+'>Well — repeat it</option><option value="badly"'+(d.went!=='well'?' selected':'')+'>Badly — avoid it</option></select></div>'+
     '<div class="pm-row"><label>Category</label><select class="inp" id="pml2-c">'+['Planning','Scope','Schedule','Cost','Quality','People','Client','Vendors','Communication','Technical','Process'].map(function(o){return '<option'+(o===d.category?' selected':'')+'>'+o+'</option>';}).join('')+'</select></div>'+
@@ -1704,7 +1714,7 @@ function pmBaselineSave(key){
 function _pmActiveBaseline(key){var lk=pmSettings(key).baselineLk;var b=pmBaselines(key);if(lk==='none')return null;return b.find(function(x){return x._lk===lk||'id'+x.id===lk;})||b[0]||null;}
 function pmMilestoneDialog(key,id){
   var r=id?pmRec(id):null,d=r?(r.data||{}):{};
-  pmModal('<h3>'+_pmIcon('target',18)+' Milestone<button class="x" onclick="pmCloseModal()">×</button></h3>'+
+  pmModal('<h3>'+_pmIcon('target',18)+' Milestone<button class="x" onclick="pmCloseModal()">×</button></h3>'+pmChangedBy(r,1)+
     '<div class="pm-row"><label>Milestone</label><input class="inp" id="pmm-t" value="'+_pmE(r?r.title:'')+'"></div>'+
     '<div class="pm-row"><label>Date</label><input class="inp" type="date" id="pmm-d" value="'+_pmE(d.date||'')+'"></div>'+
     '<div class="pm-row"><label>Done</label><input type="checkbox" id="pmm-done" '+(r&&r.status==='done'?'checked':'')+'></div>'+
@@ -1766,7 +1776,7 @@ function pmTab_schedule(key){
   }).join('');
   // milestone rows (project/PM milestones that are not tasks)
   rows+=ms.length?'<div style="display:flex;height:'+rowH+'px;border-bottom:1px solid var(--bd1);background:var(--s2)"><div class="gl" style="width:'+L+'px;flex:none;padding:6px;font-size:11px;font-weight:700;color:var(--t3)">MILESTONES</div><div style="width:'+W+'px;flex:none"></div></div>'+
-    ms.map(function(m){return '<div style="display:flex;height:'+rowH+'px;border-bottom:1px solid var(--bd1)"><div class="gl" style="width:'+L+'px;flex:none;padding:6px;font-size:12px;cursor:'+(m.id?'pointer':'default')+'" '+(m.id?'onclick="pmMilestoneDialog(\''+_pmJ(key)+'\','+m.id+')"':'')+'>◆ '+_pmE(m.name)+' <span class="pm-muted">'+(m.date?_pmDate(m.date):'no date')+'</span></div><div style="position:relative;width:'+W+'px;flex:none">'+(m.date?'<div title="'+_pmE(m.name)+'" style="position:absolute;left:'+(x(m.date)-7)+'px;top:7px;width:14px;height:14px;transform:rotate(45deg);background:'+(m.done?'#94a3b8':m.date<today?'#dc2626':'#7c3aed')+'"></div>':'')+'</div></div>';}).join(''):'';
+    ms.map(function(m){return '<div style="display:flex;height:'+rowH+'px;border-bottom:1px solid var(--bd1)"><div class="gl" style="width:'+L+'px;flex:none;padding:6px;font-size:12px;cursor:'+(m.id?'pointer':'default')+'" '+(m.id?'onclick="pmMilestoneDialog(\''+_pmJ(key)+'\','+m.id+')"':'')+'>◆ '+_pmE(m.name)+(m.id?pmChangedBy(pmRec(m.id)):'')+' <span class="pm-muted">'+(m.date?_pmDate(m.date):'no date')+'</span></div><div style="position:relative;width:'+W+'px;flex:none">'+(m.date?'<div title="'+_pmE(m.name)+'" style="position:absolute;left:'+(x(m.date)-7)+'px;top:7px;width:14px;height:14px;transform:rotate(45deg);background:'+(m.done?'#94a3b8':m.date<today?'#dc2626':'#7c3aed')+'"></div>':'')+'</div></div>';}).join(''):'';
   var nRows=nodes.length+(ms.length?ms.length+1:0),H=nRows*rowH;
   // dependency arrows
   var pos={};nodes.forEach(function(n,i){pos[n.key]={i:i,n:n};});
@@ -2565,7 +2575,7 @@ function pmTab_resources(key){
   html+='<div class="pm-card pm-scroll" style="padding:0"><table class="pm-table"><thead><tr><th>Person</th><th>Capacity</th>'+L.cols.map(function(c){return '<th style="text-align:center">'+_pmDate(c)+'</th>';}).join('')+'</tr></thead><tbody>'+
     L.rows.map(function(r,ri){var over=r.h.some(function(h){return h>r.cap;});return '<tr><td><b>'+_pmE(r.name)+'</b>'+(over?' '+_pmPill('over','#dc2626'):'')+'</td><td class="pm-muted">'+r.cap+'h</td>'+r.h.map(function(h,i){return cell(h,r.cap,'pmResCell(\''+_pmJ(key)+'\','+ri+','+i+')');}).join('')+'</tr>';}).join('')+'</tbody></table></div>';
   if(allocs.length)html+='<div class="pm-card pm-scroll" style="margin-top:12px;padding:0"><div class="pm-h" style="padding:12px 14px 0">Allocations</div><table class="pm-table"><thead><tr><th>Person</th>'+(key==='all'?'<th>Project</th>':'')+'<th>Role</th><th>Amount</th><th>From</th><th>To</th></tr></thead><tbody>'+allocs.map(function(a){var d=a.data||{};
-    return '<tr class="clk" onclick="pmAllocDialog(\''+_pmJ(a.projectKey)+'\','+a.id+')"><td><b>'+_pmE(pmPersonName(d.personKey))+'</b></td>'+(key==='all'?'<td class="pm-muted">'+_pmE(_pmProjName(a.projectKey))+'</td>':'')+'<td>'+_pmE(d.role||'')+'</td><td>'+(d.unit==='pct'?d.amount+'%':d.amount+' h/wk')+'</td><td class="pm-muted">'+(d.from?_pmDate(d.from):'—')+'</td><td class="pm-muted">'+(d.to?_pmDate(d.to):'—')+'</td></tr>';}).join('')+'</tbody></table></div>';
+    return '<tr class="clk" onclick="pmAllocDialog(\''+_pmJ(a.projectKey)+'\','+a.id+')"><td><b>'+_pmE(pmPersonName(d.personKey))+'</b>'+pmChangedBy(a)+'</td>'+(key==='all'?'<td class="pm-muted">'+_pmE(_pmProjName(a.projectKey))+'</td>':'')+'<td>'+_pmE(d.role||'')+'</td><td>'+(d.unit==='pct'?d.amount+'%':d.amount+' h/wk')+'</td><td class="pm-muted">'+(d.from?_pmDate(d.from):'—')+'</td><td class="pm-muted">'+(d.to?_pmDate(d.to):'—')+'</td></tr>';}).join('')+'</tbody></table></div>';
   return html;
 }
 function pmResCell(key,ri,ci){
@@ -2576,7 +2586,7 @@ function pmResCell(key,ri,ci){
 }
 function pmAllocDialog(key,id){
   var r=id?pmRec(id):null,d=r?(r.data||{}):{};var all=key==='all'&&!r;
-  pmModal('<h3>'+_pmIcon('barChart',18)+' Allocation<button class="x" onclick="pmCloseModal()">×</button></h3>'+
+  pmModal('<h3>'+_pmIcon('barChart',18)+' Allocation<button class="x" onclick="pmCloseModal()">×</button></h3>'+pmChangedBy(r,1)+
     (all?'<div class="pm-row"><label>Project</label><select class="inp" id="pma-proj">'+pmProjects().map(function(p){return '<option value="'+_pmE(p.key)+'">'+_pmE(p.name)+'</option>';}).join('')+'</select></div>':'')+
     '<div class="pm-row"><label>Person</label>'+pmPersonSelect('pma-person',d.personKey||'')+'</div>'+
     '<div class="pm-row"><label>Role</label><input class="inp" id="pma-role" value="'+_pmE(d.role||'')+'" placeholder="e.g. Analyst, Developer"></div>'+
@@ -2733,8 +2743,8 @@ function pmTab_budget(key){
   costs.forEach(function(r){var d=r.data||{};var c=d.category||'Other';(byCat[c]=byCat[c]||{plan:0,act:0}).act+=Number(d.amount)||0;});
   if(ev.labor.cost)(byCat.Labor=byCat.Labor||{plan:0,act:0}).act+=ev.labor.cost;
   html+='<div class="pm-grid2"><div class="pm-card pm-scroll" style="padding:0"><div class="pm-h" style="padding:12px 14px 0">By category</div><table class="pm-table"><thead><tr><th>Category</th><th>Planned</th><th>Actual</th><th>Left</th></tr></thead><tbody>'+Object.keys(byCat).sort().map(function(c){var x=byCat[c];return '<tr><td>'+_pmE(c)+'</td><td>'+_pmMoney(x.plan)+'</td><td>'+_pmMoney(x.act)+'</td><td style="color:'+(x.plan-x.act<0?'#dc2626':'inherit')+'">'+_pmMoney(x.plan-x.act)+'</td></tr>';}).join('')+'</tbody></table></div>'+
-    '<div class="pm-card pm-scroll" style="padding:0"><div class="pm-h" style="padding:12px 14px 0">Budget lines</div>'+(lines.length?'<table class="pm-table"><thead><tr><th>Line</th><th>Category</th><th>WBS element</th><th>Amount</th></tr></thead><tbody>'+lines.map(function(r){var d=r.data||{};return '<tr class="clk" onclick="pmBudgetLineDialog(\''+_pmJ(key)+'\','+r.id+')"><td>'+_pmE(r.title)+(d.reserve?' '+_pmPill('reserve','#7c3aed'):'')+'</td><td>'+_pmE(d.category||'')+'</td><td class="pm-muted">'+_pmE(_pmWbsElName(key,d.wbsKey))+'</td><td>'+_pmMoney(d.amount)+'</td></tr>';}).join('')+'</tbody></table>':'<div class="pm-empty" style="padding:14px">No lines yet.</div>')+'</div></div>';
-  html+='<div class="pm-card pm-scroll" style="margin-top:12px;padding:0"><div class="pm-h" style="padding:12px 14px 0">Actual costs</div>'+(costs.length?'<table class="pm-table"><thead><tr><th>Date</th><th>What</th><th>Category</th><th>Amount</th></tr></thead><tbody>'+costs.map(function(r){var d=r.data||{};return '<tr class="clk" onclick="pmCostDialog(\''+_pmJ(key)+'\','+r.id+')"><td class="pm-muted">'+_pmDate(d.date)+'</td><td>'+_pmE(r.title)+'</td><td>'+_pmE(d.category||'')+'</td><td>'+_pmMoney(d.amount)+'</td></tr>';}).join('')+'</tbody></table>':'<div class="pm-empty" style="padding:14px">No costs logged yet.</div>')+'</div>';
+    '<div class="pm-card pm-scroll" style="padding:0"><div class="pm-h" style="padding:12px 14px 0">Budget lines</div>'+(lines.length?'<table class="pm-table"><thead><tr><th>Line</th><th>Category</th><th>WBS element</th><th>Amount</th></tr></thead><tbody>'+lines.map(function(r){var d=r.data||{};return '<tr class="clk" onclick="pmBudgetLineDialog(\''+_pmJ(key)+'\','+r.id+')"><td>'+_pmE(r.title)+pmChangedBy(r)+(d.reserve?' '+_pmPill('reserve','#7c3aed'):'')+'</td><td>'+_pmE(d.category||'')+'</td><td class="pm-muted">'+_pmE(_pmWbsElName(key,d.wbsKey))+'</td><td>'+_pmMoney(d.amount)+'</td></tr>';}).join('')+'</tbody></table>':'<div class="pm-empty" style="padding:14px">No lines yet.</div>')+'</div></div>';
+  html+='<div class="pm-card pm-scroll" style="margin-top:12px;padding:0"><div class="pm-h" style="padding:12px 14px 0">Actual costs</div>'+(costs.length?'<table class="pm-table"><thead><tr><th>Date</th><th>What</th><th>Category</th><th>Amount</th></tr></thead><tbody>'+costs.map(function(r){var d=r.data||{};return '<tr class="clk" onclick="pmCostDialog(\''+_pmJ(key)+'\','+r.id+')"><td class="pm-muted">'+_pmDate(d.date)+'</td><td>'+_pmE(r.title)+pmChangedBy(r)+'</td><td>'+_pmE(d.category||'')+'</td><td>'+_pmMoney(d.amount)+'</td></tr>';}).join('')+'</tbody></table>':'<div class="pm-empty" style="padding:14px">No costs logged yet.</div>')+'</div>';
   return html;
 }
 /** WBS element picker for budget lines and costs (only when the project has a WBS). */
@@ -2783,7 +2793,7 @@ function _pmAtlasTeamCost(aid){
 }
 function pmBudgetLineDialog(key,id){
   var r=id?pmRec(id):null,d=r?(r.data||{}):{};
-  pmModal('<h3>'+_pmIcon('target',18)+' Budget line<button class="x" onclick="pmCloseModal()">×</button></h3>'+
+  pmModal('<h3>'+_pmIcon('target',18)+' Budget line<button class="x" onclick="pmCloseModal()">×</button></h3>'+pmChangedBy(r,1)+
     '<div class="pm-row"><label>Line</label><input class="inp" id="pmb-t" value="'+_pmE(r?r.title:'')+'" placeholder="e.g. Developer hours, AWS hosting"></div>'+
     '<div class="pm-row"><label>Category</label><select class="inp" id="pmb-c">'+PM_COST_CATS.map(function(c){return '<option'+(c===(d.category||'Labor')?' selected':'')+'>'+c+'</option>';}).join('')+'</select></div>'+
     '<div class="pm-row"><label>Planned amount ($)</label><input class="inp" type="number" id="pmb-a" value="'+_pmE(d.amount||'')+'"></div>'+
@@ -2795,7 +2805,7 @@ function pmBudgetLineDialog(key,id){
 }
 function pmCostDialog(key,id){
   var r=id?pmRec(id):null,d=r?(r.data||{}):{};
-  pmModal('<h3>'+_pmIcon('target',18)+' Actual cost<button class="x" onclick="pmCloseModal()">×</button></h3>'+
+  pmModal('<h3>'+_pmIcon('target',18)+' Actual cost<button class="x" onclick="pmCloseModal()">×</button></h3>'+pmChangedBy(r,1)+
     '<div class="pm-row"><label>What</label><input class="inp" id="pmk-t" value="'+_pmE(r?r.title:'')+'" placeholder="e.g. Invoice #1042 — subcontractor"></div>'+
     '<div class="pm-row"><label>Date</label><input class="inp" type="date" id="pmk-d" value="'+_pmE(d.date||_pmToday())+'"></div>'+
     '<div class="pm-row"><label>Category</label><select class="inp" id="pmk-c">'+PM_COST_CATS.map(function(c){return '<option'+(c===(d.category||'Other')?' selected':'')+'>'+c+'</option>';}).join('')+'</select></div>'+
@@ -2854,7 +2864,7 @@ function pmTab_contract(key){
   if(pr&&pr.source==='atlas'&&(pr.rec.clins||[]).length)html+='<div class="pm-muted" style="font-size:12px;margin-bottom:8px">Atlas lists '+pr.rec.clins.length+' CLIN'+(pr.rec.clins.length===1?'':'s')+' for this project (Budget tab). Add them here to track funding and billing per CLIN.</div>';
   if(!H)return html+'<div class="pm-card pm-empty"><b>No contract yet</b>Record the contract number, customer, type, period of performance, ceiling and funding. LevelUp then warns you when funding will run out before the work is done, tracks invoices against earned value, and keeps deliverables (CDRLs) on time.</div>';
   var d=H.d,k=function(v,l,c,t){return '<div class="pm-kpi" title="'+_pmE(t||'')+'"><b'+(c?' style="color:'+c+'"':'')+'>'+v+'</b><span>'+l+'</span></div>';};
-  html+='<div class="pm-card" style="margin-bottom:12px"><div style="display:flex;flex-wrap:wrap;gap:6px 18px;align-items:baseline"><b style="font-size:15px">'+_pmE(H.rec.title||'Contract')+'</b>'+(d.number?'<span class="pm-muted">'+_pmE(d.number)+'</span>':'')+(d.type?_pmPill(d.type,'#0891b2'):'')+(d.customer?'<span>'+_pmE(d.customer)+'</span>':'')+
+  html+='<div class="pm-card" style="margin-bottom:12px"><div style="display:flex;flex-wrap:wrap;gap:6px 18px;align-items:baseline"><b style="font-size:15px">'+_pmE(H.rec.title||'Contract')+'</b>'+pmChangedBy(H.rec)+(d.number?'<span class="pm-muted">'+_pmE(d.number)+'</span>':'')+(d.type?_pmPill(d.type,'#0891b2'):'')+(d.customer?'<span>'+_pmE(d.customer)+'</span>':'')+
     (H.pop0||H.pop1?'<span class="pm-muted">Period of performance '+_pmDate(H.pop0)+' → '+_pmDate(H.pop1)+'</span>':'')+(d.co?'<span class="pm-muted">CO '+_pmE(d.co)+'</span>':'')+(d.cor?'<span class="pm-muted">COR '+_pmE(d.cor)+'</span>':'')+'</div>'+
     (H.popPct!=null?'<div style="margin-top:10px;font-size:12px"><div style="display:flex;justify-content:space-between"><span>Time used '+H.popPct+'%</span><span>Work done '+H.earnedPct+'%</span></div><div style="position:relative;height:8px;background:var(--s2);border-radius:4px;margin-top:3px"><div style="position:absolute;left:0;top:0;bottom:0;width:'+H.popPct+'%;background:#94a3b8;border-radius:4px"></div><div style="position:absolute;left:0;top:2px;height:4px;width:'+H.earnedPct+'%;background:'+(H.earnedPct+5<H.popPct?'#dc2626':'#16a34a')+';border-radius:4px"></div></div></div>':'')+'</div>';
   if(H.warn.length)html+='<div class="pm-card" style="margin-bottom:12px;border-left:3px solid #dc2626">'+H.warn.map(function(w){return '<div style="font-size:13px;margin:3px 0;color:'+(w.sev==='red'?'#dc2626':'#d97706')+'">⚠ '+_pmE(w.text)+'</div>';}).join('')+'</div>';
@@ -2865,20 +2875,20 @@ function pmTab_contract(key){
   var dl=H.dlv.slice().sort(function(a,b){return String((a.data||{}).due||'9999').localeCompare(String((b.data||{}).due||'9999'));});
   var dPill=function(r){var x=r.data||{},st=r.status||'pending';var late=_pmIsYmd(x.due)&&x.due<_pmToday()&&st!=='submitted'&&(st!=='accepted'||(x.freq&&x.freq!=='once'));return late?_pmPill('overdue','#dc2626'):_pmPill(st,{pending:'#64748b',submitted:'#d97706',accepted:'#16a34a',rejected:'#dc2626'}[st]||'#64748b');};
   html+='<div class="pm-card pm-scroll" style="padding:0;margin-bottom:12px"><div class="pm-h" style="padding:12px 14px 0">Deliverables (CDRLs)</div>'+(dl.length?'<table class="pm-table"><thead><tr><th>CDRL</th><th>Deliverable</th><th>Due</th><th>How often</th><th>Status</th><th></th></tr></thead><tbody>'+dl.map(function(r){var x=r.data||{};
-    return '<tr><td class="pm-muted">'+_pmE(x.cdrl||'')+'</td><td class="clk" onclick="pmDeliverableDialog(\''+K+'\','+r.id+')"><b>'+_pmE(r.title)+'</b>'+((x.history||[]).length?'<div class="pm-muted" style="font-size:11.5px">Last submitted '+_pmDate(x.history[x.history.length-1].submitted)+'</div>':'')+'</td><td>'+_pmDate(x.due)+'</td><td class="pm-muted">'+_pmE(PM_DLV_FREQ[x.freq||'once'])+'</td><td>'+dPill(r)+'</td>'+
+    return '<tr><td class="pm-muted">'+_pmE(x.cdrl||'')+'</td><td class="clk" onclick="pmDeliverableDialog(\''+K+'\','+r.id+')"><b>'+_pmE(r.title)+'</b>'+pmChangedBy(r)+((x.history||[]).length?'<div class="pm-muted" style="font-size:11.5px">Last submitted '+_pmDate(x.history[x.history.length-1].submitted)+'</div>':'')+'</td><td>'+_pmDate(x.due)+'</td><td class="pm-muted">'+_pmE(PM_DLV_FREQ[x.freq||'once'])+'</td><td>'+dPill(r)+'</td>'+
       '<td style="white-space:nowrap">'+(r.status!=='submitted'&&!(r.status==='accepted'&&(x.freq||'once')==='once')?'<button class="btn btn-s" style="height:26px" onclick="pmDeliverableSubmit('+r.id+')">Submitted</button>':'')+(r.status==='submitted'?'<button class="btn btn-s" style="height:26px" onclick="pmDeliverableSet('+r.id+',\'accepted\')">Accepted</button><button class="btn btn-s" style="height:26px" onclick="pmDeliverableSet('+r.id+',\'rejected\')">Rejected</button>':'')+'</td></tr>';}).join('')+'</tbody></table>':'<div class="pm-empty" style="padding:14px">No deliverables yet.</div>')+'</div>';
   // CLINs + invoices
   html+='<div class="pm-grid2"><div class="pm-card pm-scroll" style="padding:0"><div class="pm-h" style="padding:12px 14px 0">CLINs</div>'+(H.clins.length?'<table class="pm-table"><thead><tr><th>CLIN</th><th>Title</th><th>Type</th><th>Ceiling</th><th>Funded</th><th>Billed</th></tr></thead><tbody>'+H.clins.map(function(r){var x=r.data||{};var b=H.inv.filter(function(i){return (i.data||{}).clin===String(r.id)&&(i.status==='submitted'||i.status==='paid');}).reduce(function(s,i){return s+(Number((i.data||{}).amount)||0);},0);
-      return '<tr class="clk" onclick="pmClinDialog(\''+K+'\','+r.id+')"><td>'+_pmE(x.number||'')+'</td><td>'+_pmE(r.title)+'</td><td class="pm-muted">'+_pmE(x.type||'')+'</td><td>'+_pmMoney(x.ceiling)+'</td><td>'+_pmMoney(x.funded)+'</td><td'+(Number(x.funded)&&b>Number(x.funded)?' style="color:var(--red)"':'')+'>'+_pmMoney(b)+'</td></tr>';}).join('')+'</tbody></table>':'<div class="pm-empty" style="padding:14px">No CLINs — optional; the contract’s own ceiling and funding are used.</div>')+'</div>'+
+      return '<tr class="clk" onclick="pmClinDialog(\''+K+'\','+r.id+')"><td>'+_pmE(x.number||'')+'</td><td>'+_pmE(r.title)+pmChangedBy(r)+'</td><td class="pm-muted">'+_pmE(x.type||'')+'</td><td>'+_pmMoney(x.ceiling)+'</td><td>'+_pmMoney(x.funded)+'</td><td'+(Number(x.funded)&&b>Number(x.funded)?' style="color:var(--red)"':'')+'>'+_pmMoney(b)+'</td></tr>';}).join('')+'</tbody></table>':'<div class="pm-empty" style="padding:14px">No CLINs — optional; the contract’s own ceiling and funding are used.</div>')+'</div>'+
     '<div class="pm-card pm-scroll" style="padding:0"><div class="pm-h" style="padding:12px 14px 0">Invoices</div>'+(H.inv.length?'<table class="pm-table"><thead><tr><th>Invoice</th><th>Date</th><th>Amount</th><th>Status</th></tr></thead><tbody>'+H.inv.slice().sort(function(a,b){return String((b.data||{}).date||'').localeCompare(String((a.data||{}).date||''));}).map(function(r){var x=r.data||{};
-      return '<tr class="clk" onclick="pmInvoiceDialog(\''+K+'\','+r.id+')"><td>'+_pmE(r.title)+'</td><td class="pm-muted">'+_pmDate(x.date)+'</td><td>'+_pmMoney(x.amount)+'</td><td>'+_pmPill(r.status||'draft',{draft:'#64748b',submitted:'#d97706',paid:'#16a34a'}[r.status||'draft']||'#64748b')+'</td></tr>';}).join('')+'</tbody></table>':'<div class="pm-empty" style="padding:14px">No invoices yet.</div>')+'</div></div>';
+      return '<tr class="clk" onclick="pmInvoiceDialog(\''+K+'\','+r.id+')"><td>'+_pmE(r.title)+pmChangedBy(r)+'</td><td class="pm-muted">'+_pmDate(x.date)+'</td><td>'+_pmMoney(x.amount)+'</td><td>'+_pmPill(r.status||'draft',{draft:'#64748b',submitted:'#d97706',paid:'#16a34a'}[r.status||'draft']||'#64748b')+'</td></tr>';}).join('')+'</tbody></table>':'<div class="pm-empty" style="padding:14px">No invoices yet.</div>')+'</div></div>';
   if(d.notes)html+='<div class="pm-card" style="margin-top:12px;font-size:13px;white-space:pre-wrap">'+_pmE(d.notes)+'</div>';
   return html;
 }
 function pmContractDialog(key){
   var r=pmContract(key),d=r?(r.data||{}):{};
   var row=function(l,id,v,type){return '<div class="pm-row"><label for="'+id+'">'+l+'</label><input class="inp" id="'+id+'"'+(type?' type="'+type+'"':'')+' value="'+_pmE(v==null?'':String(v))+'"></div>';};
-  pmModal('<h3>'+_pmIcon('shield',18)+' Contract<button class="x" onclick="pmCloseModal()">×</button></h3>'+
+  pmModal('<h3>'+_pmIcon('shield',18)+' Contract<button class="x" onclick="pmCloseModal()">×</button></h3>'+pmChangedBy(r,1)+
     row('Contract name','pmct-t',r?r.title:_pmProjName(key))+row('Contract number','pmct-no',d.number)+row('Customer / agency','pmct-cu',d.customer)+
     '<div class="pm-row"><label for="pmct-ty">Type</label><select class="inp" id="pmct-ty"><option value="">—</option>'+PM_CONTRACT_TYPES.map(function(t){return '<option'+(t===d.type?' selected':'')+'>'+_pmE(t)+'</option>';}).join('')+'</select></div>'+
     row('Period of performance — start','pmct-p0',d.popStart,'date')+row('Period of performance — end','pmct-p1',d.popEnd,'date')+
@@ -2893,7 +2903,7 @@ function pmContractDialog(key){
 }
 function pmClinDialog(key,id){
   var r=id?pmRec(id):null,d=r?(r.data||{}):{};
-  pmModal('<h3>'+_pmIcon('list',18)+' CLIN<button class="x" onclick="pmCloseModal()">×</button></h3>'+
+  pmModal('<h3>'+_pmIcon('list',18)+' CLIN<button class="x" onclick="pmCloseModal()">×</button></h3>'+pmChangedBy(r,1)+
     '<div class="pm-row"><label for="pmcl-no">CLIN number</label><input class="inp" id="pmcl-no" value="'+_pmE(d.number||'')+'" placeholder="0001"></div>'+
     '<div class="pm-row"><label for="pmcl-t">Title</label><input class="inp" id="pmcl-t" value="'+_pmE(r?r.title:'')+'"></div>'+
     '<div class="pm-row"><label for="pmcl-ty">Type</label><select class="inp" id="pmcl-ty"><option value="">—</option>'+['FFP','T&M','LH','CPFF','CPIF','CPAF','ODC','Option'].map(function(t){return '<option'+(t===d.type?' selected':'')+'>'+_pmE(t)+'</option>';}).join('')+'</select></div>'+
@@ -2906,7 +2916,7 @@ function pmClinDialog(key,id){
 function pmInvoiceDialog(key,id){
   var r=id?pmRec(id):null,d=r?(r.data||{}):{},clins=pmRecs('clin',key);
   var n=1+pmRecs('invoice',key).length;
-  pmModal('<h3>'+_pmIcon('mail',18)+' Invoice<button class="x" onclick="pmCloseModal()">×</button></h3>'+
+  pmModal('<h3>'+_pmIcon('mail',18)+' Invoice<button class="x" onclick="pmCloseModal()">×</button></h3>'+pmChangedBy(r,1)+
     '<div class="pm-row"><label for="pmin-t">Invoice</label><input class="inp" id="pmin-t" value="'+_pmE(r?r.title:'INV-'+String(n).padStart(3,'0'))+'"></div>'+
     '<div class="pm-row"><label for="pmin-d">Date</label><input class="inp" type="date" id="pmin-d" value="'+_pmE(d.date||_pmToday())+'"></div>'+
     '<div class="pm-row"><label for="pmin-a">Amount ($)</label><input class="inp" type="number" id="pmin-a" value="'+_pmE(d.amount==null?'':String(d.amount))+'"></div>'+
@@ -2920,7 +2930,7 @@ function pmInvoiceDialog(key,id){
 }
 function pmDeliverableDialog(key,id){
   var r=id?pmRec(id):null,d=r?(r.data||{}):{};
-  pmModal('<h3>'+_pmIcon('checkCircle',18)+' Deliverable<button class="x" onclick="pmCloseModal()">×</button></h3>'+
+  pmModal('<h3>'+_pmIcon('checkCircle',18)+' Deliverable<button class="x" onclick="pmCloseModal()">×</button></h3>'+pmChangedBy(r,1)+
     '<div class="pm-row"><label for="pmdv-t">Deliverable</label><input class="inp" id="pmdv-t" value="'+_pmE(r?r.title:'')+'" placeholder="e.g. Monthly status report"></div>'+
     '<div class="pm-row"><label for="pmdv-c">CDRL / item no.</label><input class="inp" id="pmdv-c" value="'+_pmE(d.cdrl||'')+'" placeholder="A001"></div>'+
     '<div class="pm-row"><label for="pmdv-d">'+(r?'Next due':'Due')+'</label><input class="inp" type="date" id="pmdv-d" value="'+_pmE(d.due||'')+'"></div>'+
