@@ -9,6 +9,8 @@
  *   pm.nudge            email a delegate a status request (owner clicked it)
  *   pm.emailReport      email a stakeholder report the owner wrote/approved
  *   pm.runNudgesNow     run the auto follow-up pass now (Settings test)
+ *   pm.sharedProject    -340: a shared project's (or program's) PM records, summarized
+ *   pm.sharedRecordUpdate  -342: a teammate changes one of those records (checked fields only)
  *
  * Every row is scoped to ctx.user.id — the PM data is the owner's own
  * working file; delegates outside LevelUp only ever see the e-mails.
@@ -23,7 +25,7 @@ import { knownRecipientEmails, processDelegationNudges, sendDelegateNudge } from
 import { sendEmail } from "../_core/sendEmail";
 import { spendQuota } from "../_core/quota";
 import { _allParsedBlobs, _idAssigned, _people, _sharedProjectIds, isOwnerCtxUser } from "./appData";
-import { personKeysOf, summarizePmRecords } from "../_core/pmShare";
+import { cleanSharedEdit, PM_SHARED_EDIT, personKeysOf, summarizePmRecords } from "../_core/pmShare";
 import { sameWorkspace, scopeIds } from "../_core/workspace";
 
 const KINDS = ["delegation", "raci", "risk", "issue", "assumption", "decision", "stakeholder", "commplan", "report",
@@ -148,6 +150,61 @@ const personInput = z.object({
   notes: z.string().max(5000).nullable().optional(),
 });
 
+/**
+ * -340/-342: may `user` see and change `ownerId`'s PM records under this key ("p:<project>" or
+ * "g:<program>")? Same workspace, and the project is shared with them by id — directly or
+ * through its portfolio, the rule for its tasks and notes (-339) — or the program names them.
+ * The workspace owner may for every member's.
+ */
+async function pmShareAllowed(db: any, user: any, ownerId: number, key: string): Promise<boolean> {
+  const m = /^(p|g):(.+)$/.exec(String(key || ""));
+  if (!m || ownerId === user.id) return false;
+  if (!(await sameWorkspace(user, ownerId))) return false;
+  if (await isOwnerCtxUser(user)) return true;
+  if (m[1] === "g") {
+    const blob = (await _allParsedBlobs(db, "programs", [], await scopeIds(user))).find((r) => r.userId === ownerId);
+    return Array.isArray(blob?.value) && blob!.value.some((p: any) => p && String(p.id) === m[2] && _idAssigned(p, user.id));
+  }
+  return !!(await _sharedProjectIds(db, user)).get(ownerId)?.has(m[2]);
+}
+async function pmShareRows(db: any, ownerId: number, key: string) {
+  // tenancy: callers checked pmShareAllowed (same workspace, shared with the caller) first
+  const rows = await db.select().from(pmRecords).where(and(eq(pmRecords.userId, ownerId), eq(pmRecords.projectKey, key))).limit(5000);
+  return rows.filter((r: any) => !r.deletedAt).map(shapeRecord);
+}
+/**
+ * Names for the person keys in these records, and the people a teammate may pick in an edit:
+ * the workspace's members plus whoever the project's records already name. (Never the owner's
+ * whole people list or Contacts.)
+ */
+async function pmShareNames(db: any, user: any, ownerId: number, live: any[]) {
+  const keys = new Set<string>();
+  for (const r of live) for (const k of personKeysOf(r)) keys.add(k);
+  const names = new Map<string, string>();
+  const members = await _people(user);
+  for (const u of members) names.set("u:" + u.id, u.name || "Teammate");
+  names.set("me", members.find((u) => u.id === ownerId)?.name || "Owner");
+  if (Array.from(keys).some((k) => k.startsWith("p:"))) {
+    // tenancy: the owner's own project people, after pmShareAllowed
+    const pp = await db.select({ id: pmPeople.id, name: pmPeople.name }).from(pmPeople).where(eq(pmPeople.userId, ownerId));
+    for (const p of pp as any[]) names.set("p:" + p.id, p.name);
+  }
+  if (Array.from(keys).some((k) => k.startsWith("c:"))) {
+    try {
+      const blob = (await _allParsedBlobs(db, "contacts", [], [ownerId])).find((r) => r.userId === ownerId);
+      if (Array.isArray(blob?.value)) for (const c of blob!.value) if (c && c.id != null) names.set("c:" + c.id, String(c.name || "Contact"));
+    } catch { /* names fall back to "(someone)" */ }
+  }
+  const nameOf = (k: string) => names.get(k) || "(someone)";
+  const people: Array<{ key: string; name: string }> = [];
+  const seen = new Set<string>();
+  const add = (key: string) => { if (!seen.has(key)) { seen.add(key); people.push({ key, name: nameOf(key) }); } };
+  for (const k of Array.from(keys)) if (!k.startsWith("u:")) add(k);
+  for (const u of members) if (!(keys.has("me") && u.id === ownerId)) add("u:" + u.id);
+  people.sort((a, b) => a.name.localeCompare(b.name));
+  return { nameOf, people };
+}
+
 export const pmRouter = router({
   bootstrap: protectedProcedure.query(async ({ ctx }) => {
     const db = await requireDb();
@@ -248,10 +305,8 @@ export const pmRouter = router({
   }),
 
   /**
-   * -340: the PM records of a project (or program) another member shares with me, read-only
-   * and summarized (_core/pmShare.ts). Allowed when the project is shared with me by id —
-   * directly or through its portfolio, the same rule as its tasks and notes (-339) — or the
-   * program names me; the workspace owner sees every member's.
+   * -340: the PM records of a project (or program) another member shares with me, summarized
+   * (_core/pmShare.ts); -342: with what I may change in each and the people I may pick.
    */
   sharedProject: protectedProcedure.input(z.object({
     ownerUserId: z.number().int(),
@@ -262,39 +317,49 @@ export const pmRouter = router({
     const ownerId = input.ownerUserId;
     const isProgram = input.programId != null && input.programId !== "";
     const id = String(isProgram ? input.programId : (input.projectId ?? ""));
-    if (!id || ownerId === ctx.user.id) return { ok: true as const, groups: [] as any[] };
+    if (!id || ownerId === ctx.user.id) return { ok: true as const, groups: [] as any[], people: [] as any[] };
     if (!(await sameWorkspace(ctx.user, ownerId))) throw new TRPCError({ code: "NOT_FOUND", message: "No such project" });
-    let allowed = await isOwnerCtxUser(ctx.user as any);
-    if (!allowed && isProgram) {
-      const blob = (await _allParsedBlobs(db, "programs", [], await scopeIds(ctx.user))).find((r) => r.userId === ownerId);
-      allowed = Array.isArray(blob?.value) && blob!.value.some((p: any) => p && String(p.id) === id && _idAssigned(p, ctx.user.id));
-    } else if (!allowed) {
-      allowed = !!(await _sharedProjectIds(db, ctx.user)).get(ownerId)?.has(id);
-    }
-    if (!allowed) throw new TRPCError({ code: "FORBIDDEN", message: "That project isn't shared with you" });
-    // tenancy: the owner is in the caller's workspace (sameWorkspace above) and shares this project with them
-    const rows = await db.select().from(pmRecords).where(and(eq(pmRecords.userId, ownerId), eq(pmRecords.projectKey, (isProgram ? "g:" : "p:") + id))).limit(5000);
-    const live = rows.filter((r: any) => !r.deletedAt).map(shapeRecord);
-    const keys = new Set<string>();
-    for (const r of live) for (const k of personKeysOf(r)) keys.add(k);
-    const names = new Map<string, string>();
-    if (keys.size) {
-      const people = await _people(ctx.user);
-      for (const u of people) names.set("u:" + u.id, u.name || "Teammate");
-      names.set("me", people.find((u) => u.id === ownerId)?.name || "Owner");
-      if (Array.from(keys).some((k) => k.startsWith("p:"))) {
-        // tenancy: the owner's own project people, same check as above
-        const pp = await db.select({ id: pmPeople.id, name: pmPeople.name }).from(pmPeople).where(eq(pmPeople.userId, ownerId));
-        for (const p of pp as any[]) names.set("p:" + p.id, p.name);
-      }
-      if (Array.from(keys).some((k) => k.startsWith("c:"))) {
-        try {
-          const blob = (await _allParsedBlobs(db, "contacts", [], [ownerId])).find((r) => r.userId === ownerId);
-          if (Array.isArray(blob?.value)) for (const c of blob!.value) if (c && c.id != null) names.set("c:" + c.id, String(c.name || "Contact"));
-        } catch { /* names fall back below */ }
-      }
-    }
-    return { ok: true as const, groups: summarizePmRecords(live, (k) => names.get(k) || "(someone)") };
+    const key = (isProgram ? "g:" : "p:") + id;
+    if (!(await pmShareAllowed(db, ctx.user, ownerId, key))) throw new TRPCError({ code: "FORBIDDEN", message: "That project isn't shared with you" });
+    const live = await pmShareRows(db, ownerId, key);
+    const { nameOf, people } = await pmShareNames(db, ctx.user, ownerId, live);
+    const groups = summarizePmRecords(live, nameOf);
+    return { ok: true as const, groups, people: groups.some((g) => g.edit) ? people : [] };
+  }),
+
+  /**
+   * -342: a teammate changes one PM record of a project shared with them. Only the fields
+   * PM_SHARED_EDIT lists for its kind (title, status, plain fields; never delegations, RACI,
+   * WBS, baselines or reports), each checked by cleanSharedEdit. `baseRev` is the record's
+   * data._rev they saw: if it has moved on (the owner or someone else saved since), nothing is
+   * written and conflict comes back. Who changed it is kept in data._sharedEdit.
+   */
+  sharedRecordUpdate: protectedProcedure.input(z.object({
+    ownerUserId: z.number().int(),
+    id: z.number().int(),
+    baseRev: z.number().int().min(0),
+    values: z.record(z.string().max(40), z.union([z.string().max(5000), z.number(), z.boolean(), z.null()])),
+  })).mutation(async ({ ctx, input }) => {
+    const db = await requireDb();
+    const ownerId = input.ownerUserId;
+    if (ownerId === ctx.user.id) throw new TRPCError({ code: "BAD_REQUEST", message: "Change your own records on the Projects (PM) screen" });
+    // tenancy: the row is only used after pmShareAllowed (same workspace, shared with the caller)
+    const [row] = await db.select().from(pmRecords).where(and(eq(pmRecords.id, input.id), eq(pmRecords.userId, ownerId))).limit(1);
+    if (!row || row.deletedAt || !(await pmShareAllowed(db, ctx.user, ownerId, row.projectKey))) throw new TRPCError({ code: "NOT_FOUND", message: "That record isn't shared with you" });
+    if (!PM_SHARED_EDIT[row.kind]) throw new TRPCError({ code: "FORBIDDEN", message: "This kind of record can only be changed by its owner" });
+    if (!Object.keys(input.values).length) return { ok: true as const };
+    const { people } = await pmShareNames(db, ctx.user, ownerId, await pmShareRows(db, ownerId, row.projectKey));
+    let next: ReturnType<typeof cleanSharedEdit>;
+    try { next = cleanSharedEdit(row.kind, shapeRecord(row), input.values, new Set(people.map((p) => p.key))); }
+    catch (e: any) { throw new TRPCError({ code: "BAD_REQUEST", message: String(e?.message || e) }); }
+    next.data._sharedEdit = { by: ctx.user.id, at: new Date().toISOString() };
+    const saved: any = await upsertOne(db, ownerId, {
+      id: row.id, projectKey: row.projectKey, kind: row.kind as any, data: next.data, baseRev: input.baseRev,
+      ...(next.title !== undefined ? { title: next.title } : {}),
+      ...(next.status !== undefined ? { status: next.status } : {}),
+    });
+    if (saved?.conflict) return { ok: false as const, conflict: true as const };
+    return { ok: true as const };
   }),
 
   // Acts on the caller's own delegations only (the cron covers everyone).

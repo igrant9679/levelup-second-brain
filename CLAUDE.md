@@ -15,8 +15,8 @@ and update "Current state" below — keep this file short.
 
 ## Current state (2026-12-12)
 
-- **Latest build:** `2026-12-17-341` (a linked item opens from its chip in a task, note or journal entry; no migration).
-  **Next build -342. Next migration 0072.** Check what is live with
+- **Latest build:** `2026-12-17-342` (teammates can change a shared project's PM records; no migration).
+  **Next build -343. Next migration 0072.** Check what is live with
   `curl -s https://levelupnow.tools/ | grep -o "APP_BUILD='[^']*'"`.
 - Recent: -310..-312 Home "Today across tools" card + AI Daily Focus follow the
   day (CF column = only the owner's own Atlas activities); -313 shared projects
@@ -165,8 +165,8 @@ mail / calendar tools (-328) against real Gmail and Microsoft 365 accounts.
   runs every procedure as a second workspace on a real MySQL.
 - **Sharing is by account id only** (`assignees` / `primaryAssigneeId`;
   `_idAssigned`). A project shared by id shares its tasks (with subtasks) and linked notes, and a
-  shared program shares its projects (`_sharedProjectIds`, -339); their PM records go out view-only as a
-  summary (`pm.sharedProject`, `_core/pmShare.ts`, -340). Names and emails never grant access. A legacy task/note with
+  shared program shares its projects (`_sharedProjectIds`, -339); their PM records go out as a summary
+  (`pm.sharedProject`, `_core/pmShare.ts`, -340) and most kinds can be changed field by field (`PM_SHARED_EDIT`, -342). Names and emails never grant access. A legacy task/note with
   no id list is matched by the `assigneeId` column stamped on the owner's save.
   New shared readers gate full visibility on `isOwnerCtxUser`, never on admin;
   writes use `canOverride(actor, ownerId)`.

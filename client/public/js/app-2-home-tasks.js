@@ -3078,19 +3078,29 @@ function _sharedProjContents(p){
   </div>`;
 }
 // -340: a shared project's (or program's) PM workspace records — risks, RACI, budget, contract,
-// milestones… — read-only. The server sends a summary (pm.sharedProject); loaded when the window opens.
+// milestones… The server sends a summary (pm.sharedProject); loaded when the window opens.
+// -342: most kinds can be changed here too (Edit on a record → a small form built from what the
+// server says may change, g.edit; saved with pm.sharedRecordUpdate, only the changed fields).
 let _sharedPmSeq=0;
+const _sharedPmState={}; // box id → {ownerUserId,id,isProgram,res,err,editing}
 function _sharedPmBox(p,isProgram){
   if(!p||p._delegated)return '';
   const id='lu-spm-'+(++_sharedPmSeq);
-  setTimeout(()=>_sharedPmLoad(id,Number(p._sharedFromUserId),String(p.id),!!isProgram),0);
+  _sharedPmState[id]={ownerUserId:Number(p._sharedFromUserId),id:String(p.id),isProgram:!!isProgram,res:null,err:'',editing:null};
+  setTimeout(()=>_sharedPmLoad(id),0);
   return `<div class="lu-spc lu-spm" id="${id}"><div class="lu-spc-h">Project management <span>loading…</span></div></div>`;
 }
-async function _sharedPmLoad(elId,ownerUserId,id,isProgram){
+async function _sharedPmLoad(elId){
+  const s=_sharedPmState[elId];if(!s)return;
   let res=null,err='';
-  try{res=await _trpc('pm.sharedProject',isProgram?{ownerUserId,programId:id}:{ownerUserId,projectId:id});}catch(e){err=String((e&&e.message)||'');}
-  const el=document.getElementById(elId);if(!el)return;
-  el.innerHTML=_sharedPmHtml(res,err);
+  try{res=await _trpc('pm.sharedProject',s.isProgram?{ownerUserId:s.ownerUserId,programId:s.id}:{ownerUserId:s.ownerUserId,projectId:s.id});}catch(e){err=String((e&&e.message)||'');}
+  s.res=res;s.err=err;s.editing=null;
+  _sharedPmPaint(elId);
+}
+function _sharedPmPaint(elId){
+  const el=document.getElementById(elId),s=_sharedPmState[elId];if(!el||!s)return;
+  const open=new Set([...el.querySelectorAll('details[open]')].map(d=>d.getAttribute('data-k')));
+  el.innerHTML=_sharedPmHtml(s.res,s.err,elId,open);
 }
 function _sharedPmVal(f){
   const v=f.v;
@@ -3101,13 +3111,79 @@ function _sharedPmVal(f){
   if(f.t==='bool')return 'Yes';
   return String(v);
 }
-function _sharedPmHtml(res,err){
+function _sharedPmHtml(res,err,elId,open){
   const head=(n)=>`<div class="lu-spc-h">Project management <span>${n}</span></div>`;
   if(!res||!res.ok)return head(/shared/i.test(err)?'no longer shared with you':'could not load — reopen to try again');
   const groups=Array.isArray(res.groups)?res.groups:[];
   const total=groups.reduce((a,g)=>a+(g.items||[]).length,0);
   if(!total)return head('none yet');
-  return head(total+(total===1?' item':' items')+' · view only')+groups.map(g=>`<details class="lu-spm-g"><summary>${esc(g.label)} <span>${(g.items||[]).length}</span></summary>${(g.items||[]).map(i=>`<div class="lu-spm-i"><div class="lu-spm-t">${i.no?'<b>'+esc(i.no)+'</b> ':''}${esc(i.title||'Untitled')}${i.status?' <span class="lu-spm-s">'+esc(i.status)+'</span>':''}</div>${(i.fields||[]).length?'<div class="lu-spm-f">'+i.fields.map(f=>'<span><i>'+esc(f.l)+'</i> '+esc(_sharedPmVal(f))+'</span>').join('')+'</div>':''}</div>`).join('')}</details>`).join('');
+  const s=elId?_sharedPmState[elId]:null;
+  const anyEdit=groups.some(g=>g.edit&&(g.items||[]).length);
+  const item=(g,i)=>{
+    const editing=s&&g.edit&&s.editing===i.id;
+    const top=`<div class="lu-spm-t">${i.no?'<b>'+esc(i.no)+'</b> ':''}${esc(i.title||'Untitled')}${i.status?' <span class="lu-spm-s">'+esc(i.status)+'</span>':''}${g.edit&&s&&!editing?`<button type="button" class="btn btn-s lu-spm-ed"${_act('_sharedPmEdit',[elId,i.id])} aria-label="Edit ${esc(i.title||'this record')}">Edit</button>`:''}</div>`;
+    if(editing)return `<div class="lu-spm-i lu-spm-editing">${top}${_sharedPmForm(elId,g,i,res.people||[])}</div>`;
+    return `<div class="lu-spm-i">${top}${(i.fields||[]).length?'<div class="lu-spm-f">'+i.fields.map(f=>'<span><i>'+esc(f.l)+'</i> '+esc(_sharedPmVal(f))+'</span>').join('')+'</div>':''}</div>`;
+  };
+  return head(total+(total===1?' item':' items')+(anyEdit?'':' · view only'))+groups.map(g=>{
+    const isOpen=open&&open.has(g.kind)||(s&&s.editing!=null&&(g.items||[]).some(i=>i.id===s.editing));
+    return `<details class="lu-spm-g" data-k="${esc(g.kind)}"${isOpen?' open':''}><summary>${esc(g.label)} <span>${(g.items||[]).length}${g.edit?'':' · view only'}</span></summary>${(g.items||[]).map(i=>item(g,i)).join('')}</details>`;
+  }).join('');
+}
+// The edit form: one control per field the server allows for this kind.
+function _sharedPmForm(elId,g,i,people){
+  const v=i.vals||{};
+  const fid=k=>elId+'-f-'+k;
+  const opts=(list,cur)=>{const has=list.some(o=>o.v===String(cur==null?'':cur));
+    return (has||cur==null||cur===''?'':`<option value="${esc(String(cur))}" selected>${esc(String(cur))}</option>`)+list.map(o=>`<option value="${esc(o.v)}"${o.v===String(cur==null?'':cur)?' selected':''}>${esc(o.l||'—')}</option>`).join('');};
+  const ctl=f=>{
+    const cur=v[f.k],id=fid(f.k);
+    if(f.t==='long')return `<textarea class="inp" id="${id}" rows="2" maxlength="4000">${esc(cur==null?'':String(cur))}</textarea>`;
+    if(f.t==='bool')return `<input type="checkbox" id="${id}"${cur?' checked':''}>`;
+    if(f.t==='date')return `<input class="inp" type="date" id="${id}" value="${esc(cur?String(cur).slice(0,10):'')}">`;
+    if(f.t==='money'||f.t==='num'||f.t==='pct'||f.t==='days')return `<input class="inp" type="number" step="any" id="${id}"${f.min!=null?' min="'+f.min+'"':''}${f.max!=null?' max="'+f.max+'"':''} value="${cur==null?'':esc(String(cur))}">`;
+    if(f.t==='person'){const list=[{v:'',l:'— nobody'}].concat((people||[]).map(p=>({v:p.key,l:p.name})));return `<select class="inp" id="${id}">${opts(list,cur==null?'':cur)}</select>`;}
+    if(f.t==='choice')return `<select class="inp" id="${id}">${opts(f.options||[],cur==null?'':cur)}</select>`;
+    return `<input class="inp" type="text" id="${id}" maxlength="300" value="${esc(cur==null?'':String(cur))}">`;
+  };
+  return `<div class="lu-spm-form">${(g.edit||[]).map(f=>`<label class="lu-spm-fl${f.t==='long'?' lu-spm-wide':''}${f.t==='bool'?' lu-spm-chk':''}" for="${fid(f.k)}"><span>${esc(f.l)}</span>${ctl(f)}</label>`).join('')}
+    <div class="lu-spm-err" id="${elId}-err" role="alert"></div>
+    <div class="lu-spm-btns"><button type="button" class="btn btn-p lu-spm-sv"${_act('_sharedPmSave',[elId,i.id])}>Save this record</button><button type="button" class="btn btn-s"${_act('_sharedPmCancel',[elId])}>Cancel</button></div></div>`;
+}
+function _sharedPmFind(elId,recId){
+  const s=_sharedPmState[elId];if(!s||!s.res)return null;
+  for(const g of s.res.groups||[])for(const i of g.items||[])if(i.id===recId)return {g,i};
+  return null;
+}
+function _sharedPmEdit(elId,recId){
+  const s=_sharedPmState[elId];if(!s||!_sharedPmFind(elId,recId))return;
+  s.editing=recId;_sharedPmPaint(elId);
+  const f=document.querySelector('#'+elId+' .lu-spm-form input,#'+elId+' .lu-spm-form select,#'+elId+' .lu-spm-form textarea');if(f)f.focus();
+}
+function _sharedPmCancel(elId){const s=_sharedPmState[elId];if(!s)return;s.editing=null;_sharedPmPaint(elId);}
+async function _sharedPmSave(elId,recId){
+  const s=_sharedPmState[elId],hit=_sharedPmFind(elId,recId);if(!s||!hit)return;
+  const {g,i}=hit,was=i.vals||{},values={};
+  for(const f of g.edit||[]){
+    const el=document.getElementById(elId+'-f-'+f.k);if(!el)continue;
+    let nv;
+    if(f.t==='bool')nv=!!el.checked;
+    else if(f.t==='money'||f.t==='num'||f.t==='pct'||f.t==='days')nv=el.value===''?null:Number(el.value);
+    else nv=el.value;
+    const ov=was[f.k];
+    const same=f.t==='bool'?(!!ov===nv):(f.t==='money'||f.t==='num'||f.t==='pct'||f.t==='days')?((ov==null||ov==='')?nv==null:Number(ov)===nv):String(ov==null?'':ov)===String(nv==null?'':nv);
+    if(!same)values[f.k]=nv;
+  }
+  const errEl=document.getElementById(elId+'-err');
+  if(!Object.keys(values).length){_sharedPmCancel(elId);return;}
+  if('title' in values&&!String(values.title||'').trim()){if(errEl)errEl.textContent='A title is needed.';return;}
+  let r=null;
+  try{r=await _trpc('pm.sharedRecordUpdate',{ownerUserId:s.ownerUserId,id:recId,baseRev:Number(i.rev)||0,values},'mutation');}
+  catch(e){if(errEl)errEl.textContent=String((e&&e.message)||'Could not save — try again.');return;}
+  if(r&&r.conflict){await _sharedPmLoad(elId);toast({type:'warning',title:'Changed since you opened it',msg:'Someone saved this record in the meantime. It now shows their version; make your change again.'});return;}
+  if(!r||!r.ok){if(errEl)errEl.textContent='Could not save — try again.';return;}
+  toast('Saved to '+_userNameById(s.ownerUserId)+'’s project');
+  await _sharedPmLoad(elId);
 }
 (function(){
   if(typeof document==='undefined'||document.getElementById('lu-spc'))return;
@@ -3127,7 +3203,21 @@ function _sharedPmHtml(res,err){
     +'.lu-spm-t b{color:var(--t2);font-weight:700;margin-right:3px}'
     +'.lu-spm-s{font-size:11px;color:var(--t2);background:var(--s3,var(--s1));border:1px solid var(--bd1);border-radius:6px;padding:0 5px;margin-left:4px}'
     +'.lu-spm-f{display:flex;flex-wrap:wrap;gap:2px 12px;margin-top:2px;font-size:12px;color:var(--t2);overflow-wrap:anywhere}'
-    +'.lu-spm-f i{font-style:normal;color:var(--t3)}';
+    +'.lu-spm-f i{font-style:normal;color:var(--t3)}'
+    +'.lu-spm{max-height:55vh}'
+    +'.lu-spm-t{display:flex;align-items:baseline;flex-wrap:wrap;gap:0 4px}'
+    +'.lu-spm-ed{margin-left:auto;height:22px;font-size:11px;padding:0 8px}'
+    +'.lu-spm-editing{background:var(--s1)}'
+    +'.lu-spm-form{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:6px 10px;margin-top:6px}'
+    +'.lu-spm-fl{display:flex;flex-direction:column;gap:2px;font-size:11px;color:var(--t3);min-width:0}'
+    +'.lu-spm-fl .inp{height:30px;font-size:12px;padding:0 6px;width:100%;min-width:0;line-height:normal}'
+    +'.lu-spm-fl select.inp{padding:0 4px}'
+    +'.lu-spm-sv{height:28px;font-size:12px;padding:0 12px}'
+    +'.lu-spm-fl textarea.inp{height:auto;min-height:44px;padding:4px 6px;resize:vertical}'
+    +'.lu-spm-wide,.lu-spm-err,.lu-spm-btns{grid-column:1/-1}'
+    +'.lu-spm-chk{flex-direction:row;align-items:center;gap:6px;align-self:end;height:28px}'
+    +'.lu-spm-err{color:var(--red);font-size:12px}.lu-spm-err:empty{display:none}'
+    +'.lu-spm-btns{display:flex;gap:6px}';
   (document.head||document.documentElement).appendChild(st);
 })();
 // Read-only detail view for a shared task (it lives in another member's blob,

@@ -50,7 +50,8 @@ const standIn = (meId) => `(()=>{
       'appData.sharedProjectsForMe':()=>window.__sharedProj?{ok:true,projects:window.__sharedProj}:null,
       'appData.sharedNotesForMe':()=>window.__sharedNotes?{ok:true,notes:window.__sharedNotes}:null,
       'appData.updateSharedNote':()=>({ok:true}),
-      'pm.sharedProject':()=>{window.__pmAsk=decodeURIComponent(String(u&&u.url||u));return window.__sharedPm||null;},
+      'pm.sharedProject':()=>{window.__pmAsk=decodeURIComponent(String(u&&u.url||u));window.__pmLoads=(window.__pmLoads||0)+1;return window.__sharedPm||null;},
+      'pm.sharedRecordUpdate':()=>window.__pmSaveRes===undefined?{ok:true}:window.__pmSaveRes,
       'appData.sharedTasksForMe':()=>window.__shared?{ok:true,tasks:window.__shared}:null,
       'team.uploadMemberAvatar':()=>({url:'/favicon-192.png?photo=n'+input.memberId}),
       'team.setPhoto':()=>{if(input.dataUrl!==null&&!/^data:image\\/(png|jpeg);base64,.{50}/.test(input.dataUrl))return null;const s=shared();s[input.userId]=input.dataUrl?'/favicon-192.png?photo='+input.userId:null;sessionStorage.setItem('photos',JSON.stringify(s));return {photo:s[input.userId]};}}[p[1]];
@@ -276,6 +277,38 @@ try {
   await br.evaluate(`window.__sharedPm={ok:true,groups:[]};D._sharedPrograms=[{id:'G1',name:'Portfolio',status:'Active',_sharedFromUserId:42,assignees:[44],_idx:0}];_openSharedProgramView(0)`); await wait(600);
   const ask2 = await br.evaluate('window.__pmAsk||""');
   t('a shared program asks for its own records too', /Project management none yet/i.test(await modalText()) && /"programId":"G1"/.test(ask2), [await modalText(), ask2]);
+  // -342: and change them — Edit opens a form from what the server allows; Save sends only what changed.
+  await br.evaluate(`window.__sharedPm={ok:true,people:[{key:'p:7',name:'Dana Client'},{key:'u:41',name:'Jordan Owner'},{key:'u:44',name:'Robin'}],groups:[
+    {kind:'delegation',label:'Delegated work',items:[{id:9,title:'Collect quotes',status:'waiting',no:null,fields:[]}]},
+    {kind:'risk',label:'Risks',edit:[{k:'title',l:'Title',t:'text'},{k:'status',l:'Status',t:'choice',options:[{v:'open',l:'open'},{v:'monitoring',l:'monitoring'},{v:'closed',l:'closed'}]},
+      {k:'probability',l:'Probability (1–5)',t:'num',min:1,max:5},{k:'owner',l:'Owner',t:'person'},{k:'mitigation',l:'Mitigation',t:'long'},{k:'triggerDate',l:'Trigger date',t:'date'},{k:'escalated',l:'Escalated',t:'bool'}],
+      items:[{id:1,title:'Vendor slips',status:'open',no:'R-1',rev:2,vals:{title:'Vendor slips',status:'open',probability:4,owner:'p:7',mitigation:'Second vendor',triggerDate:'2026-12-20'},fields:[{l:'Owner',v:'Dana Client',t:'person'}]}]}]};
+    window.__pmSaveRes=undefined;D._sharedPrograms=[];_openSharedProjectView(D._sharedProjects.findIndex(p=>p.id==='P1'))`); await wait(600);
+  m = await modalText();
+  t('the header no longer says view only, but a kind that stays the owner’s does', /Project management 2 items(?! · view only)/i.test(m) && /Delegated work 1 · view only/.test(m) && !/Risks 1 · view only/.test(m), m);
+  t('only the records that may change have an Edit button', await br.evaluate(`document.querySelectorAll('#modal-content .lu-spm-ed').length`) === 1);
+  await br.evaluate(`document.querySelector('#modal-content .lu-spm-ed').click()`); await wait(300);
+  const form = await br.evaluate(`(()=>{const f=document.querySelector('#modal-content .lu-spm-form');const q=s=>f.querySelector('[id$="-f-'+s+'"]');return JSON.stringify({open:!!f,title:q('title').value,status:q('status').value,prob:q('probability').value,owner:q('owner').value,ownerOpts:[...q('owner').options].map(o=>o.text),mit:q('mitigation').value,date:q('triggerDate').value,esc:q('escalated').checked,focus:document.activeElement===q('title')});})()`).then(JSON.parse);
+  t('Edit opens a form filled with the record’s values, people by name', form.open && form.title === 'Vendor slips' && form.status === 'open' && form.prob === '4' && form.owner === 'p:7' && form.ownerOpts.join() === '— nobody,Dana Client,Jordan Owner,Robin' && form.mit === 'Second vendor' && form.date === '2026-12-20' && !form.esc && form.focus, form);
+  await br.evaluate(`(()=>{const f=document.querySelector('#modal-content .lu-spm-form');const q=s=>f.querySelector('[id$="-f-'+s+'"]');q('status').value='monitoring';q('mitigation').value='Third vendor lined up';q('owner').value='u:44';q('escalated').checked=true;window.__calls=[];window.__pmLoads=0;f.querySelector('.btn-p').click();})()`); await wait(600);
+  const sv = await br.evaluate(`(window.__calls.find(c=>c[0]==='pm.sharedRecordUpdate')||[])[1]||null`);
+  t('Save sends only the changed fields, with the version it started from', sv && sv.ownerUserId === 42 && sv.id === 1 && sv.baseRev === 2 && JSON.stringify(sv.values) === JSON.stringify({ status: 'monitoring', owner: 'u:44', mitigation: 'Third vendor lined up', escalated: true }), sv);
+  t('and then shows the saved records again', await br.evaluate('window.__pmLoads') === 1 && !(await br.evaluate(`!!document.querySelector('#modal-content .lu-spm-form')`)) && /Saved to Casey Vale’s project/.test(await br.evaluate('document.body.innerText')));
+  await br.evaluate(`window.__calls=[];document.querySelector('#modal-content .lu-spm-ed').click()`); await wait(200);
+  await br.evaluate(`document.querySelector('#modal-content .lu-spm-form .btn-p').click()`); await wait(300);
+  t('saving with nothing changed sends nothing', !(await br.evaluate(`window.__calls.some(c=>c[0]==='pm.sharedRecordUpdate')`)) && !(await br.evaluate(`!!document.querySelector('#modal-content .lu-spm-form')`)));
+  await br.evaluate(`document.querySelector('#modal-content .lu-spm-ed').click()`); await wait(200);
+  await br.evaluate(`(()=>{const f=document.querySelector('#modal-content .lu-spm-form');f.querySelector('[id$="-f-title"]').value='  ';f.querySelector('.btn-p').click();})()`); await wait(200);
+  t('an empty title is stopped in the form', /A title is needed/.test(await br.evaluate(`document.querySelector('#modal-content .lu-spm-err').textContent`)));
+  await br.evaluate(`(()=>{window.__pmSaveRes=null;const f=document.querySelector('#modal-content .lu-spm-form');f.querySelector('[id$="-f-title"]').value='Vendor slips badly';f.querySelector('.btn-p').click();})()`); await wait(400);
+  t('a failed save keeps the form and says so', !!(await br.evaluate(`document.querySelector('#modal-content .lu-spm-err').textContent`)) && await br.evaluate(`document.querySelector('#modal-content [id$="-f-title"]').value`) === 'Vendor slips badly');
+  await pmShot('shared-pm-edit.png');
+  await br.evaluate(`(()=>{window.__pmSaveRes={ok:false,conflict:true};window.__pmLoads=0;document.querySelectorAll('.toast,#lu-toasts').forEach(e=>e.remove());document.querySelector('#modal-content .lu-spm-form .btn-p').click();})()`); await wait(600);
+  t('if someone saved it meanwhile, it reloads their version and says so', await br.evaluate('window.__pmLoads') === 1 && /Changed since you opened it/.test(await br.evaluate('document.body.innerText')) && !(await br.evaluate(`!!document.querySelector('#modal-content .lu-spm-form')`)));
+  await br.evaluate(`document.querySelector('#modal-content .lu-spm-ed').click()`); await wait(200);
+  await br.evaluate(`[...document.querySelectorAll('#modal-content .lu-spm-form .btn')].find(b=>b.textContent==='Cancel').click()`); await wait(200);
+  t('Cancel closes the form', !(await br.evaluate(`!!document.querySelector('#modal-content .lu-spm-form')`)) && /Owner Dana Client/.test(await modalText()));
+  await br.evaluate(`window.__pmSaveRes=undefined`);
   await br.evaluate(`D._sharedPrograms=[];_openSharedProjectView(D._sharedProjects.findIndex(p=>p.id==='P1'))`); await wait(400);
   if (shots) { await br.evaluate(`try{closeDigest()}catch(_){};try{D.prefs.workspace=Object.assign(D.prefs.workspace||{},{onboarded:true});closeSetupWizard()}catch(_){};document.querySelectorAll('#lu-wiz-ov').forEach(e=>e.remove());document.querySelectorAll('.toast,#lu-toasts').forEach(e=>e.remove())`); await wait(500); writeFileSync(join(shots, 'shared-project.png'), Buffer.from((await br.send('Page.captureScreenshot', { format: 'png' })).data, 'base64')); }
   await br.evaluate(`[...document.querySelectorAll('#modal-content .lu-spc-row')].find(b=>b.innerText.includes('Draft the brief')).click()`); await wait(400);

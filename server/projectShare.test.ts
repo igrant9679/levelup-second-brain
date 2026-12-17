@@ -266,6 +266,77 @@ describe("-340: a shared project brings its PM workspace records, read-only and 
   });
   it("asking for your own project returns nothing (your PM screen has it)", async () => {
     seedPm();
-    expect(await as(pmRouter, { ...ACCOUNTS[1] }).sharedProject({ ownerUserId: 2, projectId: "P1" })).toEqual({ ok: true, groups: [] });
+    expect(await as(pmRouter, { ...ACCOUNTS[1] }).sharedProject({ ownerUserId: 2, projectId: "P1" })).toEqual({ ok: true, groups: [], people: [] });
+  });
+});
+
+describe("-342: teammates can change the shared PM records (checked fields only)", () => {
+  function seedPm2() {
+    let id = 0;
+    const rec = (projectKey: string, kind: string, title: string, data: any, extra: any = {}) =>
+      ({ id: ++id, userId: 2, projectKey, kind, refType: null, refId: null, title, status: extra.status ?? null, data: JSON.stringify(data), sortOrder: 0, deletedAt: extra.deletedAt ?? null });
+    rows(pmRecords).push(
+      rec("p:P1", "risk", "Vendor slips", { no: 1, probability: 4, impact: 3, owner: "p:7", mitigation: "Second vendor", secret: "keep me", _rev: 2 }, { status: "open" }), // 1
+      rec("p:P1", "delegation", "Collect quotes", { personKey: "p:7", _rev: 1 }, { status: "waiting" }), // 2
+      rec("p:P2", "milestone", "Go live", { date: "2027-01-15", _rev: 1 }), // 3
+      rec("p:P3", "issue", "Private issue", { no: 1, _rev: 1 }, { status: "open" }), // 4
+      rec("p:P1", "risk", "Gone", { no: 2, _rev: 1 }, { status: "open", deletedAt: new Date() }), // 5
+    );
+    rows(pmPeople).push({ id: 7, userId: 2, name: "Dana Client", email: "dana@client.test", archived: 0 }, { id: 8, userId: 2, name: "Not on this project", archived: 0 });
+  }
+  const stored = (id: number) => { const r = rows(pmRecords).find((x) => x.id === id)!; return { ...r, data: JSON.parse(r.data) }; };
+  const upd = (who: any, id: number, values: any, baseRev = 2) => as(pmRouter, who).sharedRecordUpdate({ ownerUserId: 2, id, baseRev, values });
+
+  it("the summary says what may be changed, the current values and the people to pick from", async () => {
+    seedPm2();
+    const r: any = await as(pmRouter, BEA).sharedProject({ ownerUserId: 2, projectId: "P1" });
+    const risk = r.groups.find((g: any) => g.kind === "risk");
+    expect(risk.edit.map((f: any) => f.k)).toContain("mitigation");
+    expect(risk.items[0]).toMatchObject({ rev: 2, vals: { title: "Vendor slips", status: "open", probability: 4, owner: "p:7", mitigation: "Second vendor" } });
+    expect(r.groups.find((g: any) => g.kind === "delegation").edit).toBeUndefined();
+    const keys = r.people.map((p: any) => p.key);
+    expect(keys).toEqual(expect.arrayContaining(["p:7", "u:1", "u:2", "u:3", "u:4"]));
+    expect(keys).not.toContain("p:8"); // the owner's other people stay private
+    expect(JSON.stringify(r)).not.toContain("dana@client.test");
+  });
+  it("Bea changes a risk on P1: only what she sent changes, the version moves on, her edit is noted", async () => {
+    seedPm2();
+    expect(await upd(BEA, 1, { status: "monitoring", mitigation: "Third vendor lined up", probability: 5, owner: "u:2" })).toEqual({ ok: true });
+    const s = stored(1);
+    expect(s.status).toBe("monitoring");
+    expect(s.title).toBe("Vendor slips");
+    expect(s.data).toMatchObject({ mitigation: "Third vendor lined up", probability: 5, owner: "u:2", impact: 3, no: 1, secret: "keep me", _rev: 3 });
+    expect(s.data._sharedEdit.by).toBe(3);
+  });
+  it("a stale version is refused and nothing is written", async () => {
+    seedPm2();
+    expect(await upd(BEA, 1, { mitigation: "late" }, 1)).toEqual({ ok: false, conflict: true });
+    expect(stored(1).data.mitigation).toBe("Second vendor");
+  });
+  it("bad values are refused: unknown field, wrong status, out-of-range score, someone not on the list, empty title", async () => {
+    seedPm2();
+    await expect(upd(BEA, 1, { secret: "x" })).rejects.toThrow(/can't be changed/);
+    await expect(upd(BEA, 1, { no: 9 })).rejects.toThrow(/can't be changed/);
+    await expect(upd(BEA, 1, { status: "deleted" })).rejects.toThrow(/pick one of the choices/);
+    await expect(upd(BEA, 1, { probability: 9 })).rejects.toThrow(/between 1 and 5/);
+    await expect(upd(BEA, 1, { owner: "p:8" })).rejects.toThrow(/pick someone/);
+    await expect(upd(BEA, 1, { title: "  " })).rejects.toThrow(/title is needed/);
+    await expect(upd(BEA, 1, { triggerDate: "next week" })).rejects.toThrow(/pick a date/);
+    expect(stored(1).data._rev).toBe(2);
+  });
+  it("delegations stay the owner's; unshared, deleted and own records are refused", async () => {
+    seedPm2();
+    await expect(upd(BEA, 2, { title: "x" }, 1)).rejects.toThrow(/only be changed by its owner/);
+    await expect(upd(BEA, 4, { title: "x" }, 1)).rejects.toThrow(/isn't shared/);
+    await expect(upd(BEA, 5, { title: "x" }, 1)).rejects.toThrow(/isn't shared/);
+    await expect(upd(QUINN, 1, { title: "x" })).rejects.toThrow(/isn't shared/);
+    await expect(as(pmRouter, { ...ACCOUNTS[1] }).sharedRecordUpdate({ ownerUserId: 2, id: 1, baseRev: 2, values: { title: "x" } })).rejects.toThrow(/your own records/);
+  });
+  it("Quinn marks P2's milestone done through the portfolio; the workspace owner may change P3's", async () => {
+    seedPm2();
+    expect(await upd(QUINN, 3, { status: "done", date: "2027-01-20" }, 1)).toEqual({ ok: true });
+    expect(stored(3)).toMatchObject({ status: "done", data: { date: "2027-01-20", _rev: 2 } });
+    expect(await upd(OWNER, 4, { status: "resolved" }, 1)).toEqual({ ok: true });
+    expect(stored(4).status).toBe("resolved");
   });
 });
