@@ -22,6 +22,14 @@ Facts here were true when written; check the code before relying on one.
 
 **LIVE 2026-10-31:** -253..-255 + migration **0061** (`user_app_data.prefs` text → mediumtext; prefs outgrew 64 KB and every prefs save failed with "Sync to server failed … update user_app_data set prefs") pushed e5d370d, CI green, live -255. Next migration **0062**.
 
+**-341 (2026-12-17) — a linked item opens from its chip.** No migration (next is still **0072**); APP_BUILD `2026-12-17-341`; next build **-342**.
+- Owner's request: "in a task, I should be able to click the attached Bookmarks and other attached items to open them." The Linked Items chips (task, note and journal drawers, and the inline note editor — one renderer, `_drRenderTaskLinks`) only had ✕.
+- `app-1-core.js`: the chip's label is now a button (`.lu-lnk-open`, `_act('_drOpenLink',[category,id])`). A bookmark opens its `url` in a new tab (`_luOpenUrl`, http/https/mailto only) and the drawer stays. A task, note, project, goal or journal entry opens in the drawer (`openDrawer`). Unsaved drawer changes are asked about first (`_drIsDirty`).
+- Back: `_drTrail` holds the drawers a chip was opened from; `openDrawer` keeps it only when `_drTrailKeep` is set (by `_drOpenLink` / `_drBack`), so any other way of opening the drawer starts fresh. The "← Back to …" button goes inside the drawer's first element (not before it: `_drIsDirty` compares `firstElementChild`). From the inline note editor (drawer closed) there is no Back — the editor is still behind the drawer.
+- A link whose item was deleted was already hidden; `_drOpenLink` on one says "Not found".
+- Hints under Linked Items (task/note drawers, inline note editor) and Help (tasks-overview "Linked items", journal, bookmarks) say a chip opens.
+- check-paste: chips shown; bookmark → new tab, task stays; note / project / goal / journal open with Back; Back returns; unsaved changes → asked, No keeps the edits, Yes opens; a normal `openDrawer` has no Back; a deleted link says so.
+
 **-340 (2026-12-17) — a shared project brings its PM workspace records, view-only.** No migration (next is still **0072**); APP_BUILD `2026-12-17-340`; next build **-341**.
 - Owner's request: "Share the PM workspace records with the project too" (the follow-up -339 left open).
 - Server: `pm.sharedProject({ownerUserId, projectId | programId})` (`routers/pm.ts`). Allowed when the project is shared with the caller by id, directly or through its portfolio (`_sharedProjectIds`, the -339 rule), or the program names them (`_idAssigned`); the workspace owner sees any member's; same workspace always (`sameWorkspace`); your own project → empty (the PM screen has it). Reads `pm_records` with `projectKey` `p:<id>` / `g:<id>`, not deleted.

@@ -439,6 +439,57 @@ try {
   await type('AI', 'Enter');
   r = await tagRow();
   ok(r.tags.includes('ai') && !r.tags.includes('AI'), 'Typing it in other capitals saves the usual spelling', r.tags);
+
+  // -341: a task's linked items open from their chips: a bookmark's page in a new tab, the rest in
+  // the drawer with "Back to …"; unsaved changes are asked about first.
+  const dr = () => evaluate(`JSON.stringify({title:(document.getElementById('dr-title')||{}).value||null,text:(document.getElementById('drawer-content').innerText+' '+[...document.querySelectorAll('#drawer-content input,#drawer-content textarea')].map(i=>i.value).join(' ')).replace(/\\s+/g,' '),back:(document.querySelector('#drawer-content .lu-dr-back')||{}).textContent||null,chips:[...document.querySelectorAll('#dr-task-links .lu-lnk-open')].map(b=>b.textContent),open:document.getElementById('drawer-ov').classList.contains('show')})`).then(JSON.parse);
+  const chip = (label) => evaluate(`(async()=>{[...document.querySelectorAll('#dr-task-links .lu-lnk-open')].find(b=>b.textContent.includes(${J(label)})).click();await new Promise(r=>setTimeout(r,350));})()`);
+  await evaluate(`(async()=>{const wait=ms=>new Promise(r=>setTimeout(r,ms));
+    window.__opened=[];window.open=(u)=>{window.__opened.push(u);return null;};window.__ask=[];window.__answer=true;window.confirm=(m)=>{window.__ask.push(m);return window.__answer;};
+    try{nav('tasks');}catch(_){}
+    D.projects.push({id:990101,name:'Launch site',status:'Active'});
+    D.goals.push({id:990201,title:'Grow the list',icon:'🎯',pct:10});
+    D.bookmarks=(D.bookmarks||[]).concat([{id:990301,title:'Pricing page',url:'https://example.com/pricing'}]);
+    D.notes.push({id:990401,title:'Launch brief',body:'Brief body',updated:new Date().toISOString()});
+    D.journal=(D.journal||[]).concat([{id:990501,date:'2026-12-16',title:'Kickoff day',body:'x'}]);
+    D.tasks.push({id:990001,title:'Plan the launch',status:'Not Started',priority:'Med',linkedProjectIds:[990101],linkedGoalIds:[990201],linkedBookmarkIds:[990301],linkedNoteIds:[990401,990499],linkedJournalIds:[990501]});
+    openDrawer('task',D.tasks.find(t=>t.id===990001));await wait(400);})()`);
+  let d = await dr();
+  ok(d.title === 'Plan the launch' && ['Launch site','🎯 Grow the list','Launch brief','Pricing page','2026-12-16 · Kickoff day'].every(c => d.chips.includes(c)) && !d.back, 'A task shows its linked items as chips you can click (and no Back button)', d);
+  ok(/click a chip to open it/.test(d.text), 'The Linked Items hint says a chip opens', d.text);
+  await chip('Pricing page');
+  d = await dr();
+  ok(await evaluate('window.__opened.join()') === 'https://example.com/pricing' && d.title === 'Plan the launch', 'A bookmark opens its page in a new tab and the task stays open', [await evaluate('window.__opened.join()'), d.title]);
+  await chip('Launch brief');
+  d = await dr();
+  ok(d.open && d.title !== 'Plan the launch' && /Launch brief|Brief body/.test(d.text) && d.back === '← Back to Plan the launch', 'A note opens in the drawer with Back to the task', J(d));
+  await evaluate(`(async()=>{document.querySelector('#drawer-content .lu-dr-back').click();await new Promise(r=>setTimeout(r,350));})()`);
+  d = await dr();
+  ok(d.title === 'Plan the launch' && !d.back && d.chips.length >= 5, 'Back returns to the task', d);
+  await chip('Launch site');
+  d = await dr();
+  ok(/Launch site/.test(d.text) && d.back === '← Back to Plan the launch', 'A project opens the same way', J(d));
+  await evaluate(`(async()=>{document.querySelector('#drawer-content .lu-dr-back').click();await new Promise(r=>setTimeout(r,350));})()`);
+  await chip('Grow the list'); d = await dr();
+  const goalOk = /Grow the list/.test(d.text) && !!d.back;
+  await evaluate(`(async()=>{document.querySelector('#drawer-content .lu-dr-back').click();await new Promise(r=>setTimeout(r,350));})()`);
+  await chip('Kickoff day'); d = await dr();
+  ok(goalOk && /Kickoff day|2026-12-16/.test(d.text) && !!d.back, 'So do a goal and a journal entry', J(d));
+  await evaluate(`(async()=>{document.querySelector('#drawer-content .lu-dr-back').click();await new Promise(r=>setTimeout(r,350));})()`);
+  await evaluate(`(()=>{const t=document.getElementById('dr-title');t.value='Plan the launch (edited)';t.dispatchEvent(new Event('input',{bubbles:true}));window.__answer=false;window.__ask=[];})()`);
+  await chip('Launch brief');
+  d = await dr();
+  ok(d.title === 'Plan the launch (edited)' && /unsaved changes here\. Open “Launch brief” without saving them\?/.test(await evaluate('window.__ask.join()')), 'With unsaved changes it asks first, and No keeps you on the task with your edits', [d.title, await evaluate('window.__ask.join()')]);
+  await evaluate('window.__answer=true');
+  await chip('Launch brief');
+  d = await dr();
+  ok(/Launch brief|Brief body/.test(d.text) && d.back === '← Back to Plan the launch', 'Yes opens the note', J(d));
+  await evaluate(`(async()=>{openDrawer('note',D.notes.find(n=>n.id===990401));await new Promise(r=>setTimeout(r,300));})()`);
+  ok(!(await dr()).back, 'Opening something the usual way starts fresh (no Back button)');
+  await evaluate(`(async()=>{openDrawer('task',D.tasks.find(t=>t.id===990001));await new Promise(r=>setTimeout(r,300));document.querySelectorAll('.toast,.lu-toast').forEach(e=>e.remove());_drOpenLink('notes',990499);await new Promise(r=>setTimeout(r,300));})()`);
+  d = await dr();
+  ok(d.title === 'Plan the launch' && !d.chips.some(c => /990499/.test(c)) && /may have been deleted/.test(await evaluate(`document.body.innerText`)), 'A link to something deleted is not shown, and opening it says so', d.title);
+  if (SHOTS) { await send('Emulation.setDeviceMetricsOverride', { width: 1326, height: 900, deviceScaleFactor: 1, mobile: false }); await evaluate(`(async()=>{document.getElementById('login-overlay')?.setAttribute('style','display:none');document.querySelectorAll('.toast,.lu-toast').forEach(e=>e.remove());openDrawer('task',D.tasks.find(t=>t.id===990001));await new Promise(r=>setTimeout(r,300));[...document.querySelectorAll('#dr-task-links .lu-lnk-open')].find(b=>b.textContent==='Launch brief').click();await new Promise(r=>setTimeout(r,600));})()`); const { data } = await send('Page.captureScreenshot', { format: 'png' }); (await import('node:fs')).writeFileSync(join(SHOTS, 'linked-open-back.png'), Buffer.from(data, 'base64')); await evaluate(`(async()=>{document.querySelector('#drawer-content .lu-dr-back').click();await new Promise(r=>setTimeout(r,400));document.getElementById('dr-task-links').scrollIntoView({block:'center'});await new Promise(r=>setTimeout(r,400));})()`); const s2 = await send('Page.captureScreenshot', { format: 'png' }); (await import('node:fs')).writeFileSync(join(SHOTS, 'linked-chips.png'), Buffer.from(s2.data, 'base64')); }
 } catch (e) {
   failures++; console.log('FAIL  the check itself broke: ' + (e && e.stack || e));
 } finally {

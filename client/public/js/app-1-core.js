@@ -4750,8 +4750,10 @@ function el(tag,cls,html){const e=document.createElement(tag);if(cls)e.className
 function openDrawer(type,item){
   const d=document.getElementById('drawer-content');
   const ov=document.getElementById('drawer-ov');
+  if(!_drTrailKeep)_drTrail=[];_drTrailKeep=false; // -341: only a linked chip or Back keeps the way back
   d.innerHTML=renderDrawer(type,item);
   ov.classList.add('show');
+  if(_drTrail.length&&d.firstElementChild)d.firstElementChild.insertAdjacentHTML('afterbegin',_drBackHtml());
   // Load related bookmarks for note drawers
   if(type==='note' && item?.id) setTimeout(()=>loadRelatedBookmarks('note', item.id), 0);
   // [[link]] chips in the note body are not editable text (build -243).
@@ -4897,7 +4899,7 @@ function renderDrawer(type,item){
     <!-- Linked Items — chip-based picker so it's obvious what's actually
          linked vs. just visible in a multi-select. Initialized below via
          _drInitLinks(item) which reads item.linkedXxxIds into _drLinks. -->
-    <div class="field" style="margin-top:8px"><label>🔗 Linked Items <span style="font-size:11px;font-weight:400;color:var(--t3)">Pick from the dropdown to link · click ✕ on a chip to unlink · saves with Save Changes</span></label>
+    <div class="field" style="margin-top:8px"><label>🔗 Linked Items <span style="font-size:11px;font-weight:400;color:var(--t3)">Pick from the dropdown to link · click a chip to open it, ✕ to unlink · saves with Save Changes</span></label>
       <div id="dr-task-links" style="display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:6px"></div>
     </div>
     <div class="field"><label>Comments / Activity</label>
@@ -4954,7 +4956,7 @@ function renderDrawer(type,item){
     <div style="margin-top:12px;padding:10px;background:var(--s2);border-radius:6px;border:1px solid var(--bd1)">
       <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px">
         <span style="font-size:11px;font-weight:600;color:var(--t2)">🔗 Linked Items</span>
-        <span style="font-size:11px;color:var(--t3);font-weight:400">Pick from each dropdown · click ✕ on a chip to unlink · saves with Save Changes</span>
+        <span style="font-size:11px;color:var(--t3);font-weight:400">Pick from each dropdown · click a chip to open it, ✕ to unlink · saves with Save Changes</span>
       </div>
       <div id="dr-task-links" style="display:grid;grid-template-columns:1fr 1fr;gap:10px"></div>
     </div>
@@ -5631,7 +5633,7 @@ function _drRenderTaskLinks(containerId){
     const linkedItems=linkedIds.map(id=>all.find(x=>x.id===id)).filter(Boolean);
     const available=(['tasks','notes','bookmarks','journal'].includes(c.key)?_luNewestFirst(all):all).filter(x=>!linkedIds.includes(x.id)).slice(0,1000);
     const chips=linkedItems.length
-      ?linkedItems.map(x=>`<span style="display:inline-flex;align-items:center;gap:4px;background:var(--acs);color:var(--ach);border:1px solid color-mix(in srgb,var(--ac) 35%,var(--bd2));border-radius:12px;padding:2px 4px 2px 8px;font-size:11px;margin:2px 3px 2px 0;max-width:100%"><span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:140px">${esc(c.labelOf(x))}</span><span style="cursor:pointer;padding:0 4px;border-radius:8px;line-height:1;font-weight:600" title="Unlink" onclick="_drRemoveLink('${_jsAttr(c.key)}',${_tidLit(x.id)})">✕</span></span>`).join('')
+      ?linkedItems.map(x=>`<span style="display:inline-flex;align-items:center;gap:4px;background:var(--acs);color:var(--ach);border:1px solid color-mix(in srgb,var(--ac) 35%,var(--bd2));border-radius:12px;padding:2px 4px 2px 8px;font-size:11px;margin:2px 3px 2px 0;max-width:100%"><button type="button" class="lu-lnk-open" title="${c.key==='bookmarks'?'Open the page in a new tab':'Open'}: ${esc(c.labelOf(x))}"${_act('_drOpenLink',[c.key,x.id])}>${esc(c.labelOf(x))}</button><span style="cursor:pointer;padding:0 4px;border-radius:8px;line-height:1;font-weight:600" title="Unlink" onclick="_drRemoveLink('${_jsAttr(c.key)}',${_tidLit(x.id)})">✕</span></span>`).join('')
       :`<span style="font-size:11px;color:var(--t3);font-style:italic">None linked</span>`;
     const dropdown=available.length
       ?`<select class="inp" style="height:26px;font-size:11px;padding:0 6px;margin-top:6px;width:100%" onchange="_drAddLink('${_jsAttr(c.key)}',this.value);this.value=''"><option value="">+ Add ${esc(c.label.toLowerCase())}…</option>${available.map(x=>{const full=String(c.labelOf(x)||'');return `<option value="${x.id}" title="${esc(full)}">${esc(full.length>48?full.slice(0,47).trimEnd()+'\u2026':full)}</option>`;}).join('')}</select>`
@@ -5639,6 +5641,54 @@ function _drRenderTaskLinks(containerId){
     return `<div><label style="font-size:11px;color:var(--t3);font-weight:600;text-transform:uppercase;display:flex;align-items:center;gap:4px">${c.icon} ${esc(c.label)}<span style="margin-left:auto;font-size:11px;color:${linkedItems.length?'var(--ach)':'var(--t3)'}">${linkedItems.length?linkedItems.length+' linked':''}</span></label><div style="margin-top:4px;display:flex;flex-wrap:wrap;align-items:center;min-height:22px">${chips}</div>${dropdown}</div>`;
   }).join('');
 }
+// -- Opening a linked item (build -341) -----------------------------------
+// A chip in Linked Items opens what it links to: a bookmark's page in a new tab;
+// a task, note, project, goal or journal entry in this drawer, with a
+// "Back to ..." button to the item you came from (_drTrail; any other way of
+// opening the drawer starts a new trail). Unsaved changes are asked about first.
+var _drTrail=[],_drTrailKeep=false;
+const _DR_LINK_TYPE={projects:'project',goals:'goal',tasks:'task',notes:'note',journal:'journal'};
+function _drLinkSource(category){return {projects:D.projects,goals:D.goals,tasks:D.tasks,notes:D.notes,bookmarks:D.bookmarks,journal:D.journal}[category]||[];}
+function _drLinkFind(category,id){return (_drLinkSource(category)||[]).find(x=>x&&String(x.id)===String(id))||null;}
+function _drItemName(type,x){if(!x)return '';return String((type==='journal'?((x.date||'')+' '+(x.title||'')).trim():(x.title||x.name))||'Untitled');}
+function _drOpenLink(category,id){
+  const x=_drLinkFind(category,id);
+  if(!x){toast({type:'warning',title:'Not found',msg:'That item may have been deleted.'});return;}
+  if(category==='bookmarks'){_luOpenUrl(x.url);return;}
+  const type=_DR_LINK_TYPE[category];if(!type)return;
+  const ov=document.getElementById('drawer-ov'),inDrawer=!!(ov&&ov.classList.contains('show'));
+  if(inDrawer){
+    if(_drIsDirty()&&!confirm('You have unsaved changes here. Open “'+_drItemName(type,x)+'” without saving them?'))return;
+    if(_drLinksHostType&&_drLinksHostId!=null)_drTrail.push({type:_drLinksHostType,id:_drLinksHostId});
+  }else _drTrail=[]; // the inline note editor stays where it is behind the drawer
+  _drTrailKeep=true;
+  openDrawer(type,x);
+}
+function _drBackHtml(){
+  const b=_drTrail[_drTrail.length-1];if(!b)return '';
+  const x=_drLinkFind(Object.keys(_DR_LINK_TYPE).find(k=>_DR_LINK_TYPE[k]===b.type),b.id);
+  if(!x)return '';
+  const nm=_drItemName(b.type,x);
+  return '<button type="button" class="btn btn-s lu-dr-back"'+_act('_drBack',[])+' title="Back to '+esc(nm)+'">← Back to '+esc(nm.length>40?nm.slice(0,39).trimEnd()+'…':nm)+'</button>';
+}
+function _drBack(){
+  const b=_drTrail[_drTrail.length-1];if(!b)return;
+  if(_drIsDirty()&&!confirm('You have unsaved changes in this drawer. Discard them?'))return;
+  const x=_drLinkFind(Object.keys(_DR_LINK_TYPE).find(k=>_DR_LINK_TYPE[k]===b.type),b.id);
+  _drTrail.pop();
+  if(!x){toast({type:'warning',title:'Not found',msg:'That item may have been deleted.'});return;}
+  _drTrailKeep=true;
+  openDrawer(b.type,x);
+}
+(function(){
+  if(typeof document==='undefined'||document.getElementById('lu-lnk-css'))return;
+  const st=document.createElement('style');st.id='lu-lnk-css';
+  st.textContent='.lu-lnk-open{all:unset;cursor:pointer;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:140px;color:inherit;font:inherit}'
+    +'.lu-lnk-open:hover{text-decoration:underline}'
+    +'.lu-lnk-open:focus-visible{outline:2px solid var(--ac);outline-offset:1px;border-radius:4px}'
+    +'.lu-dr-back{margin-bottom:10px;height:26px;font-size:12px;max-width:100%;overflow:hidden;text-overflow:ellipsis}';
+  (document.head||document.documentElement).appendChild(st);
+})();
 // -- "Blocked by" in the task drawer (build -275) -------------------------
 // predecessorIds could only be set in Full Add (and the PM Gantt); the drawer
 // now lists them as chips with an "add" picker. A task that already waits on

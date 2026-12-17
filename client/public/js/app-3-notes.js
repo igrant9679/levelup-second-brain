@@ -3966,7 +3966,7 @@ function renderNoteEditor(n){
   <!-- Chip-based linker — Projects / Goals / Tasks / Other Notes / Bookmarks /
        Journal. Hydrated by showNoteInEditor() so it persists across re-renders. -->
   <div style="margin-top:18px;padding-top:12px;border-top:1px solid var(--bd1)">
-    <div style="font-size:11px;font-weight:600;color:var(--t2);margin-bottom:6px;display:flex;align-items:center;gap:8px">🔗 Linked Items <span style="font-size:11px;color:var(--t3);font-weight:400">Pick from each dropdown to link · click ✕ on a chip to unlink · auto-saves</span></div>
+    <div style="font-size:11px;font-weight:600;color:var(--t2);margin-bottom:6px;display:flex;align-items:center;gap:8px">🔗 Linked Items <span style="font-size:11px;color:var(--t3);font-weight:400">Pick from each dropdown to link · click a chip to open it, ✕ to unlink · auto-saves</span></div>
     <div id="note-inline-links" style="display:grid;grid-template-columns:1fr 1fr;gap:10px"></div>
   </div>
   </div>`;

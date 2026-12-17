@@ -15,8 +15,8 @@ and update "Current state" below — keep this file short.
 
 ## Current state (2026-12-12)
 
-- **Latest build:** `2026-12-17-340` (a shared project or portfolio also shows its PM records, view-only; no migration).
-  **Next build -341. Next migration 0072.** Check what is live with
+- **Latest build:** `2026-12-17-341` (a linked item opens from its chip in a task, note or journal entry; no migration).
+  **Next build -342. Next migration 0072.** Check what is live with
   `curl -s https://levelupnow.tools/ | grep -o "APP_BUILD='[^']*'"`.
 - Recent: -310..-312 Home "Today across tools" card + AI Daily Focus follow the
   day (CF column = only the owner's own Atlas activities); -313 shared projects
