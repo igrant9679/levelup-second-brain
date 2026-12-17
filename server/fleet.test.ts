@@ -226,7 +226,11 @@ describe("Mission Control's door (real express, real port)", () => {
 
   it("refuses a missing or wrong key, and slows down guessing", async () => {
     expect((await call("/api/fleet/v1/ping", {}, "")).status).toBe(401);
-    expect((await call("/api/fleet/v1/ping", {}, k.key.replace(/.$/, "x"))).status).toBe(401);
+    // A key one character off. (Always replacing the last character with "x" left the key
+    // unchanged whenever it already ended in "x" — about one run in 60 failed.)
+    const wrong = k.key.slice(0, -1) + (k.key.endsWith("x") ? "y" : "x");
+    expect(wrong).not.toBe(k.key);
+    expect((await call("/api/fleet/v1/ping", {}, wrong)).status).toBe(401);
     for (let i = 0; i < 20; i++) await call("/api/fleet/v1/ping", {}, "luf_1_1_wrongwrongwrongwrongwrong");
     const r = await call("/api/fleet/v1/ping");
     expect(r.status).toBe(429); // even the right key, from an address that guessed 20 times
