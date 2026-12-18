@@ -198,7 +198,7 @@ export async function ownerData(user: any): Promise<{ data: McpData; today: stri
         strict: true,
         ...(kind === "coachTrash" && items.length ? { order: items.map((i) => String(i.item.id)) } : {}), // newest first, as the app keeps it
       };
-      const r: any = tables[kind] ? await applyEntityChanges(db, uid, kind as any, change) : await applyBlobChanges(db, uid, kind as any, change);
+      const r: any = tables[kind] ? await applyEntityChanges(db, uid, kind as any, change) : await applyBlobChanges(db, uid, kind as any, { ...change, quiet: true });
       return { conflicts: r.conflicts.map((c: any) => String(c.id)) };
     },
     async members() { return (await listWorkspaceUsers(user)).map((m) => ({ id: m.id, name: String(m.name || m.email || `member ${m.id}`) })); },

@@ -5,6 +5,7 @@ import { getDb } from "../db";
 import { userAppData, tasksTable, notesTable, ideasTable, externalTasks, users, systemSettings } from "../../drizzle/schema";
 import { protectedProcedure, adminProcedure, router } from "../_core/trpc";
 import { recordNoteVersion, versionFromRaw, type VersionInput } from "../_core/noteVersions";
+import { SHARE_KINDS, isShareKind, newShare, diffShareLists, noticeNewShares, type NewShare } from "../_core/shareNotice";
 
 /**
  * Full visibility ("see every member's items") in the shared-workspace read
@@ -653,8 +654,11 @@ export async function applyBlobChanges(db: any, userId: number, kind: BlobKind, 
   deletes: Array<{ id: string; baseHash?: string | null }>;
   order?: string[] | null;
   strict?: boolean;
+  /** -345: no "shared with you" email (Claude's tools never send mail). */
+  quiet?: boolean;
 }) {
   const obj = _isObjectKind(kind);
+  const shares: NewShare[] = [];
   const col = (userAppData as any)[kind];
   const applied: Array<{ id: string; hash: string }> = [];
   const deleted: string[] = [];
@@ -685,6 +689,7 @@ export async function applyBlobChanges(db: any, userId: number, kind: BlobKind, 
       }
       items.set(id, item);
       applied.push({ id, hash: _itemHash(u.raw) });
+      if (isShareKind(kind)) { const ns = newShare(kind, userId, cur, item, userId); if (ns) shares.push(ns); }
     }
     for (const d of input.deletes) {
       const id = String(d.id);
@@ -715,6 +720,7 @@ export async function applyBlobChanges(db: any, userId: number, kind: BlobKind, 
     if (out !== row?.v) await tx.update(userAppData).set({ [kind]: out, updatedAt: new Date() }).where(eq(userAppData.userId, userId));
   });
   if (input.strict && conflicts.length) return { applied: [], deleted: [], conflicts };
+  if (shares.length && !input.quiet) void noticeNewShares(db, userId, shares);
   return { applied, deleted, conflicts };
 }
 
@@ -1100,6 +1106,16 @@ export const appDataRouter = router({
 
       if (Object.keys(updates).length === 0 && !hasRelational) return { ok: true, financeRev, financeConflict };
 
+      // -345: who a project / program / cluster is newly shared with (read before the write).
+      const shareKinds = SHARE_KINDS.filter((k) => (updates as any)[k] !== undefined);
+      let shareBefore: any = null;
+      if (shareKinds.length) {
+        try {
+          const sel: any = {};
+          for (const k of shareKinds) sel[k] = (userAppData as any)[k];
+          [shareBefore] = await db.select(sel).from(userAppData).where(eq(userAppData.userId, ctx.user.id)).limit(1);
+        } catch { shareBefore = null; }
+      }
       if (Object.keys(updates).length > 0) {
         await db
           .insert(userAppData)
@@ -1123,6 +1139,10 @@ export const appDataRouter = router({
       if (input.tasks !== undefined) await mirrorTasksToRelational(db, ctx.user.id, input.tasks, { guard: true });
       if (input.notes !== undefined) await mirrorNotesToRelational(db, ctx.user.id, input.notes, { guard: true });
       if (input.ideas !== undefined) await mirrorIdeasToRelational(db, ctx.user.id, input.ideas, { guard: true });
+      if (shareKinds.length) {
+        const ns = shareKinds.flatMap((k) => diffShareLists(k, ctx.user.id, shareBefore?.[k], (updates as any)[k], ctx.user.id));
+        if (ns.length) void noticeNewShares(db, ctx.user.id, ns);
+      }
 
       return { ok: true, financeRev, financeConflict };
     }),
@@ -1468,7 +1488,8 @@ export const appDataRouter = router({
         const { canOverride } = await import("../_core/access");
         // Audit F61: read-modify-write under a row lock (SELECT … FOR UPDATE in
         // a transaction) — a concurrent edit can't be lost between read and write.
-        return await _lockedBlob(db, input.ownerUserId, 'programs', async (stored) => {
+        let pendingShare: NewShare | null = null; // -345: told once the write is in
+        const res = await _lockedBlob(db, input.ownerUserId, 'programs', async (stored) => {
           if (!stored) return { result: { ok: false as const, error: 'program not found' } };
           let arr: any;
           try { arr = JSON.parse(stored); } catch { return { result: { ok: false as const, error: 'bad data' } }; }
@@ -1480,6 +1501,7 @@ export const appDataRouter = router({
             || _idAssigned(prog, ctx.user.id);
           if (!allowed) return { result: { ok: false as const, error: 'not authorized' } };
           const q = input.patch;
+          const wasProg = { assignees: prog.assignees, primaryAssigneeId: prog.primaryAssigneeId };
           if (q.name != null) prog.name = q.name;
           if (q.status != null) prog.status = q.status;
           if (q.description != null) prog.description = q.description;
@@ -1490,8 +1512,11 @@ export const appDataRouter = router({
             const idx = q.assignees.indexOf(q.primaryAssigneeId);
             if (idx >= 0) prog.assignedTo = q.assigneeNames[idx];
           } else if (q.assignedTo != null) prog.assignedTo = q.assignedTo;
+          pendingShare = newShare('programs', input.ownerUserId, wasProg, prog, ctx.user.id);
           return { write: JSON.stringify(arr), result: { ok: true as const } };
         });
+        if (pendingShare && (res as any)?.ok) void noticeNewShares(db, ctx.user.id, [pendingShare]);
+        return res;
       } catch (e: any) {
         return { ok: false as const, error: String(e?.message || e) };
       }
@@ -1548,7 +1573,8 @@ export const appDataRouter = router({
       if (!(await sameWorkspace(ctx.user as any, input.ownerUserId))) return { ok: false as const, error: 'cluster not found' };
       try {
         const { canOverride } = await import("../_core/access");
-        return await _lockedBlob(db, input.ownerUserId, 'clusters', async (stored) => {
+        let pendingShare: NewShare | null = null; // -345: told once the write is in
+        const res = await _lockedBlob(db, input.ownerUserId, 'clusters', async (stored) => {
           if (!stored) return { result: { ok: false as const, error: 'cluster not found' } };
           let arr: any;
           try { arr = JSON.parse(stored); } catch { return { result: { ok: false as const, error: 'bad data' } }; }
@@ -1563,14 +1589,18 @@ export const appDataRouter = router({
             const members = new Set((await _people(ctx.user)).map((u: any) => Number(u.id)));
             if (q.assignees.some((id) => !members.has(Number(id)))) return { result: { ok: false as const, error: 'pick people from the list' } };
           }
+          const wasCl = { assignees: cl.assignees, primaryAssigneeId: cl.primaryAssigneeId };
           if (q.name != null) cl.name = q.name;
           if (q.icon != null) cl.icon = q.icon;
           if (q.color != null) cl.color = q.color;
           if (q.assignees != null) cl.assignees = q.assignees;
           if (q.assigneeNames != null) cl.assigneeNames = q.assigneeNames;
           if (q.primaryAssigneeId !== undefined) cl.primaryAssigneeId = q.primaryAssigneeId;
+          pendingShare = newShare('clusters', input.ownerUserId, wasCl, cl, ctx.user.id);
           return { write: JSON.stringify(arr), result: { ok: true as const } };
         });
+        if (pendingShare && (res as any)?.ok) void noticeNewShares(db, ctx.user.id, [pendingShare]);
+        return res;
       } catch (e: any) {
         return { ok: false as const, error: String(e?.message || e) };
       }
@@ -2509,7 +2539,8 @@ export const appDataRouter = router({
         // -339: a project of a portfolio shared with me (read before the lock is taken).
         const viaPortfolio = input.ownerUserId !== ctx.user.id
           && !!(await _sharedProjectIds(db, ctx.user)).get(input.ownerUserId)?.has(input.projectId);
-        return await _lockedBlob(db, input.ownerUserId, 'projects', async (stored) => {
+        let pendingShare: NewShare | null = null; // -345: told once the write is in
+        const res = await _lockedBlob(db, input.ownerUserId, 'projects', async (stored) => {
           if (!stored) return { result: { ok: false as const, error: 'project not found' } };
           let arr: any;
           try { arr = JSON.parse(stored); } catch { return { result: { ok: false as const, error: 'bad data' } }; }
@@ -2523,6 +2554,7 @@ export const appDataRouter = router({
             || _idAssigned(proj, ctx.user.id) || viaPortfolio;
           if (!allowed) return { result: { ok: false as const, error: 'not authorized' } };
           const q = input.patch;
+          const wasProj = { assignees: proj.assignees, primaryAssigneeId: proj.primaryAssigneeId };
           if (q.name != null) proj.name = q.name;
           if (q.status != null) proj.status = q.status;
           if (q.due != null) proj.due = q.due;
@@ -2535,8 +2567,11 @@ export const appDataRouter = router({
             const idx = q.assignees.indexOf(q.primaryAssigneeId);
             if (idx >= 0) proj.assignedTo = q.assigneeNames[idx];
           } else if (q.assignedTo != null) proj.assignedTo = q.assignedTo;
+          pendingShare = newShare('projects', input.ownerUserId, wasProj, proj, ctx.user.id);
           return { write: JSON.stringify(arr), result: { ok: true as const } };
         });
+        if (pendingShare && (res as any)?.ok) void noticeNewShares(db, ctx.user.id, [pendingShare]);
+        return res;
       } catch (e: any) {
         return { ok: false as const, error: String(e?.message || e) };
       }

@@ -3411,6 +3411,7 @@ async function _loadSharedProjects(){
     const res=await _trpc('appData.sharedProjectsForMe',undefined,'query');
     if(res&&res.ok&&Array.isArray(res.projects)){
       D._sharedProjects=res.projects.map((p,i)=>({...p,_idx:i}));
+      if(typeof _shareNoticeCheck==='function')_shareNoticeCheck('projects'); // -345
       if(typeof curScreen!=='undefined'&&curScreen==='projects'&&typeof renderProjects==='function')renderProjects();
     }
   }catch(e){ /* non-fatal */ }
@@ -3501,6 +3502,7 @@ async function _loadSharedClusters(){
     const res=await _trpc('appData.sharedClustersForMe',undefined,'query');
     if(res&&res.ok&&Array.isArray(res.clusters)){
       D._sharedClusters=res.clusters.map((c,i)=>({...c,_idx:i}));
+      if(typeof _shareNoticeCheck==='function')_shareNoticeCheck('clusters'); // -345
       if(typeof curScreen!=='undefined'&&curScreen==='clusters'&&typeof renderClustersDashboard==='function')renderClustersDashboard();
     }
   }catch(e){ /* non-fatal */ }
@@ -3619,6 +3621,7 @@ async function _loadSharedPrograms(){
     const res=await _trpc('appData.sharedProgramsForMe',undefined,'query');
     if(res&&res.ok&&Array.isArray(res.programs)){
       D._sharedPrograms=res.programs.map((p,i)=>({...p,_idx:i}));
+      if(typeof _shareNoticeCheck==='function')_shareNoticeCheck('programs'); // -345
       if(typeof curScreen!=='undefined'&&curScreen==='pm'&&typeof renderPrograms==='function')renderPrograms();
     }
   }catch(e){ /* non-fatal */ }

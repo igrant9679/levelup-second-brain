@@ -22,7 +22,7 @@ Facts here were true when written; check the code before relying on one.
 
 **LIVE 2026-10-31:** -253..-255 + migration **0061** (`user_app_data.prefs` text → mediumtext; prefs outgrew 64 KB and every prefs save failed with "Sync to server failed … update user_app_data set prefs") pushed e5d370d, CI green, live -255. Next migration **0062**.
 
-**-344 (2026-12-18) — share a cluster and everything in it.** No migration (next is still **0072**); APP_BUILD `2026-12-18-344`; next build **-345**.
+()=>entry+`**-344 (2026-12-18) — share a cluster and everything in it.**` No migration (next is still **0072**); APP_BUILD `2026-12-18-344`; next build **-345**.
 - Owner's request: "I want to be able to share Clusters, and everything in it."
 - A cluster is shared by account id like a project (`assignees` / `primaryAssigneeId` on the cluster in the `clusters` blob; the owner sets them under **Share with** in the cluster editor, `buildMultiAssignee('cl-ma')`; the card shows "👥 Shared with N").
 - What comes with it: its projects — `_sharedProjectIds` now also reads `clusters` (so the projects' tasks, subtasks, linked notes and PM records follow the -339/-340/-342 rules, and `pmShareAllowed` allows them) — and the tasks filed in it directly (`clusterId`) with their subtasks: `_sharedClusters` + `_rowsViaSharedClusters` (both built on the new `_rowsVia`). Tasks come marked `_viaCluster`; projects come marked `_viaCluster` (the optional `src` map of `_sharedProjectIds` says portfolio or cluster). Shared task writes (`_rowInSharedProject`) accept a task of a shared cluster. Notes have no cluster of their own.

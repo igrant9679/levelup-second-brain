@@ -6,7 +6,7 @@
  * user 3 = Bea, named on Ann's project P1; user 4 = Quinn, named on Ann's portfolio G1
  * (which holds project P2). Project P3 is shared with nobody.
  */
-import { describe, it, expect, vi, beforeEach } from "vitest";
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { tasksTable, notesTable, userAppData, users, pmRecords, pmPeople } from "../drizzle/schema";
 
 // ── in-memory DB that understands eq / ne / and ─────────────────────────────
@@ -82,10 +82,19 @@ vi.mock("./db", () => ({
 // updateEmail re-issues the session cookie; no JWT secret in tests.
 vi.mock("./_core/sdk", () => ({ sdk: { createSessionToken: vi.fn(async () => "tok"), authenticateRequest: vi.fn() } }));
 vi.mock("./routers/appData", async (orig) => ({ ...(await orig<any>()), isOwnerCtxUser: vi.fn(async (u: any) => u?.id === 1) }));
+// -345: the send ledger and the rate limiter keep their state in memory here.
+const claimed = new Set<string>();
+vi.mock("./_core/sendLedger", async (orig) => ({
+  ...(await orig<any>()),
+  claimSend: vi.fn(async (_db: any, uid: number, kind: string, period: string) => { const k = uid + "|" + kind + "|" + period; if (claimed.has(k)) return false; claimed.add(k); return true; }),
+  releaseSend: vi.fn(async (_db: any, uid: number, kind: string, period: string) => { claimed.delete(uid + "|" + kind + "|" + period); }),
+}));
+vi.mock("./_core/rateLimit", async (orig) => ({ ...(await orig<any>()), rlHit: vi.fn(async () => true) }));
 
 
 import { appDataRouter, _invalidateUserIdMap, _rowsViaSharedProjects } from "./routers/appData";
 import { pmRouter } from "./routers/pm";
+import { _shareNotice, diffShareLists, newShare, shareEmail } from "./_core/shareNotice";
 
 const as = (router: any, user: any) => router.createCaller({ user, req: { headers: {} }, res: { cookie: vi.fn(), clearCookie: vi.fn() } } as any);
 const OWNER = ACCOUNTS[0], BEA = ACCOUNTS[2], QUINN = ACCOUNTS[3];
@@ -422,5 +431,76 @@ describe("-344: a shared cluster brings its projects and the tasks filed in it",
       expect(await me.updateSharedTask({ ownerUserId: 2, taskId: "tF", patch: { title: "late" } })).toMatchObject({ ok: false, error: "not authorized" });
       expect(await me.updateSharedCluster({ ownerUserId: 2, clusterId: 7, patch: { name: "late" } })).toMatchObject({ ok: false, error: "not authorized" });
     }
+  });
+});
+
+describe("-345: a teammate is emailed when something is shared with them", () => {
+  const ANN = ACCOUNTS[1];
+  const mails: any[] = [];
+  const flush = () => new Promise((r) => setTimeout(r, 30));
+  beforeEach(() => {
+    mails.length = 0; claimed.clear();
+    _shareNotice.enabled = true;
+    _shareNotice.send = async (m: any) => { mails.push(m); return true; };
+  });
+  afterEach(() => { _shareNotice.enabled = false; _shareNotice.send = null; });
+  const syncProject = (user: any, item: any) => as(appDataRouter, user).syncEntity({ kind: "projects", upserts: [{ id: String(item.id), raw: JSON.stringify(item), baseHash: null }], deletes: [] });
+
+  it("works out who was added, never counting the person saving", () => {
+    expect(newShare("projects", 2, { id: "P1", assignees: [3] }, { id: "P1", name: "Launch", assignees: [3, 4] }, 2)).toEqual({ kind: "projects", ownerId: 2, itemId: "P1", name: "Launch", added: [4] });
+    expect(newShare("projects", 2, { id: "P1", assignees: [3] }, { id: "P1", assignees: [3], primaryAssigneeId: 3 }, 2)).toBeNull();
+    expect(newShare("clusters", 2, undefined, { id: 9, name: "New", assignees: [2, 4] }, 2)?.added).toEqual([4]);
+    const before = JSON.stringify([{ id: "A", assignees: [3] }, { id: "B" }]);
+    const after = JSON.stringify([{ id: "A", assignees: [] }, { id: "B", name: "Bee", primaryAssigneeId: 4 }, { id: "C", name: "Sea", assignees: ["3"] }]);
+    expect(diffShareLists("programs", 2, before, after, 2).map((x) => [x.itemId, x.added])).toEqual([["B", [4]], ["C", [3]]]);
+    expect(diffShareLists("programs", 2, "not json", "[]", 2)).toEqual([]);
+  });
+  it("Ann shares a project with Quinn: one email, with a link that opens it; saving again sends nothing", async () => {
+    await syncProject(ANN, { ...PROJECTS[2], assignees: [4], assigneeNames: ["Quinn"] });
+    await vi.waitFor(() => expect(mails.length).toBe(1));
+    expect(mails[0]).toMatchObject({ to: "q4@team.test", subject: "Ann shared the project “Private” with you", kind: "content", recipientUserId: 4 });
+    expect(mails[0].html).toContain("?shared=project&amp;o=2&amp;id=P3".replace(/&amp;/g, "&"));
+    expect(mails[0].html).toContain("Its tasks, the notes linked to it");
+    await syncProject(ANN, { ...PROJECTS[2], name: "Private 2", assignees: [4], assigneeNames: ["Quinn"] });
+    // taken off and put back the same day: still one email
+    await syncProject(ANN, { ...PROJECTS[2], assignees: [] });
+    await syncProject(ANN, { ...PROJECTS[2], assignees: [4] });
+    await flush();
+    expect(mails.length).toBe(1);
+  });
+  it("nobody outside the workspace list, nobody without an address, nobody who turned it off", async () => {
+    rows(userAppData)[2].prefs = JSON.stringify({ notifications: { shareEmails: false } });
+    await syncProject(ANN, { ...PROJECTS[2], assignees: [4, 2] });
+    await flush();
+    expect(mails).toEqual([]);
+    rows(users).find((u) => u.id === 3)!.email = null;
+    await syncProject(ANN, { ...PROJECTS[1], assignees: [3] });
+    await flush();
+    expect(mails).toEqual([]);
+  });
+  it("a whole-list save and a teammate's edit of a shared cluster notify too", async () => {
+    await as(appDataRouter, ANN).save({ programs: JSON.stringify([{ ...PROGRAMS[0], assignees: [4, 3] }]) });
+    await vi.waitFor(() => expect(mails.length).toBe(1));
+    expect(mails[0]).toMatchObject({ to: "quinn@team.test", subject: "Ann shared the portfolio program “Portfolio” with you" });
+    rows(userAppData)[0].clusters = JSON.stringify([{ id: 7, name: "Ops <b>", projectIds: [], assignees: [4] }]);
+    expect(await as(appDataRouter, QUINN).updateSharedCluster({ ownerUserId: 2, clusterId: 7, patch: { assignees: [4, 3], assigneeNames: ["Quinn", "Pat Lee"] } })).toEqual({ ok: true });
+    await vi.waitFor(() => expect(mails.length).toBe(2));
+    expect(mails[1]).toMatchObject({ to: "quinn@team.test", subject: "Quinn shared the cluster “Ops <b>” with you" });
+    expect(mails[1].html).toContain("Ops &lt;b&gt;");
+    expect(mails[1].html).not.toContain("Ops <b>");
+  });
+  it("a refused edit and Claude's quiet saves send nothing", async () => {
+    rows(userAppData)[0].clusters = JSON.stringify([{ id: 7, name: "Ops", projectIds: [], assignees: [] }]);
+    expect(await as(appDataRouter, QUINN).updateSharedCluster({ ownerUserId: 2, clusterId: 7, patch: { assignees: [3] } })).toMatchObject({ ok: false });
+    const { applyBlobChanges } = await import("./routers/appData");
+    await applyBlobChanges(fakeDb, 2, "projects", { upserts: [{ id: "P3", raw: JSON.stringify({ ...PROJECTS[2], assignees: [4] }) }], deletes: [], quiet: true });
+    await flush();
+    expect(mails).toEqual([]);
+  });
+  it("the email text", () => {
+    const m = shareEmail({ kind: "clusters", ownerId: 2, itemId: "7", name: "", added: [4] }, "", "Quinn Lee");
+    expect(m.subject).toBe("A teammate shared the cluster “a cluster” with you");
+    expect(m.html).toContain("Hi Quinn,");
+    expect(m.html).toContain("Settings → Notifications");
   });
 });

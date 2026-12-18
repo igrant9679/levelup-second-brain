@@ -373,6 +373,10 @@ function renderSettingsHTML(){
       <div class="tog ${!(D.prefs&&D.prefs.notifications&&D.prefs.notifications.goalMilestones===false)?'on':''}" id="tog-notif-goals" onclick="D.prefs=D.prefs||{};D.prefs.notifications=D.prefs.notifications||{};D.prefs.notifications.goalMilestones=!this.classList.contains('on');this.classList.toggle('on');saveAll();toast(this.classList.contains('on')?'🎯 Goal milestone alerts on':'🎯 Goal milestone alerts off')"></div>
     </div>
     <div class="lr" style="padding:6px 0">
+      <div style="flex:1"><div style="font-size:12px;font-weight:500">Shared With You</div><div style="font-size:11px;color:var(--t3)">Tell me when someone shares a project, portfolio program or cluster with me</div></div>
+      <div class="tog ${!(D.prefs&&D.prefs.notifications&&D.prefs.notifications.shareAlerts===false)?'on':''}" id="tog-notif-share" role="switch" aria-label="Shared with you alerts" onclick="_shareNotifPref('shareAlerts',this)"></div>
+    </div>
+    <div class="lr" style="padding:6px 0">
       <div style="flex:1"><div style="font-size:12px;font-weight:500">AI Insight Alerts</div><div style="font-size:11px;color:var(--t3)">Show AI-generated tips and nudges in the notification panel</div></div>
       <div class="tog ${!(D.prefs&&D.prefs.notifications&&D.prefs.notifications.aiInsights===false)?'on':''}" id="tog-notif-ai" onclick="D.prefs=D.prefs||{};D.prefs.notifications=D.prefs.notifications||{};D.prefs.notifications.aiInsights=!this.classList.contains('on');this.classList.toggle('on');saveAll();if(this.classList.contains('on')){if(typeof startAIAssistant==='function')startAIAssistant()}else{if(typeof aiTimer!=='undefined'&&aiTimer){clearInterval(aiTimer);aiTimer=null;}const b=document.getElementById('ai-bubble');if(b)b.innerHTML=''}toast(this.classList.contains('on')?'✨ AI insight alerts on':'✨ AI insight alerts off')"></div>
     </div>
@@ -422,6 +426,10 @@ function renderSettingsHTML(){
     <div class="lr" style="padding:6px 0">
       <div style="flex:1"><div style="font-size:12px;font-weight:500">Daily Digest Emails</div><div style="font-size:11px;color:var(--t3)">Receive a daily email summary of your tasks, habits, and goals</div></div>
       <div class="tog on" id="tog-email-digest" onclick="toggleEmailNotifPref('optOutDigestEmails',this)"></div>
+    </div>
+    <div class="lr" style="padding:6px 0">
+      <div style="flex:1"><div style="font-size:12px;font-weight:500">Shared With You Emails</div><div style="font-size:11px;color:var(--t3)">An email when someone shares a project, portfolio program or cluster with you</div></div>
+      <div class="tog ${!(D.prefs&&D.prefs.notifications&&D.prefs.notifications.shareEmails===false)?'on':''}" id="tog-email-share" role="switch" aria-label="Shared with you emails" onclick="_shareNotifPref('shareEmails',this)"></div>
     </div>
     <div id="email-notif-prefs-status" style="font-size:11px;color:var(--t3);margin-top:4px"></div>
   </div>
@@ -3270,6 +3278,91 @@ function deadlineAdvanceDays(){
   if(v==='3-days')return 3;
   return 1;
 }
+// ── -345: "shared with you" ── A project, portfolio program or cluster that names me by id and
+// that this browser had not seen before gets a toast and stays in the bell for 7 days.
+// lu_share_seen:<my id> = {"cluster:<owner>:<id>": first seen (ms)}; the first run records what is
+// already shared as 0 (old news). The share email links to ?shared=cluster&o=<owner>&id=<id>.
+var _shareDeepLink=null;
+(function(){try{var q=new URLSearchParams(location.search);var k=q.get('shared');if(k&&/^(project|program|cluster)$/.test(k)&&/^\d+$/.test(q.get('o')||'')&&q.get('id')){_shareDeepLink={kind:k,o:Number(q.get('o')),id:String(q.get('id'))};['shared','o','id'].forEach(function(x){q.delete(x);});history.replaceState(null,'',location.pathname+(q.toString()?'?'+q:'')+location.hash);}}catch(_){}})();
+const _SHARE_KIND={cluster:{list:'_sharedClusters',noun:'cluster'},program:{list:'_sharedPrograms',noun:'portfolio program'},project:{list:'_sharedProjects',noun:'project'}};
+const _shareLoaded={};
+function _shareMe(){const n=Number(D&&D.creds&&D.creds.userId);return n>0?n:0;}
+function _shareNamesMe(x,me){
+  return !!x&&!x._delegated&&Number(x._sharedFromUserId)!==me
+    &&((Array.isArray(x.assignees)&&x.assignees.some(a=>Number(a)===me))||(x.primaryAssigneeId!=null&&Number(x.primaryAssigneeId)===me));
+}
+function _shareNoticeItems(){
+  const me=_shareMe();if(!me)return [];
+  const out=[];
+  Object.keys(_SHARE_KIND).forEach(kind=>{(D[_SHARE_KIND[kind].list]||[]).forEach(x=>{if(_shareNamesMe(x,me))out.push({kind,key:kind+':'+Number(x._sharedFromUserId)+':'+x.id,item:x});});});
+  return out;
+}
+function _shareSeenKey(){return 'lu_share_seen:'+_shareMe();}
+function _shareSeen(){try{const v=JSON.parse(localStorage.getItem(_shareSeenKey())||'null');return v&&typeof v==='object'&&!Array.isArray(v)?v:null;}catch(_){return null;}}
+function _shareText(n){
+  const k=_SHARE_KIND[n.kind];
+  const who=(typeof _userNameById==='function'&&_userNameById(n.item._sharedFromUserId))||'A teammate';
+  return who+' shared the '+k.noun+' “'+(n.item.name||n.item.title||('a '+k.noun))+'” with you';
+}
+function _shareAgo(ms){
+  const m=Math.round((Date.now()-ms)/60000);
+  if(m<1)return 'Just now';if(m<60)return m+' min ago';
+  const h=Math.round(m/60);if(h<24)return h+' h ago';
+  const d=Math.round(h/24);return d===1?'Yesterday':d+' days ago';
+}
+/** Open a shared item by kind, owner and id; false when it is not (or no longer) shared with me. */
+function _shareOpen(kind,ownerId,id){
+  const k=_SHARE_KIND[kind];if(!k)return false;
+  const x=(D[k.list]||[]).find(v=>Number(v._sharedFromUserId)===Number(ownerId)&&String(v.id)===String(id));
+  if(!x)return false;
+  try{markNotifsReadInStorage(['sh-'+kind+':'+Number(ownerId)+':'+id]);}catch(_){}
+  const i=Number(x._idx)||0;
+  if(kind==='cluster')_openSharedClusterView(i);
+  else if(kind==='program')_openSharedProgramView(i);
+  else _openSharedProjectView(i);
+  return true;
+}
+function _shareOpenNotice(n){
+  if(!_shareOpen(n.kind,n.item._sharedFromUserId,n.item.id))toast({type:'warning',title:'That isn’t shared with you any more',duration:6000});
+}
+/** Each of the three shared loaders calls this when its list arrives (kind = which list). */
+function _shareNoticeCheck(kind){
+  try{
+    if(kind)_shareLoaded[kind]=1;
+    window._shareLastLoad=Date.now();
+    const me=_shareMe();
+    if(!me||!_shareLoaded.projects||!_shareLoaded.programs||!_shareLoaded.clusters)return;
+    const old=_shareSeen(),now=Date.now(),next={},fresh=[];
+    _shareNoticeItems().forEach(n=>{
+      if(old&&Object.prototype.hasOwnProperty.call(old,n.key))next[n.key]=old[n.key];
+      else{next[n.key]=old?now:0;if(old)fresh.push(n);}
+    });
+    try{localStorage.setItem(_shareSeenKey(),JSON.stringify(next));}catch(_){}
+    const np=D.prefs&&D.prefs.notifications||{};
+    if(fresh.length&&np.shareAlerts!==false&&!isInQuietHours()){
+      if(fresh.length===1){const n=fresh[0];toast({type:'info',title:'👥 Shared with you',msg:_shareText(n),duration:12000,actions:[{label:'Open',primary:true,onClick:function(){_shareOpenNotice(n);}}]});}
+      else toast({type:'info',title:'👥 '+fresh.length+' things were shared with you',msg:fresh.slice(0,3).map(_shareText).join(' · '),duration:12000,actions:[{label:'Show',primary:true,onClick:function(){toggleNotifPanel();}}]});
+    }
+    renderNotifPanel();
+    if(_shareDeepLink){
+      const d=_shareDeepLink;_shareDeepLink=null;
+      if(!_shareOpen(d.kind,d.o,d.id))toast({type:'warning',title:'That isn’t shared with you any more',msg:'Ask the person who shared it with you.',duration:8000});
+    }
+  }catch(e){console.warn('[share-notice]',e);}
+}
+// Coming back to the tab after a while picks up what was shared in the meantime.
+document.addEventListener('visibilitychange',function(){
+  if(document.visibilityState!=='visible'||!_shareMe()||!_shareLoaded.projects)return;
+  if(Date.now()-(window._shareLastLoad||0)<5*60000)return;
+  window._shareLastLoad=Date.now();
+  _loadSharedProjects();_loadSharedPrograms();_loadSharedClusters();
+});
+function _shareNotifPref(field,el){
+  D.prefs=D.prefs||{};D.prefs.notifications=D.prefs.notifications||{};
+  const on=!el.classList.contains('on');
+  D.prefs.notifications[field]=on;el.classList.toggle('on',on);saveAll();
+  toast(field==='shareEmails'?(on?'✉️ Share emails on':'✉️ Share emails off'):(on?'👥 Share alerts on':'👥 Share alerts off'));
+}
 function buildNotifs(){
   const today=_todayStr;
   const notifs=[];
@@ -3334,6 +3427,16 @@ function buildNotifs(){
       const daysLeft=Math.ceil((_gdd-new Date())/(1000*60*60*24));
       if(daysLeft>=0&&daysLeft<=7)notifs.push({id:'gl-'+g.id,type:'goal',icon:'🎯',title:`Goal deadline in ${daysLeft}d`,body:g.title+' · '+g.pct+'% done',time:fmtDate(_goalDue(g)),read:false,action:()=>{toggleNotifPanel();nav('goals');}});
     });
+  }
+  // ---- Shared with you (-345): new news, so at the top ----
+  if(np.shareAlerts!==false){
+    const seen=_shareSeen()||{},now=Date.now(),top=[];
+    _shareNoticeItems().forEach(n=>{
+      const at=Number(seen[n.key])||0;
+      if(!at||now-at>7*864e5)return;
+      top.push({id:'sh-'+n.key,type:'share',icon:'👥',title:'Shared with you',body:_shareText(n),time:_shareAgo(at),read:false,action:()=>{toggleNotifPanel();_shareOpenNotice(n);}});
+    });
+    notifs.unshift(...top);
   }
   // ---- Snoozed tasks due back today ----
   D.tasks.filter(t=>t.snoozeUntil===today&&t.status!=='Done').forEach(t=>{
@@ -3475,7 +3578,7 @@ function renderNotifPanel(){
     list.innerHTML='<div style="text-align:center;padding:24px 0;color:var(--t3);font-size:12px">🎉 All caught up! No new notifications.</div>';
     return;
   }
-  const typeColor={warning:'var(--red)',info:'var(--ac)',habit:'var(--ok)',goal:'var(--warn)',snooze:'var(--purp)'};
+  const typeColor={warning:'var(--red)',info:'var(--ac)',habit:'var(--ok)',goal:'var(--warn)',snooze:'var(--purp)',share:'var(--purp)'};
   // Keep each action as a live function and call it by id. Serialising it
   // with action.toString() into onclick lost the variables it closed over
   // (the task, the seen-key…), so clicks threw and opened nothing.

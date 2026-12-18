@@ -55,6 +55,7 @@ const standIn = (meId) => `(()=>{
       'appData.sharedTasksForMe':()=>window.__shared?{ok:true,tasks:window.__shared}:null,
       'appData.sharedClustersForMe':()=>window.__sharedCl?{ok:true,clusters:window.__sharedCl}:null,
       'appData.updateSharedCluster':()=>({ok:true}),
+      'appData.sharedProgramsForMe':()=>window.__sharedProg?{ok:true,programs:window.__sharedProg}:null,
       'team.uploadMemberAvatar':()=>({url:'/favicon-192.png?photo=n'+input.memberId}),
       'team.setPhoto':()=>{if(input.dataUrl!==null&&!/^data:image\\/(png|jpeg);base64,.{50}/.test(input.dataUrl))return null;const s=shared();s[input.userId]=input.dataUrl?'/favicon-192.png?photo='+input.userId:null;sessionStorage.setItem('photos',JSON.stringify(s));return {photo:s[input.userId]};}}[p[1]];
     const v=a&&a();if(/Avatar$|setPhoto/.test(p[1]))await new Promise(r=>setTimeout(r,window.__slow||0));
@@ -371,6 +372,37 @@ try {
     openClusterModal(91);const field=!!document.getElementById('cl-ma-ma');_maState['cl-ma']={list:[{userId:42,name:'Casey Vale',primary:true}]};saveCluster(91);
     const c=Object.assign({},D.clusters[0]);nav('clusters');const chip=(document.querySelector('#clusters-main .lu-cl-shared')||{}).textContent||'';D.clusters=keep;return JSON.stringify({field,c,chip});})()`).then(JSON.parse);
   t('the owner shares a cluster from its editor, and its card says so', clOwn.field && JSON.stringify(clOwn.c.assignees) === '[42]' && clOwn.c.primaryAssigneeId === 42 && clOwn.c.name === 'Home base' && /Shared with 1/.test(clOwn.chip), clOwn);
+  // -345: something newly shared with me shows as a toast and in the bell; the first run is old news.
+  const ME = await br.evaluate('D.creds.userId'), OTHER = ME === 41 ? 44 : 41;
+  await br.evaluate(`document.getElementById('modal-capture').classList.remove('show');document.querySelectorAll('.toast,#lu-toasts').forEach(e=>e.remove());localStorage.removeItem('lu_share_seen:${ME}');
+    window.__sharedProg=[];window.__sharedProj=[{id:'P5',name:'Old one',assignees:[${ME}],_sharedFromUserId:42}];window.__sharedCl=[]`);
+  const loadAll = () => br.evaluate(`Promise.all([_loadSharedProjects(),_loadSharedPrograms(),_loadSharedClusters()]).then(()=>1)`);
+  await loadAll(); await wait(300);
+  let sh = await br.evaluate(`({seen:JSON.parse(localStorage.getItem('lu_share_seen:${ME}')||'null'),bell:buildNotifs().filter(n=>/^sh-/.test(n.id)).map(n=>n.id),toast:/Shared with you/.test(document.body.innerText)})`);
+  t('the first time, what is already shared is recorded as old news', sh.seen && sh.seen['project:42:P5'] === 0 && !sh.bell.length && !sh.toast, sh);
+  await br.evaluate(`window.__sharedCl=[{id:8,name:'Fresh <cl>',icon:'🌱',projectIds:[],assignees:[${ME}],_sharedFromUserId:42},{id:9,name:'Not mine',projectIds:[],assignees:[${OTHER}],_sharedFromUserId:42}];
+    window.__sharedProj=window.__sharedProj.concat([{id:'P6',name:'Delegated',assignees:[${ME}],_delegated:true,_sharedFromUserId:${ME}}])`);
+  await loadAll(); await wait(400);
+  sh = await br.evaluate(`({bell:buildNotifs().filter(n=>/^sh-/.test(n.id)).map(n=>[n.id,n.body,n.time]),page:document.body.innerText,html:document.body.innerHTML.includes('Fresh <cl>')})`);
+  t('a cluster newly shared with me shows a toast', /👥 Shared with you/.test(sh.page) && sh.page.includes('Casey Vale shared the cluster “Fresh <cl>” with you') && !sh.html, sh.page.slice(0, 300));
+  t('and one entry in the bell — not for items that do not name me or that I delegated', JSON.stringify(sh.bell) === JSON.stringify([['sh-cluster:42:8', 'Casey Vale shared the cluster “Fresh <cl>” with you', 'Just now']]), sh.bell);
+  await br.evaluate(`document.querySelectorAll('.toast,#lu-toasts').forEach(e=>e.remove());toggleNotifPanel()`); await wait(300);
+  const bellTxt = await br.evaluate(`document.getElementById('notif-list').innerText`);
+  t('the bell lists it', /Shared with you[\s\S]*Fresh <cl>[\s\S]*Just now/.test(bellTxt), bellTxt.slice(0, 200));
+  if (shots) { await wait(300); writeFileSync(join(shots, 'share-bell.png'), Buffer.from((await br.send('Page.captureScreenshot', { format: 'png' })).data, 'base64')); }
+  await br.evaluate(`_runNotif('sh-cluster:42:8')`); await wait(500);
+  t('clicking it opens the cluster', /SHARED CLUSTER owned by Casey Vale/i.test(await modalText()) && /Fresh <cl>/.test(await br.evaluate(`document.getElementById('scl-name').value`)), await modalText());
+  await br.evaluate(`document.getElementById('modal-capture').classList.remove('show');_shareDeepLink={kind:'project',o:42,id:'P5'};_shareNoticeCheck()`); await wait(400);
+  t('the link in the email opens the item', /Old one/.test(await br.evaluate(`(document.getElementById('sp-name')||{}).value||''`)));
+  await br.evaluate(`document.getElementById('modal-capture').classList.remove('show');_shareDeepLink={kind:'cluster',o:42,id:'99'};_shareNoticeCheck()`); await wait(300);
+  t('a link to something no longer shared says so', /isn’t shared with you any more/.test(await br.evaluate('document.body.innerText')));
+  await br.evaluate(`window.__sharedCl=window.__sharedCl.slice(1)`); await loadAll(); await wait(200);
+  t('unshared, it leaves the bell', !(await br.evaluate(`buildNotifs().some(n=>/^sh-/.test(n.id))`)));
+  const prefs = await br.evaluate(`(()=>{const a=document.createElement('div');a.className='tog on';_shareNotifPref('shareEmails',a);const b=document.createElement('div');b.className='tog on';_shareNotifPref('shareAlerts',b);
+    window.__sharedCl=[{id:10,name:'Later',projectIds:[],assignees:[${ME}],_sharedFromUserId:42}];return _loadSharedClusters().then(()=>{const r={emails:D.prefs.notifications.shareEmails,alerts:D.prefs.notifications.shareAlerts,bell:buildNotifs().some(n=>/^sh-/.test(n.id)),off:!a.classList.contains('on')};
+    D.prefs.notifications.shareEmails=D.prefs.notifications.shareAlerts=true;return JSON.stringify(r);});})()`).then(JSON.parse);
+  t('the two switches in Settings turn the email and the alerts off', prefs.emails === false && prefs.alerts === false && !prefs.bell && prefs.off, prefs);
+  await br.evaluate(`document.getElementById('notif-panel').style.display='none';document.querySelectorAll('.toast,#lu-toasts').forEach(e=>e.remove());window.__sharedProg=null;D._sharedPrograms=[]`);
   await br.evaluate(`D._sharedClusters=[];window.__sharedCl=null;document.getElementById('modal-capture').classList.remove('show')`);
   await br.evaluate(`D._sharedTasks=[];D._sharedNotes=[];D._sharedProjects=[];window.__shared=window.__sharedNotes=window.__sharedProj=null`);
 
