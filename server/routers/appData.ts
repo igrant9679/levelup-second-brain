@@ -205,8 +205,10 @@ export function _idAssigned(p: any, userId: number): boolean {
  * projects that name them by id, and every project of a portfolio (program) that names them
  * by id. Other members' items only (my own come through my own data). The workspace owner
  * sees everything anyway and never needs this.
+ * -344: a cluster that names them shares its projects the same way. `src` (optional) records,
+ * per "owner:projectId", whether a project came through a portfolio or a cluster.
  */
-export async function _sharedProjectIds(db: any, user: { id: number }): Promise<Map<number, Set<string>>> {
+export async function _sharedProjectIds(db: any, user: { id: number }, src?: Map<string, { portfolio?: boolean; cluster?: string }>): Promise<Map<number, Set<string>>> {
   const out = new Map<number, Set<string>>();
   const add = (uid: number, pid: any) => {
     if (pid == null || pid === '') return;
@@ -215,14 +217,40 @@ export async function _sharedProjectIds(db: any, user: { id: number }): Promise<
     s.add(String(pid));
   };
   const scope = await _scope(user);
-  for (const col of ['projects', 'programs']) {
+  const note = (uid: number, pid: any, how: { portfolio?: boolean; cluster?: string }) => {
+    if (!src || pid == null || pid === '') return;
+    const k = uid + ':' + String(pid);
+    src.set(k, { ...(src.get(k) || {}), ...how });
+  };
+  for (const col of ['projects', 'programs', 'clusters']) {
     for (const r of await _allParsedBlobs(db, col, [], scope)) {
       if (r.userId === user.id || !Array.isArray(r.value)) continue;
       for (const p of r.value) {
         if (!p || !_idAssigned(p, user.id)) continue;
         if (col === 'projects') add(r.userId, p.id);
-        else if (Array.isArray(p.projectIds)) p.projectIds.forEach((pid: any) => add(r.userId, pid));
+        else if (Array.isArray(p.projectIds)) p.projectIds.forEach((pid: any) => {
+          add(r.userId, pid);
+          note(r.userId, pid, col === 'programs' ? { portfolio: true } : { cluster: String(p.id) });
+        });
       }
+    }
+  }
+  return out;
+}
+/**
+ * -344: the clusters shared with `user`, per owner (cluster id → cluster): clusters of other
+ * members that name them by id. A shared cluster shares its projects (through
+ * _sharedProjectIds) and the tasks filed in it directly (clusterId), with their subtasks.
+ */
+export async function _sharedClusters(db: any, user: { id: number }): Promise<Map<number, Map<string, any>>> {
+  const out = new Map<number, Map<string, any>>();
+  for (const r of await _allParsedBlobs(db, 'clusters', [], await _scope(user))) {
+    if (r.userId === user.id || !Array.isArray(r.value)) continue;
+    for (const c of r.value) {
+      if (!c || c.id == null || !_idAssigned(c, user.id)) continue;
+      let m = out.get(r.userId);
+      if (!m) out.set(r.userId, (m = new Map()));
+      m.set(String(c.id), c);
     }
   }
   return out;
@@ -240,13 +268,24 @@ export function _sharedProjectOf(shared: Map<number, Set<string>>, ownerId: numb
  * project each one came through. Subtasks go with their parent task.
  */
 export function _rowsViaSharedProjects(rows: any[], shared: Map<number, Set<string>>): Map<any, string> {
+  if (!shared.size) return new Map<any, string>();
+  return _rowsVia(rows, (ownerId, t) => _sharedProjectOf(shared, ownerId, t));
+}
+/** -344: the task rows of others that `user` gets through a shared cluster (filed in it by clusterId), with the cluster id. */
+export function _rowsViaSharedClusters(rows: any[], clusters: Map<number, Map<string, any>>): Map<any, string> {
+  if (!clusters.size) return new Map<any, string>();
+  return _rowsVia(rows, (ownerId, t) => {
+    const m = clusters.get(Number(ownerId));
+    return m && t && t.clusterId != null && t.clusterId !== '' && m.has(String(t.clusterId)) ? String(t.clusterId) : null;
+  });
+}
+function _rowsVia(rows: any[], pick: (ownerId: number, item: any) => string | null): Map<any, string> {
   const via = new Map<any, string>();
-  if (!shared.size) return via;
   const byKey = new Map<string, string>();
   for (const r of rows) {
     let t: any = null;
     try { t = JSON.parse(r.raw || '{}'); } catch { continue; }
-    const p = _sharedProjectOf(shared, r.userId, t);
+    const p = pick(r.userId, t);
     if (p) { via.set(r, p); if (r.taskId != null) byKey.set(r.userId + ':' + r.taskId, p); }
   }
   // Subtasks (any depth) of a task that came through a project.
@@ -263,14 +302,16 @@ export function _rowsViaSharedProjects(rows: any[], shared: Map<number, Set<stri
 /** -339: is this task/note row in a project shared with `user`? (for the shared writes) */
 async function _rowInSharedProject(db: any, user: { id: number }, row: any, table: any): Promise<boolean> {
   const shared = await _sharedProjectIds(db, user);
-  if (!shared.has(Number(row.userId))) return false;
-  if (_rowsViaSharedProjects([row], shared).has(row)) return true;
+  const clusters = await _sharedClusters(db, user); // -344: and a task filed in a shared cluster
+  if (!shared.has(Number(row.userId)) && !clusters.has(Number(row.userId))) return false;
+  const inShare = (r: any) => _rowsViaSharedProjects([r], shared).has(r) || _rowsViaSharedClusters([r], clusters).has(r);
+  if (inShare(row)) return true;
   // a subtask: walk up to its top task (same owner)
   let cur = row;
   for (let i = 0; i < 8 && cur && cur.parentTaskId != null; i++) {
     const [parent] = await db.select().from(table).where(and(eq(table.userId, row.userId), eq(table.taskId, cur.parentTaskId))).limit(1);
     if (!parent) return false;
-    if (_rowsViaSharedProjects([parent], shared).has(parent)) return true;
+    if (inShare(parent)) return true;
     cur = parent;
   }
   return false;
@@ -1257,7 +1298,9 @@ export const appDataRouter = router({
       // -339: plus every task (and subtask) of a project shared with me, directly or through a portfolio.
       const othersRows = await db.select().from(tasksTable).where(await _othersCond(tasksTable, ctx.user));
       const via = owner ? new Map<any, string>() : _rowsViaSharedProjects(othersRows, await _sharedProjectIds(db, ctx.user));
-      const sharedRows = owner ? othersRows : othersRows.filter((r: any) => isMineAssigned(r) || via.has(r));
+      // -344: and every task (and subtask) filed directly in a cluster shared with me.
+      const viaCl = owner ? new Map<any, string>() : _rowsViaSharedClusters(othersRows, await _sharedClusters(db, ctx.user));
+      const sharedRows = owner ? othersRows : othersRows.filter((r: any) => isMineAssigned(r) || via.has(r) || viaCl.has(r));
       // MY OWN tasks delegated to someone else (assignee set and != me; SQL
       // `!=` already excludes the null/unassigned rows).
       const delegatedRows = await db.select().from(tasksTable).where(and(eq(tasksTable.userId, ctx.user.id), ne(tasksTable.assigneeId, ctx.user.id)));
@@ -1278,6 +1321,7 @@ export const appDataRouter = router({
         t._sharedFromUserId = r.userId;
         t._readOnly = true;
         if (!delegated && via.has(r) && !isMineAssigned(r)) t._viaProject = via.get(r);
+        else if (!delegated && viaCl.has(r) && !isMineAssigned(r)) t._viaCluster = viaCl.get(r);
         if (delegated) { t._delegated = true; t._assigneeName = r.assignedTo || ''; }
         return t;
       };
@@ -1314,7 +1358,8 @@ export const appDataRouter = router({
       const assignedToMe = (p: any) => _idAssigned(p, meId); // F12: numeric ids only
       const assignedToOthers = (p: any) => Array.isArray(p.assignees) && p.assignees.map((x: any) => Number(x)).some((n: number) => n && n !== meId);
       // -339: the projects of a portfolio shared with me come too.
-      const viaShare = owner ? new Map<number, Set<string>>() : await _sharedProjectIds(db, ctx.user);
+      const how = new Map<string, { portfolio?: boolean; cluster?: string }>();
+      const viaShare = owner ? new Map<number, Set<string>>() : await _sharedProjectIds(db, ctx.user, how);
       for (const r of rows) {
         const arr: any = r.value;
         if (!Array.isArray(arr)) continue;
@@ -1336,7 +1381,8 @@ export const appDataRouter = router({
             if (owner || assignedToMe(p)) {
               out.push({ ...p, _sharedFromUserId: r.userId, _readOnly: true });
             } else if (viaShare.get(r.userId)?.has(String(p.id))) {
-              out.push({ ...p, _sharedFromUserId: r.userId, _readOnly: true, _viaPortfolio: true });
+              const h = how.get(r.userId + ':' + String(p.id)) || {};
+              out.push({ ...p, _sharedFromUserId: r.userId, _readOnly: true, ...(h.portfolio ? { _viaPortfolio: true } : {}), ...(h.cluster ? { _viaCluster: h.cluster } : {}) });
             }
           }
         }
@@ -1444,6 +1490,85 @@ export const appDataRouter = router({
             const idx = q.assignees.indexOf(q.primaryAssigneeId);
             if (idx >= 0) prog.assignedTo = q.assigneeNames[idx];
           } else if (q.assignedTo != null) prog.assignedTo = q.assignedTo;
+          return { write: JSON.stringify(arr), result: { ok: true as const } };
+        });
+      } catch (e: any) {
+        return { ok: false as const, error: String(e?.message || e) };
+      }
+    }),
+
+  /**
+   * -344: CLUSTERS shared with me — other members' clusters that name me by id (the workspace
+   * owner: every member's). A shared cluster brings its projects (sharedProjectsForMe, marked
+   * _viaCluster) and the tasks filed in it (sharedTasksForMe, _viaCluster).
+   */
+  sharedClustersForMe: protectedProcedure.query(async ({ ctx }) => {
+    const db = await getDb();
+    if (!db) return { ok: false as const, clusters: [] as any[] };
+    try {
+      const owner = await isOwnerCtxUser(ctx.user as any);
+      const rows = await _allParsedBlobs(db, 'clusters', [], await _scope(ctx.user));
+      const out: any[] = [];
+      for (const r of rows) {
+        if (r.userId === ctx.user.id || !Array.isArray(r.value)) continue;
+        for (const c of r.value) {
+          if (!c || c.id == null) continue;
+          if (owner || _idAssigned(c, ctx.user.id)) out.push({ ...c, _sharedFromUserId: r.userId, _readOnly: true });
+        }
+      }
+      return { ok: true as const, clusters: out };
+    } catch (e: any) {
+      console.error('[appData] shared clusters for user failed:', e); // → error log (audit F74)
+      return { ok: false as const, clusters: [] as any[], error: String(e?.message || e) };
+    }
+  }),
+
+  /**
+   * -344: change a cluster shared with me: its name, icon, colour and who it is shared with.
+   * Which projects and tasks are in it stays the owner's to change.
+   */
+  updateSharedCluster: protectedProcedure
+    .input(z.object({
+      ownerUserId: z.number().int(),
+      clusterId: z.union([z.string().min(1).max(60), z.number().int()]),
+      patch: z.object({
+        name: z.string().trim().min(1).max(200).optional(),
+        icon: z.string().max(16).optional(),
+        color: z.string().regex(/^#[0-9a-fA-F]{3,8}$/).optional(),
+        assignees: z.array(z.number().int()).max(100).optional(),
+        assigneeNames: z.array(z.string().max(255)).max(100).optional(),
+        primaryAssigneeId: z.number().int().nullable().optional(),
+      }),
+    }))
+    .mutation(async ({ ctx, input }) => {
+      const db = await getDb();
+      if (!db) return { ok: false as const, error: 'db unavailable' };
+      if (input.ownerUserId === ctx.user.id) return { ok: false as const, error: 'Change your own clusters on the Clusters page' };
+      const { sameWorkspace } = await import("../_core/workspace");
+      if (!(await sameWorkspace(ctx.user as any, input.ownerUserId))) return { ok: false as const, error: 'cluster not found' };
+      try {
+        const { canOverride } = await import("../_core/access");
+        return await _lockedBlob(db, input.ownerUserId, 'clusters', async (stored) => {
+          if (!stored) return { result: { ok: false as const, error: 'cluster not found' } };
+          let arr: any;
+          try { arr = JSON.parse(stored); } catch { return { result: { ok: false as const, error: 'bad data' } }; }
+          if (!Array.isArray(arr)) return { result: { ok: false as const, error: 'bad data' } };
+          const cl = arr.find((x: any) => x && String(x.id) === String(input.clusterId));
+          if (!cl) return { result: { ok: false as const, error: 'cluster not found' } };
+          const allowed = (await canOverride(ctx.user as any, input.ownerUserId)) || _idAssigned(cl, ctx.user.id);
+          if (!allowed) return { result: { ok: false as const, error: 'not authorized' } };
+          const q = input.patch;
+          if (q.assignees != null) {
+            // only people of this workspace can be named
+            const members = new Set((await _people(ctx.user)).map((u: any) => Number(u.id)));
+            if (q.assignees.some((id) => !members.has(Number(id)))) return { result: { ok: false as const, error: 'pick people from the list' } };
+          }
+          if (q.name != null) cl.name = q.name;
+          if (q.icon != null) cl.icon = q.icon;
+          if (q.color != null) cl.color = q.color;
+          if (q.assignees != null) cl.assignees = q.assignees;
+          if (q.assigneeNames != null) cl.assigneeNames = q.assigneeNames;
+          if (q.primaryAssigneeId !== undefined) cl.primaryAssigneeId = q.primaryAssigneeId;
           return { write: JSON.stringify(arr), result: { ok: true as const } };
         });
       } catch (e: any) {

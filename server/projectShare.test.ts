@@ -340,3 +340,87 @@ describe("-342: teammates can change the shared PM records (checked fields only)
     expect(stored(4).status).toBe("resolved");
   });
 });
+
+describe("-344: a shared cluster brings its projects and the tasks filed in it", () => {
+  // Ann's cluster 7 holds project P3 and the task tF (with a subtask); cluster 8 is hers alone.
+  // Quinn (4) is named on cluster 7 only; the portfolio G1 is not shared with anyone here.
+  const CLUSTERS = [
+    { id: 7, name: "Ops", icon: "⚙", color: "#3B82F6", projectIds: ["P3"], assignees: [4], assigneeNames: ["Quinn"], primaryAssigneeId: 4 },
+    { id: 8, name: "Other", projectIds: [], assignees: [] },
+  ];
+  function seedCl(clusters: any[] = CLUSTERS) {
+    seed(PROJECTS, [{ ...PROGRAMS[0], assignees: [] }]);
+    rows(userAppData)[0].clusters = JSON.stringify(clusters);
+    let tid = 50;
+    const t = (id: string, json: any, parentTaskId: string | null = null) => ({ id: ++tid, userId: 2, taskId: id, title: id, assignedTo: null, assigneeId: null, parentTaskId, projectId: null, raw: JSON.stringify({ id, title: id, status: "Not Started", ...json }) });
+    rows(tasksTable).push(t("tF", { clusterId: 7 }), t("tF-sub", {}, "tF"), t("tG", { clusterId: 8 }));
+  }
+  const stored = () => JSON.parse(rows(userAppData)[0].clusters);
+
+  it("Quinn gets cluster 7 — not cluster 8 — and the owner gets both", async () => {
+    seedCl();
+    const r: any = await as(appDataRouter, QUINN).sharedClustersForMe();
+    expect(r.ok).toBe(true);
+    expect(r.clusters.map((c: any) => c.id)).toEqual([7]);
+    expect(r.clusters[0]).toMatchObject({ name: "Ops", _sharedFromUserId: 2, projectIds: ["P3"] });
+    expect(((await as(appDataRouter, OWNER).sharedClustersForMe()) as any).clusters.map((c: any) => c.id)).toEqual([7, 8]);
+    expect(((await as(appDataRouter, BEA).sharedClustersForMe()) as any).clusters).toEqual([]);
+  });
+  it("its project comes marked as through the cluster, with that project's tasks and notes", async () => {
+    seedCl();
+    const me = as(appDataRouter, QUINN);
+    const p: any = await me.sharedProjectsForMe();
+    expect(ids(p.projects)).toEqual(["P3"]);
+    expect(p.projects[0]._viaCluster).toBe("7");
+    expect(p.projects[0]._viaPortfolio).toBeUndefined();
+    const t: any = await me.sharedTasksForMe();
+    expect(ids(t.tasks)).toEqual(["tD", "tF", "tF-sub"]);
+    const by = Object.fromEntries(t.tasks.map((x: any) => [x.id, x]));
+    expect(by["tD"]._viaProject).toBe("P3");
+    expect(by["tF"]._viaCluster).toBe("7");
+    expect(by["tF-sub"]._viaCluster).toBe("7");
+    expect(ids(((await me.sharedNotesForMe()) as any).notes)).toEqual(["nD"]);
+  });
+  it("Quinn can work on those tasks and P3's PM records, nothing outside the cluster", async () => {
+    seedCl();
+    const me = as(appDataRouter, QUINN);
+    expect(await me.updateSharedTask({ ownerUserId: 2, taskId: "tF", patch: { status: "In Progress" } })).toMatchObject({ ok: true });
+    expect(await me.updateSharedTaskStatus({ ownerUserId: 2, taskId: "tF-sub", status: "Done" })).toMatchObject({ ok: true });
+    expect(await me.updateSharedTask({ ownerUserId: 2, taskId: "tD", patch: { status: "Done" } })).toMatchObject({ ok: true });
+    for (const taskId of ["tG", "tE", "tA"]) expect(await me.updateSharedTask({ ownerUserId: 2, taskId, patch: { title: "pwned" } })).toMatchObject({ ok: false, error: "not authorized" });
+    rows(pmRecords).push({ id: 1, userId: 2, projectKey: "p:P3", kind: "issue", refType: null, refId: null, title: "Private issue", status: null, data: JSON.stringify({ no: 1 }), sortOrder: 0, deletedAt: null });
+    const pm: any = await as(pmRouter, QUINN).sharedProject({ ownerUserId: 2, projectId: "P3" });
+    expect(pm.groups.flatMap((g: any) => g.items.map((i: any) => i.title))).toEqual(["Private issue"]);
+    await expect(as(pmRouter, QUINN).sharedProject({ ownerUserId: 2, projectId: "P1" })).rejects.toThrow(/isn't shared with you/);
+  });
+  it("Quinn may rename it and change who it is shared with; what is in it stays Ann's", async () => {
+    seedCl();
+    const me = as(appDataRouter, QUINN);
+    expect(await me.updateSharedCluster({ ownerUserId: 2, clusterId: 7, patch: { name: "Operations", icon: "🛠", assignees: [4, 3], assigneeNames: ["Quinn", "Bea"], primaryAssigneeId: 4 } })).toEqual({ ok: true });
+    expect(stored()[0]).toMatchObject({ id: 7, name: "Operations", icon: "🛠", color: "#3B82F6", projectIds: ["P3"], assignees: [4, 3] });
+    // projectIds is not part of the patch at all
+    await expect(me.updateSharedCluster({ ownerUserId: 2, clusterId: 7, patch: { projectIds: ["P1"] } as any })).resolves.toEqual({ ok: true });
+    expect(stored()[0].projectIds).toEqual(["P3"]);
+  });
+  it("refuses a cluster not shared with Quinn, a stranger as assignee, a bad colour and your own clusters", async () => {
+    seedCl();
+    const me = as(appDataRouter, QUINN);
+    expect(await me.updateSharedCluster({ ownerUserId: 2, clusterId: 8, patch: { name: "pwned" } })).toMatchObject({ ok: false, error: "not authorized" });
+    expect(await me.updateSharedCluster({ ownerUserId: 2, clusterId: 7, patch: { assignees: [4, 99] } })).toMatchObject({ ok: false, error: "pick people from the list" });
+    await expect(me.updateSharedCluster({ ownerUserId: 2, clusterId: 7, patch: { color: "red;x" } })).rejects.toThrow();
+    expect(await me.updateSharedCluster({ ownerUserId: 4, clusterId: 7, patch: { name: "x" } })).toMatchObject({ ok: false });
+    expect(await me.updateSharedCluster({ ownerUserId: 2, clusterId: 99, patch: { name: "x" } })).toMatchObject({ ok: false, error: "cluster not found" });
+    expect(stored().map((c: any) => c.name)).toEqual(["Ops", "Other"]);
+  });
+  it("taking Quinn off the cluster takes it all away; a name alone never shares it", async () => {
+    for (const cl of [{ ...CLUSTERS[0], assignees: [], primaryAssigneeId: null }, { ...CLUSTERS[0], assignees: undefined, primaryAssigneeId: undefined, assignedTo: "Quinn" }]) {
+      seedCl([cl, CLUSTERS[1]]);
+      const me = as(appDataRouter, QUINN);
+      expect(((await me.sharedClustersForMe()) as any).clusters).toEqual([]);
+      expect(((await me.sharedProjectsForMe()) as any).projects).toEqual([]);
+      expect(((await me.sharedTasksForMe()) as any).tasks).toEqual([]);
+      expect(await me.updateSharedTask({ ownerUserId: 2, taskId: "tF", patch: { title: "late" } })).toMatchObject({ ok: false, error: "not authorized" });
+      expect(await me.updateSharedCluster({ ownerUserId: 2, clusterId: 7, patch: { name: "late" } })).toMatchObject({ ok: false, error: "not authorized" });
+    }
+  });
+});

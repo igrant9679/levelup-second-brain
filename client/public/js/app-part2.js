@@ -5007,6 +5007,7 @@ function doLoginSuccess(member){
   setTimeout(()=>{ if(typeof _loadSharedTasks==='function')_loadSharedTasks(); },1600);
   setTimeout(()=>{ if(typeof _loadSharedProjects==='function')_loadSharedProjects(); },1800);
   setTimeout(()=>{ if(typeof _loadSharedPrograms==='function')_loadSharedPrograms(); },2000);
+  setTimeout(()=>{ if(typeof _loadSharedClusters==='function')_loadSharedClusters(); },2100); // -344
   setTimeout(()=>{ if(typeof _loadSharedMindMaps==='function')_loadSharedMindMaps(); },2200);
   setTimeout(()=>{ if(typeof _loadSharedReports==='function')_loadSharedReports(); },2400);
   setTimeout(()=>{ if(typeof _loadSharedNotes==='function')_loadSharedNotes(); },2600);

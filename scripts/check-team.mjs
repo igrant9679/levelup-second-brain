@@ -53,6 +53,8 @@ const standIn = (meId) => `(()=>{
       'pm.sharedProject':()=>{window.__pmAsk=decodeURIComponent(String(u&&u.url||u));window.__pmLoads=(window.__pmLoads||0)+1;return window.__sharedPm||null;},
       'pm.sharedRecordUpdate':()=>window.__pmSaveRes===undefined?{ok:true}:window.__pmSaveRes,
       'appData.sharedTasksForMe':()=>window.__shared?{ok:true,tasks:window.__shared}:null,
+      'appData.sharedClustersForMe':()=>window.__sharedCl?{ok:true,clusters:window.__sharedCl}:null,
+      'appData.updateSharedCluster':()=>({ok:true}),
       'team.uploadMemberAvatar':()=>({url:'/favicon-192.png?photo=n'+input.memberId}),
       'team.setPhoto':()=>{if(input.dataUrl!==null&&!/^data:image\\/(png|jpeg);base64,.{50}/.test(input.dataUrl))return null;const s=shared();s[input.userId]=input.dataUrl?'/favicon-192.png?photo='+input.userId:null;sessionStorage.setItem('photos',JSON.stringify(s));return {photo:s[input.userId]};}}[p[1]];
     const v=a&&a();if(/Avatar$|setPhoto/.test(p[1]))await new Promise(r=>setTimeout(r,window.__slow||0));
@@ -339,6 +341,37 @@ try {
   await br.evaluate(`document.getElementById('modal-capture').classList.remove('show');nav('tasks')`); await wait(700);
   const sec = await br.evaluate(`(document.getElementById('shared-tasks-section')||{}).innerText||''`);
   t('the task list groups a shared project’s open tasks under its name', /Mine directly[\s\S]*📁 Launch plan · shared project · 2[\s\S]*Draft the brief/.test(sec) && /📁 Rollout · shared project · 1/.test(sec), sec);
+  // -344: a cluster shared with me brings its projects and the tasks filed in it.
+  await br.evaluate(`(()=>{
+    window.__sharedCl=[{id:7,name:'Ops area',icon:'⚙',color:'#10b981',projectIds:['P1','P3','P9'],assignees:[44],assigneeNames:['Robin'],primaryAssigneeId:44,_sharedFromUserId:42}];
+    window.__sharedProj=window.__sharedProj.concat([{id:'P3',name:'Infra',status:'Active',_sharedFromUserId:42,_viaCluster:'7'}]);
+    window.__shared=window.__shared.concat([{id:'cf1',title:'Filed task',priority:'Low',status:'Not Started',clusterId:7,_sharedFromUserId:42,_viaCluster:'7'},
+      {id:'cf2',title:'Filed subtask',priority:'Low',status:'Not Started',parentTaskId:'cf1',_sharedFromUserId:42,_viaCluster:'7'}]);
+    window.__calls=[];return Promise.all([_loadSharedClusters(),_loadSharedProjects(),_loadSharedTasks()]).then(()=>nav('clusters'));})()`); await wait(700);
+  const clSec = await br.evaluate(`(document.getElementById('lu-shared-clusters')||{}).innerText||''`);
+  t('Clusters shows a teammate’s shared cluster with what is in it', /Shared with you\s*1/.test(clSec) && /Ops area/.test(clSec) && /3 projects · 4 tasks · from Casey Vale/.test(clSec), clSec);
+  if (shots) { await br.evaluate(`try{closeDigest()}catch(_){};document.querySelectorAll('.toast,#lu-toasts,#lu-wiz-ov').forEach(e=>e.remove());document.getElementById('lu-shared-clusters').scrollIntoView({block:'center'})`); await wait(400); writeFileSync(join(shots, 'shared-cluster-section.png'), Buffer.from((await br.send('Page.captureScreenshot', { format: 'png' })).data, 'base64')); }
+  await br.evaluate(`document.querySelector('#lu-shared-clusters .lu-scl-card').click()`); await wait(400);
+  m = await modalText();
+  t('opening it lists its projects and the tasks filed in it — not subtasks', /SHARED CLUSTER owned by Casey Vale/i.test(m) && /Projects 2/i.test(m) && /Launch plan.*2 open of 3 tasks/.test(m) && /Infra.*no tasks/.test(m) && /1 more project is still loading/.test(m) && /Tasks filed in the cluster 1/i.test(m) && /Filed task/.test(m) && !/Filed subtask|Mine directly|Rollout/.test(m), m);
+  if (shots) { await br.evaluate(`document.querySelectorAll('.toast,#lu-toasts').forEach(e=>e.remove())`); await wait(200); writeFileSync(join(shots, 'shared-cluster-view.png'), Buffer.from((await br.send('Page.captureScreenshot', { format: 'png' })).data, 'base64')); }
+  await br.evaluate(`document.getElementById('scl-name').value='  ';_saveSharedCluster(0)`); await wait(200);
+  t('a cluster without a name is not saved', !(await br.evaluate(`window.__calls.some(c=>c[0]==='appData.updateSharedCluster')`)));
+  await br.evaluate(`document.getElementById('scl-name').value='Ops & infra';document.querySelector('#modal-content .btn-p').click()`); await wait(500);
+  const cp = await br.evaluate(`(window.__calls.find(c=>c[0]==='appData.updateSharedCluster')||[])[1]||null`);
+  t('Save sends the new name and who it is shared with, to the owner', cp && cp.ownerUserId === 42 && cp.clusterId === 7 && cp.patch.name === 'Ops & infra' && JSON.stringify(cp.patch.assignees) === '[44]' && !('projectIds' in cp.patch), cp);
+  await br.evaluate(`_openSharedClusterView(0)`); await wait(300);
+  await br.evaluate(`[...document.querySelectorAll('#modal-content .lu-spc-row')].find(b=>b.innerText.includes('Infra')).click()`); await wait(400);
+  t('a project in it opens, saying it came through the cluster', /Infra/.test(await br.evaluate(`document.getElementById('sp-name').value`)) && /through the shared cluster/.test(await modalText()), await modalText());
+  await br.evaluate(`document.getElementById('modal-capture').classList.remove('show');nav('tasks')`); await wait(700);
+  const tsec = await br.evaluate(`(document.getElementById('shared-tasks-section')||{}).innerText||''`);
+  t('the task list groups the tasks filed in a shared cluster under its name', /⚙ Ops (area|& infra) · shared cluster · 1[\s\S]*Filed task/.test(tsec), tsec);
+  // the owner's side: the cluster editor can share it, and the card says so
+  const clOwn = await br.evaluate(`(()=>{const keep=D.clusters;D.clusters=[{id:91,name:'Home base',icon:'🏠',color:'#3B82F6',projectIds:[]}];
+    openClusterModal(91);const field=!!document.getElementById('cl-ma-ma');_maState['cl-ma']={list:[{userId:42,name:'Casey Vale',primary:true}]};saveCluster(91);
+    const c=Object.assign({},D.clusters[0]);nav('clusters');const chip=(document.querySelector('#clusters-main .lu-cl-shared')||{}).textContent||'';D.clusters=keep;return JSON.stringify({field,c,chip});})()`).then(JSON.parse);
+  t('the owner shares a cluster from its editor, and its card says so', clOwn.field && JSON.stringify(clOwn.c.assignees) === '[42]' && clOwn.c.primaryAssigneeId === 42 && clOwn.c.name === 'Home base' && /Shared with 1/.test(clOwn.chip), clOwn);
+  await br.evaluate(`D._sharedClusters=[];window.__sharedCl=null;document.getElementById('modal-capture').classList.remove('show')`);
   await br.evaluate(`D._sharedTasks=[];D._sharedNotes=[];D._sharedProjects=[];window.__shared=window.__sharedNotes=window.__sharedProj=null`);
 
   // -338: the emailed reset link (/?reset_token=…) left the teammate on "Restoring session…" for good:

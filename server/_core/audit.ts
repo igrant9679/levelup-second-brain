@@ -74,6 +74,7 @@ export const AUDITED: Record<string, Spec> = {
   "appData.updateSharedTaskStatus": { action: "shared.edit", target: (i) => ({ ...owned("tasks")(i), detail: { status: i?.status } }) },
   "appData.updateSharedProject": { action: "shared.edit", target: owned("projects") },
   "appData.updateSharedProgram": { action: "shared.edit", target: owned("programs") },
+  "appData.updateSharedCluster": { action: "shared.edit", target: (i) => ({ targetUserId: i?.ownerUserId ?? null, targetType: "clusters", targetId: i?.clusterId != null ? String(i.clusterId) : null, detail: { fields: Object.keys(i?.patch || {}) } }) },
   "appData.updateSharedNote": { action: "shared.edit", target: owned("notes") },
   "pm.sharedRecordUpdate": { action: "shared.edit", target: (i) => ({ targetUserId: i?.ownerUserId ?? null, targetType: "pm", targetId: i?.id ?? null, detail: { fields: Object.keys(i?.values || {}) } }) },
   "appData.updateSharedReport": { action: "shared.edit", target: owned("report") },

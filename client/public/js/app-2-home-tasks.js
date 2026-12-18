@@ -3039,6 +3039,7 @@ async function _loadSharedTasks(){
       D._sharedTasks=res.tasks.filter(t=>!_extOrigin(t)).map((t,i)=>({...t,_shared:true,_readOnly:true,_idx:i}));
       _sharedTasksLoaded=true;
       if(typeof curScreen!=='undefined'&&curScreen==='tasks'&&typeof renderCurrentTaskView==='function')renderCurrentTaskView();
+      if(typeof curScreen!=='undefined'&&curScreen==='clusters'&&(D._sharedClusters||[]).length&&typeof renderClustersDashboard==='function')renderClustersDashboard(); // -344: shared cluster counts
       if(typeof curScreen!=='undefined'&&curScreen==='team'&&typeof renderTeam==='function')renderTeam();
       if(typeof curScreen!=='undefined'&&curScreen==='projects'&&(projView==='team'||projView==='workload'))renderProjects();
     }
@@ -3057,7 +3058,12 @@ function _sharedProjName(ownerId,pid){
   return p?(p.name||'Untitled project'):'a shared project';
 }
 function _sharedProjTag(x){
+  if(x&&x._viaCluster!=null&&!x._viaProject)return ' · '+esc(_sharedClusterIcon(x._sharedFromUserId,x._viaCluster))+' '+esc(_sharedClusterName(x._sharedFromUserId,x._viaCluster)); // -344
   return x&&x._viaProject?' · 📁 '+esc(_sharedProjName(x._sharedFromUserId,x._viaProject)):'';
+}
+function _sharedClusterIcon(ownerId,cid){
+  const c=(D._sharedClusters||[]).find(x=>String(x.id)===String(cid)&&Number(x._sharedFromUserId)===Number(ownerId));
+  return (c&&c.icon)||'⬡';
 }
 // The tasks and notes of a teammate's project, from what has been shared with me.
 function _sharedProjItems(p){
@@ -3376,11 +3382,17 @@ function _renderSharedTasksSection(){
 }
 // -339: the tasks shared with me directly first, then those of each shared project under its name.
 function _sharedTaskCards(items){
-  const direct=items.filter(t=>!t._viaProject),byProj=new Map();
+  const direct=items.filter(t=>!t._viaProject&&t._viaCluster==null),byProj=new Map(),byCl=new Map();
   items.filter(t=>t._viaProject).forEach(t=>{const k=t._sharedFromUserId+':'+t._viaProject;if(!byProj.has(k))byProj.set(k,[]);byProj.get(k).push(t);});
+  // -344: the tasks filed in a shared cluster, under its name
+  items.filter(t=>!t._viaProject&&t._viaCluster!=null).forEach(t=>{const k=t._sharedFromUserId+':'+t._viaCluster;if(!byCl.has(k))byCl.set(k,[]);byCl.get(k).push(t);});
   let html=direct.map(_sharedTaskCard).join('');
   byProj.forEach(list=>{
     html+=`<div style="font-size:11px;font-weight:600;color:var(--t2);margin:10px 0 6px">📁 ${esc(_sharedProjName(list[0]._sharedFromUserId,list[0]._viaProject))} <span style="font-weight:400;color:var(--t3)">· shared project · ${list.length}</span></div>`+list.map(_sharedTaskCard).join('');
+  });
+  byCl.forEach(list=>{
+    const o=list[0]._sharedFromUserId,c=list[0]._viaCluster;
+    html+=`<div style="font-size:11px;font-weight:600;color:var(--t2);margin:10px 0 6px">${esc(_sharedClusterIcon(o,c))} ${esc(_sharedClusterName(o,c))} <span style="font-weight:400;color:var(--t3)">· shared cluster · ${list.length}</span></div>`+list.map(_sharedTaskCard).join('');
   });
   return html;
 }
@@ -3437,7 +3449,7 @@ async function _openSharedProjectView(idx){
   modal.innerHTML=`<div style="padding:16px;max-width:520px">
     <div style="display:flex;align-items:center;gap:8px;margin-bottom:10px">
       <span style="font-size:9px;font-weight:700;letter-spacing:.04em;color:var(--purp);background:color-mix(in srgb,var(--purp) 14%,transparent);padding:2px 6px;border-radius:6px">${p._delegated?'DELEGATED':'SHARED'} · EDITABLE</span>
-      <span style="font-size:11px;color:var(--t3)">${p._delegated?('assigned to '+esc(p._assigneeName||'someone')):('owned by '+esc(from))}${p._viaPortfolio?' · through a shared portfolio':''}</span>
+      <span style="font-size:11px;color:var(--t3)">${p._delegated?('assigned to '+esc(p._assigneeName||'someone')):('owned by '+esc(from))}${_sharedViaText(p)}</span>
     </div>
     <div class="field"><label>Name</label><input class="inp" id="sp-name" value="${esc(p.name||'')}"></div>
     <div class="field-row">
@@ -3480,6 +3492,126 @@ async function _saveSharedProject(idx){
     }
   }catch(e){ toast({type:'error',title:'Could not save',msg:String(e&&e.message||e)}); }
 }
+// ── Shared CLUSTERS (-344) ── a cluster shared by account id brings its projects (with their tasks,
+// notes and PM records: the server counts them as shared projects, marked _viaCluster) and the
+// tasks filed in it directly (marked _viaCluster). Kept in D._sharedClusters.
+async function _loadSharedClusters(){
+  try{
+    if(typeof _trpc!=='function')return;
+    const res=await _trpc('appData.sharedClustersForMe',undefined,'query');
+    if(res&&res.ok&&Array.isArray(res.clusters)){
+      D._sharedClusters=res.clusters.map((c,i)=>({...c,_idx:i}));
+      if(typeof curScreen!=='undefined'&&curScreen==='clusters'&&typeof renderClustersDashboard==='function')renderClustersDashboard();
+    }
+  }catch(e){ /* non-fatal */ }
+}
+function _sharedClusterName(ownerId,cid){
+  const c=(D._sharedClusters||[]).find(x=>String(x.id)===String(cid)&&Number(x._sharedFromUserId)===Number(ownerId));
+  return c?(c.name||'Untitled cluster'):'a shared cluster';
+}
+// How a shared project reached me, for its card and window.
+function _sharedViaText(p){
+  if(!p)return '';
+  if(p._viaCluster!=null)return ' · through the shared cluster '+esc(_sharedClusterName(p._sharedFromUserId,p._viaCluster));
+  return p._viaPortfolio?' · through a shared portfolio':'';
+}
+// What a teammate's cluster holds, from what has been shared with me.
+function _sharedClusterItems(c){
+  const own=Number(c._sharedFromUserId),cid=String(c.id),pids=new Set((c.projectIds||[]).map(String));
+  const projects=(D._sharedProjects||[]).filter(p=>p&&!p._delegated&&Number(p._sharedFromUserId)===own&&pids.has(String(p.id)));
+  const tasks=(D._sharedTasks||[]).filter(t=>t&&!t._delegated&&Number(t._sharedFromUserId)===own&&!_isSubtaskRow(t)&&t.clusterId!=null&&String(t.clusterId)===cid);
+  const projTasks=projects.reduce((a,p)=>a+_sharedProjItems(p).tasks.length,0);
+  return {projects,tasks,total:tasks.length+projTasks};
+}
+function _renderSharedClustersSection(){
+  const shared=Array.isArray(D._sharedClusters)?D._sharedClusters:[];
+  if(!shared.length)return '';
+  const open=!(D.prefs&&D.prefs.sharedClusterSectionCollapsed);
+  return `<div class="cd" id="lu-shared-clusters" style="border-left:3px solid var(--purp);margin-bottom:16px">
+    <button type="button" class="lu-scl-head"${_act('_toggleSharedClusterSection',[])} aria-expanded="${open}">
+      <span style="display:inline-block;font-size:11px;${open?'':'transform:rotate(-90deg)'}">▾</span>
+      <span style="font-size:12px;font-weight:600;color:var(--purp)">Shared with you</span>
+      <span style="font-size:11px;font-weight:600;color:var(--purp);background:color-mix(in srgb,var(--purp) 14%,transparent);padding:1px 7px;border-radius:8px">${shared.length}</span>
+      <span style="flex:1"></span><span style="font-size:11px;color:var(--t3)">teammates’ clusters · click to open</span>
+    </button>
+    ${open?`<div class="lu-scl-grid">${shared.map(_sharedClusterCard).join('')}</div>`:''}
+  </div>`;
+}
+function _toggleSharedClusterSection(){ D.prefs=D.prefs||{}; D.prefs.sharedClusterSectionCollapsed=!D.prefs.sharedClusterSectionCollapsed; try{save('prefs');}catch(_){} if(typeof renderClustersDashboard==='function')renderClustersDashboard(); }
+function _sharedClusterCard(c){
+  const who=_userNameById(c._sharedFromUserId),it=_sharedClusterItems(c),np=(c.projectIds||[]).length;
+  const color=_luFillSafe(c.color||'#3B82F6');
+  return `<button type="button" class="lu-scl-card"${_act('_openSharedClusterView',[Number(c._idx)||0])} style="border-left-color:${color}" title="${esc('Shared cluster — owned by '+who)}">
+    <span class="lu-scl-ic">${esc(c.icon||'📁')}</span>
+    <span class="lu-scl-b"><span class="lu-scl-n">${esc(c.name||'Untitled cluster')}</span>
+    <span class="lu-scl-m">${np} project${np===1?'':'s'} · ${it.total} task${it.total===1?'':'s'} · from ${esc(who)}</span></span>
+  </button>`;
+}
+async function _openSharedClusterView(idx){
+  let c=(D._sharedClusters||[])[idx];
+  if(!c){ await _loadSharedClusters(); c=(D._sharedClusters||[])[idx]; }
+  if(!c){toast('Shared cluster not found — try refreshing.');return;}
+  const modal=document.getElementById('modal-content'),bg=document.getElementById('modal-capture');
+  if(!modal||!bg){toast('Editor not available');return;}
+  const from=_userNameById(c._sharedFromUserId),it=_sharedClusterItems(c);
+  const missing=(c.projectIds||[]).length-it.projects.length;
+  const row=(fn,i,title,meta)=>`<button type="button" class="lu-spc-row"${_act(fn,[Number(i)||0])}><span class="lu-spc-t">${esc(title||'Untitled')}</span><span class="lu-spc-m">${meta}</span></button>`;
+  const projMeta=p=>{const t=_sharedProjItems(p).tasks,o=t.filter(x=>!/done|complete/i.test(String(x.status||''))).length;return esc((p.status?p.status+' · ':'')+(t.length?o+' open of '+t.length+' tasks':'no tasks'));};
+  modal.innerHTML=`<div style="padding:16px;max-width:540px">
+    <div style="display:flex;align-items:center;gap:8px;margin-bottom:10px">
+      <span style="font-size:9px;font-weight:700;letter-spacing:.04em;color:var(--purp);background:color-mix(in srgb,var(--purp) 14%,transparent);padding:2px 6px;border-radius:6px">SHARED CLUSTER</span>
+      <span style="font-size:11px;color:var(--t3)">owned by ${esc(from)}</span>
+      <span style="margin-left:auto;font-size:20px" aria-hidden="true">${esc(c.icon||'📁')}</span>
+    </div>
+    <div class="field"><label for="scl-name">Name</label><input class="inp" id="scl-name" maxlength="200" value="${esc(c.name||'')}"></div>
+    <div class="field"><label>Shared with <span style="font-size:11px;color:var(--t3);font-weight:400">★ = Primary Responsible</span></label>${buildMultiAssignee('scl-ma',c)}</div>
+    <div class="lu-spc">
+      <div class="lu-spc-h">Projects <span>${it.projects.length||'none yet'}</span></div>
+      ${it.projects.map(p=>row('_openSharedProjectView',p._idx,(p.icon?p.icon+' ':'')+(p.name||'Untitled project'),projMeta(p))).join('')}
+      ${missing>0?`<div class="lu-scl-note">${missing} more project${missing===1?' is':'s are'} still loading or no longer there.</div>`:''}
+      <div class="lu-spc-h">Tasks filed in the cluster <span>${it.tasks.length||'none yet'}</span></div>
+      ${it.tasks.map(t=>row('_openSharedTaskView',t._idx,t.title,esc([t.status,t.due?'due '+t.due:''].filter(Boolean).join(' · ')))).join('')}
+    </div>
+    <div class="dr-actions" style="margin-top:14px;flex-wrap:wrap">
+      <button class="btn btn-p"${_act('_saveSharedCluster',[Number(idx)||0])}>Save</button>
+      <button class="btn btn-s" onclick="document.getElementById('modal-capture').classList.remove('show')">Close</button>
+    </div>
+    <div style="font-size:11px;color:var(--t3);margin-top:8px">Open a project or task to work on it. Which projects and tasks are in the cluster is up to ${esc(from)}.</div>
+  </div>`;
+  bg.classList.add('show');
+}
+async function _saveSharedCluster(idx){
+  const c=(D._sharedClusters||[])[idx];
+  if(!c){toast('Could not save — cluster not loaded. Refresh and try again.');return;}
+  const name=(document.getElementById('scl-name')?.value||'').trim();
+  if(!name){toast({type:'warning',title:'A name is needed'});return;}
+  const patch={name};
+  if(typeof _maGet==='function'){ const ma=_maGet('scl-ma'); patch.assignees=ma.assignees; patch.assigneeNames=ma.assigneeNames; patch.primaryAssigneeId=ma.primaryAssigneeId; }
+  try{
+    const res=await _trpc('appData.updateSharedCluster',{ownerUserId:Number(c._sharedFromUserId)||0,clusterId:c.id,patch},'mutation');
+    if(res&&res.ok){
+      Object.assign(c,patch);
+      toast({type:'success',title:'Saved',msg:'Saved to '+_userNameById(c._sharedFromUserId)+'’s cluster.',duration:2200});
+      document.getElementById('modal-capture').classList.remove('show');
+      _loadSharedClusters();
+    }else toast({type:'error',title:'Could not save',msg:(res&&res.error)||'Try again.'});
+  }catch(e){ toast({type:'error',title:'Could not save',msg:String(e&&e.message||e)}); }
+}
+(function(){
+  if(typeof document==='undefined'||document.getElementById('lu-scl'))return;
+  const st=document.createElement('style');st.id='lu-scl';
+  st.textContent='.lu-scl-head{display:flex;align-items:center;gap:8px;width:100%;background:none;border:0;padding:2px 0;cursor:pointer;color:inherit;font:inherit;text-align:left}'
+    +'.lu-scl-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(240px,1fr));gap:8px;margin-top:8px}'
+    +'.lu-scl-card{display:flex;align-items:center;gap:10px;text-align:left;background:var(--s2);border:1px solid var(--bd1);border-left:3px solid var(--purp);border-radius:8px;padding:8px 10px;cursor:pointer;color:inherit;font:inherit;min-width:0}'
+    +'.lu-scl-card:hover{border-color:var(--bd3,var(--bd2))}'
+    +'.lu-scl-ic{font-size:18px;flex-shrink:0}'
+    +'.lu-scl-b{display:flex;flex-direction:column;min-width:0}'
+    +'.lu-scl-n{font-size:13px;font-weight:600;color:var(--t1);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}'
+    +'.lu-scl-m{font-size:11px;color:var(--t3);margin-top:2px}'
+    +'.lu-scl-note{font-size:11px;color:var(--t3);padding:4px 2px}'
+    +'.lu-cl-shared{font-size:11px;background:color-mix(in srgb,var(--purp) 14%,transparent);border-radius:8px;padding:2px 8px;color:var(--t2)}';
+  document.head.appendChild(st);
+})();
 // ── Shared PROGRAMS (portfolio roll-ups) — same model as shared projects. ──
 async function _loadSharedPrograms(){
   try{
@@ -3720,7 +3852,7 @@ function _sharedProjectCard(p){
       <span style="font-size:13px;font-weight:600;color:var(--t1);flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(p.name||'Untitled')}</span>
       <span style="font-size:11px;color:var(--t3);flex-shrink:0">${p.pct!=null?esc(String(p.pct))+'%':''}</span>
     </div>
-    <div style="font-size:11px;color:var(--t3);margin-top:2px">${p.status?esc(p.status):''}${p.due?' · due '+esc(p.due):''} · ${sub}${p._viaPortfolio?' · through a shared portfolio':''}</div>
+    <div style="font-size:11px;color:var(--t3);margin-top:2px">${p.status?esc(p.status):''}${p.due?' · due '+esc(p.due):''} · ${sub}${_sharedViaText(p)}</div>
   </div>`;
 }
 // Read-only card for a task shared with me (assigned to me / admin view).
@@ -5839,6 +5971,7 @@ function openClusterModal(id,opts){
       <div class="field"><label>Icon</label>${_iconPickBtn('cl-icon',cl?.icon||'📁','Pick…')}</div>
       <div class="field"><label>Color</label><input id="cl-color" type="color" value="${cl?.color||'#3B82F6'}" style="width:60px;height:32px;padding:2px;border:1px solid var(--bd2);border-radius:6px"></div>
     </div>
+    <div class="field"><label>Share with <span style="font-size:11px;color:var(--t3);font-weight:400">they see the cluster, its projects (tasks, notes, PM records) and the tasks filed in it</span></label>${buildMultiAssignee('cl-ma',cl||null)}</div>
     <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px">
       <div class="field"><label>Projects <span style="font-size:11px;color:var(--t3);font-weight:400">all their tasks join automatically</span></label>
         <div style="max-height:200px;overflow-y:auto;border:1px solid var(--bd2);border-radius:5px;padding:6px">${projOptions||'<span style="font-size:11px;color:var(--t3)">No projects yet</span>'}</div>
@@ -5867,14 +6000,17 @@ function saveCluster(id){
   const projIds=Array.from(document.querySelectorAll('.cl-proj-cb:checked')).map(cb=>parseInt(cb.value));
   // #4 — read individual task selections
   const taskIds=Array.from(document.querySelectorAll('.cl-task-cb:checked')).map(cb=>parseInt(cb.value));
+  // -344: who the cluster is shared with (account ids, like projects)
+  let share=null;
+  if(document.getElementById('cl-ma-ma')&&typeof _maGet==='function'){const ma=_maGet('cl-ma');share={assignees:ma.assignees,assigneeNames:ma.assigneeNames,primaryAssigneeId:ma.primaryAssigneeId};}
   let clusterId;
   if(id){
     const cl=D.clusters.find(x=>x.id===id);
-    if(cl){cl.name=name;cl.icon=icon;cl.color=color;cl.projectIds=projIds;}
+    if(cl){cl.name=name;cl.icon=icon;cl.color=color;cl.projectIds=projIds;if(share)Object.assign(cl,share);}
     clusterId=id;
   }else{
     clusterId=nextId(D.clusters);
-    D.clusters.push({id:clusterId,name,icon,color,owner:D.creds.userName||'Me',collaborators:[],projectIds:projIds,pct:0,createdAt:_ymd(new Date())});
+    D.clusters.push({id:clusterId,name,icon,color,owner:D.creds.userName||'Me',collaborators:[],projectIds:projIds,pct:0,createdAt:_ymd(new Date()),...(share||{})});
   }
   // Apply direct task assignments: a ticked task joins this cluster; a task
   // that was SHOWN in the dialog and left unticked leaves it. Tasks the dialog
