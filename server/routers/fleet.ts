@@ -76,6 +76,26 @@ export const fleetRouter = router({
     return { items, outbox, overview: view?.overview ?? null, overviewAt: view?.at ?? null, overviewAskedAt: view?.askedAt ?? null, at: new Date().toISOString() };
   }),
 
+  /** Build -346: what the owner's email says is due or was paid (Money → Bills, "From your email"), less what they dismissed. */
+  money: protectedProcedure.query(async ({ ctx }) => {
+    if (!(await fleetAllowed(ctx.user))) return { allowed: false as const, items: [], at: null, dismissed: [] as string[] };
+    const v = await fleetStore().viewData(ctx.user.id);
+    const dismissed: string[] = Array.isArray(v?.moneyDismissed) ? v.moneyDismissed.map(String) : [];
+    const items = Array.isArray(v?.money?.items) ? v.money.items : [];
+    return { allowed: true as const, items: items.filter((x: any) => !dismissed.includes(String(x.id))), at: v?.money?.at ?? null, dismissed };
+  }),
+
+  /** Hide one of those (undo: true shows it again). */
+  moneyDismiss: protectedProcedure.input(z.object({ id: z.string().min(1).max(160), undo: z.boolean().optional() })).mutation(async ({ ctx, input }) => {
+    await need(ctx.user);
+    await fleetStore().viewPatch(ctx.user.id, (cur) => {
+      const was: string[] = Array.isArray(cur?.moneyDismissed) ? cur.moneyDismissed.map(String) : [];
+      const next = input.undo ? was.filter((x) => x !== input.id) : [...was.filter((x) => x !== input.id), input.id];
+      return { ...cur, moneyDismissed: next.slice(-2000) };
+    });
+    return { ok: true };
+  }),
+
   /** Ask Mission Control for a fresh overview: it sends one on its next call (within about a minute). */
   refreshOverview: protectedProcedure.mutation(async ({ ctx }) => {
     await need(ctx.user);

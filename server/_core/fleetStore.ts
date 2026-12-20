@@ -25,6 +25,10 @@ export interface FleetStore {
   askOverview(userId: number): Promise<string>;
   /** the owner's client programs (areas) and goals, names only */
   context(userId: number): Promise<{ programs: { id: string; name: string }[]; goals: { id: string; title: string }[] }>;
+  /** build -346: the extra things kept on the "fleetview" row (the money list, captured refs, dismissed money ids) */
+  viewData(userId: number): Promise<any>;
+  /** read-change-write that row (locked) */
+  viewPatch(userId: number, fn: (cur: any) => any): Promise<void>;
 }
 
 async function db(): Promise<any> {
@@ -103,6 +107,14 @@ const drizzleStore: FleetStore = {
   },
   async setOverview(userId, ov) {
     await viewWrite(userId, (cur) => ({ ...cur, overview: ov, at: new Date().toISOString() }));
+  },
+  async viewData(userId) {
+    const d = await db();
+    const [r] = await d.select({ data: pmRecords.data }).from(pmRecords).where(and(eq(pmRecords.userId, userId), eq(pmRecords.kind, "fleetview"), isNull(pmRecords.deletedAt))).limit(1);
+    try { return r?.data ? JSON.parse(r.data) : {}; } catch { return {}; }
+  },
+  async viewPatch(userId, fn) {
+    await viewWrite(userId, fn);
   },
   async askOverview(userId) {
     const at = new Date().toISOString();

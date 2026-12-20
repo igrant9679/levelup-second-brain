@@ -46,6 +46,8 @@ function memoryStore(): FleetStore & { rows: Map<number, any>; out: Map<number, 
     async overview(userId) { return view.get(userId) ?? null; },
     async setOverview(userId, ov) { view.set(userId, { askedAt: null, ...(view.get(userId) || {}), overview: ov, at: new Date().toISOString() }); },
     async askOverview(userId) { const at = new Date().toISOString(); view.set(userId, { overview: null, at: null, ...(view.get(userId) || {}), askedAt: at }); return at; },
+    async viewData(userId) { return { ...(view.get(userId) || {}) }; },
+    async viewPatch(userId, fn) { view.set(userId, fn({ ...(view.get(userId) || {}) })); },
     async context() { return { programs: [{ id: "1", name: "LSI Media" }], goals: [{ id: "g1", title: "Run a marathon" }] }; },
   };
 }

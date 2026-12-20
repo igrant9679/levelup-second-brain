@@ -15,8 +15,8 @@ and update "Current state" below — keep this file short.
 
 ## Current state (2026-12-12)
 
-- **Latest build:** `2026-12-18-345` (a teammate is emailed and notified when something is shared with them; no migration).
-  **Next build -346. Next migration 0072.** Check what is live with
+- **Latest build:** `2026-12-20-346` (Daedalus adds reminder tasks / calendar events from the owner's email: `POST /api/fleet/v1/capture`; payments from email on Money → Bills "From your email"; no migration).
+  **Next build -347. Next migration 0072.** Check what is live with
   `curl -s https://levelupnow.tools/ | grep -o "APP_BUILD='[^']*'"`.
 - Recent: -310..-312 Home "Today across tools" card + AI Daily Focus follow the
   day (CF column = only the owner's own Atlas activities); -313 shared projects

@@ -626,6 +626,91 @@ function _lufCSS(){
   document.head.appendChild(st);
 }
 
+/* ── Money → Bills: "From your email" (build -346) ─────────────────────────
+   Mission Control reads the owner's mailboxes and sends what they say is due
+   or was paid (PUT /api/fleet/v1/money; fleet.money here). Shown above the
+   bills, matched to a bill by name. NOTHING in Money changes until the owner
+   taps Mark paid (the bill's own finBillMarkPaid) or Add as bill (the bill
+   form, filled in). Dismiss hides one (kept on the server). */
+var LUFM={items:null,at:null,loading:false,last:0,all:false};
+async function _lufMoneyLoad(force){
+  if(LUFM.loading||LUF.allowed===false)return;
+  if(!force&&LUFM.last&&Date.now()-LUFM.last<60000)return;
+  LUFM.loading=true;LUFM.last=Date.now();
+  try{var r=await _trpc('fleet.money',undefined,'query');LUFM.items=r&&r.allowed?(r.items||[]):[];LUFM.at=r&&r.at||null;}
+  catch(_){LUFM.items=LUFM.items||[];}
+  finally{LUFM.loading=false;}
+  try{if(typeof curScreen!=='undefined'&&curScreen==='money'&&typeof _finTab!=='undefined'&&_finTab==='bills'&&typeof renderMoney==='function')renderMoney();}catch(_){}
+}
+function _lufMoneyNorm(s){return String(s||'').toLowerCase().replace(/[^a-z0-9]+/g,' ').trim();}
+function _lufMoneyBill(it){
+  var f;try{f=_finData();}catch(_){return null;}
+  var m=_lufMoneyNorm(it.merchant);if(!m)return null;
+  return (f.bills||[]).find(function(b){
+    var mt=_lufMoneyNorm(b.matchText);if(mt&&mt.length>=3&&m.indexOf(mt)>=0)return true;
+    var bn=_lufMoneyNorm(b.name);return bn.length>=3&&(m.indexOf(bn)>=0||bn.indexOf(m)>=0);
+  })||null;
+}
+function _lufMoneyDay(d){if(!d)return '';var x=_pd(d);return x?x.toLocaleDateString('en-US',{month:'short',day:'numeric'}):'';}
+function _lufMoneyAmt(it){return it.amount!=null?(it.currency&&it.currency!=='USD'?_lufE(it.currency)+' '+Number(it.amount).toFixed(2):_finFmt(it.amount)):'amount not given';}
+function _lufMoneyRow(it,ro){
+  var b=_lufMoneyBill(it),today=_ymd(new Date()),btns=[],state='';
+  if(b){
+    var due=_finBillDue(b),paid=_finBillPaidRecently(b);
+    state=paid?'bill “'+_lufE(b.name)+'” ✓ paid':'bill “'+_lufE(b.name)+'” due '+_lufE(_lufMoneyDay(due));
+    // a receipt for the period now due (from a few days before it) can mark the bill paid
+    if(it.kind==='paid'&&!paid&&!ro&&it.date&&_fbDayNum(it.date)>=_fbDayNum(due)-_finBillWindow(b)-3)btns.push('<button class="btn btn-p" style="height:22px;font-size:10px;padding:0 8px"'+_lufA('_lufMoneyPay',[String(b.id),it.id])+'>✓ Mark bill paid</button>');
+  }else if(!ro)btns.push('<button class="btn btn-s" style="height:22px;font-size:10px;padding:0 8px"'+_lufA('_lufMoneyAddBill',[it.id])+'>＋ Add as bill</button>');
+  btns.push('<button class="btn btn-s" style="height:22px;font-size:10px;padding:0 7px" title="Hide this one"'+_lufA('_lufMoneyDismiss',[it.id])+'>Dismiss</button>');
+  var late=it.kind==='due'&&it.date&&it.date<today&&!(b&&_finBillPaidRecently(b));
+  var when=it.kind==='due'?(late?'<b style="color:var(--red)">was due '+_lufE(_lufMoneyDay(it.date))+'</b>':'due '+_lufE(_lufMoneyDay(it.date)||'(no date)')):'paid '+_lufE(_lufMoneyDay(it.date)||'');
+  return '<div class="fin-row" style="font-size:12px;padding:5px 0;border-top:1px solid var(--bd);flex-wrap:wrap;gap:6px">'+
+    '<span aria-hidden="true">'+(it.kind==='due'?'📅':'🧾')+'</span>'+
+    '<span class="nm" style="min-width:150px"><b>'+_lufE(it.merchant)+'</b> <span style="color:var(--t3)">'+when+'</span>'+
+      (it.repeats?' <span class="fin-chip">'+_lufE(it.repeats)+'</span>':'')+(it.autopay?' <span class="fin-chip">⚡ autopay</span>':'')+
+      '<br><span style="font-size:10.5px;color:var(--t3)">'+_lufE(it.subject||'')+(it.mailbox?' · '+_lufE(it.mailbox):'')+(state?' · '+state:'')+'</span></span>'+
+    '<span style="font-weight:650;min-width:76px;text-align:right">'+_lufMoneyAmt(it)+'</span>'+btns.join('')+'</div>';
+}
+function _lufMoneyCard(){
+  try{if(typeof _finShared!=='undefined'&&_finShared!=null)return '';}catch(_){}
+  if(LUFM.items===null){_lufMoneyLoad();return '';}
+  _lufMoneyLoad();
+  var items=LUFM.items||[];if(!items.length)return '';
+  var ro=false;try{ro=_finRO();}catch(_){}
+  var due=items.filter(function(x){return x.kind==='due';}).sort(function(a,b){return String(a.date||'9999').localeCompare(String(b.date||'9999'));});
+  var paid=items.filter(function(x){return x.kind==='paid';}).sort(function(a,b){return String(b.date||'').localeCompare(String(a.date||''));});
+  var n=LUFM.all?999:6;
+  var sec=function(title,list){return list.length?'<div style="font-size:11px;font-weight:650;color:var(--t2);margin:8px 0 2px">'+title+' ('+list.length+')</div>'+list.slice(0,n).map(function(x){return _lufMoneyRow(x,ro);}).join(''):'';};
+  var more=(due.length>6||paid.length>6)?'<button class="btn btn-s" style="height:22px;font-size:10px;margin-top:6px"'+_lufA('_lufMoneyAll',[])+'>'+(LUFM.all?'Show fewer':'Show all')+'</button>':'';
+  return '<div class="fin-card" style="margin-bottom:12px" id="luf-money"><div class="fin-row" style="font-size:13px"><span aria-hidden="true">📧</span><span class="nm"><b>From your email</b> <span style="font-size:10.5px;color:var(--t3);font-weight:400">read by Daedalus'+(LUFM.at?' · '+_lufE(_lufAgo(LUFM.at)):'')+'. Nothing here changes Money until you tap a button.</span></span></div>'+
+    sec('Coming up',due)+sec('Paid',paid)+more+'</div>';
+}
+function _lufMoneyAll(){LUFM.all=!LUFM.all;try{renderMoney();}catch(_){}}
+async function _lufMoneyDismiss(id){
+  LUFM.items=(LUFM.items||[]).filter(function(x){return x.id!==id;});
+  try{renderMoney();}catch(_){}
+  try{await _trpc('fleet.moneyDismiss',{id:id},'mutation');}catch(e){_lufToast('Couldn’t hide it: '+((e&&e.message)||e),'error');LUFM.last=0;_lufMoneyLoad(true);}
+}
+function _lufMoneyPay(billId){try{finBillMarkPaid(billId);}catch(_){}}
+function _lufMoneyAddBill(id){
+  var it=(LUFM.items||[]).find(function(x){return x.id===id;});if(!it)return;
+  finOpenBill();
+  setTimeout(function(){
+    var set=function(k,v){var el=document.getElementById(k);if(el&&v!=null&&v!=='')el.value=v;};
+    set('fb-name',it.merchant);
+    if(it.amount!=null)set('fb-amount',it.amount);
+    var fq={monthly:'monthly',yearly:'yearly',weekly:'weekly',quarterly:'quarterly'}[it.repeats||'']||'monthly';
+    set('fb-freq',fq);try{finBillFreqUi();}catch(_){}
+    if(it.date){
+      var d=Number(String(it.date).slice(8,10))||1;set('fb-day',Math.min(28,d));
+      // a receipt's day is when it was paid: the next one is a period later
+      var next=it.date;
+      if(it.kind==='paid'){var x=_pd(it.date);if(x){if(fq==='yearly')x.setFullYear(x.getFullYear()+1);else if(fq==='quarterly')x.setMonth(x.getMonth()+3);else if(fq==='weekly')x.setDate(x.getDate()+7);else x.setMonth(x.getMonth()+1);next=_ymd(x);}}
+      set('fb-start',next);
+    }
+  },0);
+}
+
 /* ── wiring ─────────────────────────────────────────────────────────────── */
 (function(){
   if(typeof document==='undefined'||window._luFleetWired)return;
@@ -634,6 +719,11 @@ function _lufCSS(){
   try{
     var origSb=window.initSidebars;
     if(typeof origSb==='function')window.initSidebars=function(){var r=origSb.apply(this,arguments);try{if(LUF.allowed)_lufSidebar();}catch(_){}return r;};
+  }catch(_){}
+  // Money → Bills: what the owner's email says is due or was paid (build -346)
+  try{
+    var origBills=window._finBillsHtml;
+    if(typeof origBills==='function')window._finBillsHtml=function(){var r=origBills.apply(this,arguments);var c='';try{c=_lufMoneyCard();}catch(_){}return c+r;};
   }catch(_){}
   try{
     var origHome=window.renderHome;
