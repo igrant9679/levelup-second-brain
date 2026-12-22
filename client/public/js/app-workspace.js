@@ -562,7 +562,8 @@ async function wsConsoleManage(id){
   h+='<div class="ws-card"><h3>Daily limits</h3><p>How many AI requests (on LevelUp’s keys) and system emails this workspace may use per day. Leave empty for the standard limit ('+_wsEsc(String((w.usage&&w.usage.ai&&q.ai==null)?w.usage.ai.cap:5000))+' AI, '+_wsEsc(String((w.usage&&w.usage.email&&q.email==null)?w.usage.email.cap:800))+' emails).</p>'
     +'<div class="ws-row"><div class="ws-f" style="max-width:200px"><label for="wsm-ai">AI requests per day</label><input class="inp" id="wsm-ai" type="number" min="0" value="'+(q.ai!=null?_wsEsc(q.ai):'')+'" placeholder="standard"></div>'
     +'<div class="ws-f" style="max-width:200px"><label for="wsm-email">Emails per day</label><input class="inp" id="wsm-email" type="number" min="0" value="'+(q.email!=null?_wsEsc(q.email):'')+'" placeholder="standard"></div>'
-    +'<button class="btn btn-s"'+_wsAct('wsConsoleSave',[id,'quotas'])+'>Save limits</button></div></div>';
+    +'<div class="ws-f" style="max-width:200px"><label for="wsm-speech">Meeting minutes per month</label><input class="inp" id="wsm-speech" type="number" min="0" value="'+(q.speech!=null?_wsEsc(q.speech):'')+'" placeholder="standard"></div>'
+    +'<button class="btn btn-s"'+_wsAct('wsConsoleSave',[id,'quotas'])+'>Save limits</button></div><p style="font-size:11.5px">Meeting minutes are recordings turned into text on LevelUp’s Deepgram key; empty = the plan’s minutes, or 600 for a workspace that is not billed.</p></div>';
   h+=_wsConsoleBillCard(w);
   var f=w.features||{};
   h+='<div class="ws-card"><h3>Extras</h3><p>Features built for one company. Off for everyone unless switched on here.</p>'
@@ -580,7 +581,7 @@ async function wsConsoleSave(id,what){
     if(what==='name')await _trpc('workspace.opUpdate',{workspaceId:id,name:g('wsm-name')},'mutation');
     else if(what==='suspend'){if(!confirm('Suspend this workspace? Everyone in it is locked out until you reactivate it.'))return;await _trpc('workspace.opUpdate',{workspaceId:id,status:'suspended'},'mutation');}
     else if(what==='activate')await _trpc('workspace.opUpdate',{workspaceId:id,status:'active'},'mutation');
-    else if(what==='quotas'){var num=function(v){return v===''?null:Math.max(0,Math.floor(Number(v)||0));};await _trpc('workspace.opUpdate',{workspaceId:id,quotas:{ai:num(g('wsm-ai')),email:num(g('wsm-email'))}},'mutation');}
+    else if(what==='quotas'){var num=function(v){return v===''?null:Math.max(0,Math.floor(Number(v)||0));};await _trpc('workspace.opUpdate',{workspaceId:id,quotas:{ai:num(g('wsm-ai')),email:num(g('wsm-email')),speech:num(g('wsm-speech'))}},'mutation');}
     else if(what==='features')await _trpc('workspace.opUpdate',{workspaceId:id,features:{atlas:!!(document.getElementById('wsm-f-atlas')||{}).checked,cfLabels:!!(document.getElementById('wsm-f-cf')||{}).checked}},'mutation');
     else if(what==='owner'){var uid=Number(g('wsm-owner'));if(!uid)return;if(!confirm('Make this person the owner? The current owner becomes an admin.'))return;await _trpc('workspace.opSetOwner',{workspaceId:id,memberUserId:uid},'mutation');}
     else if(what==='invite'){var em=g('wsm-inv');if(!/^\S+@\S+\.\S+$/.test(em)){msg('Enter an email address.',true);return;}var r=await _trpc('workspace.opInviteOwner',{workspaceId:id,ownerEmail:em},'mutation');await _wsConsoleReload(id);var el=document.getElementById('wsm-msg');if(el){el.style.color='var(--t1)';el.innerHTML=(r.emailed?'✓ Invitation emailed.':'<b>The email could not be sent</b> — give them this link:')+'<br><code>'+_wsEsc(r.inviteUrl)+'</code>';}return;}
@@ -829,8 +830,30 @@ async function _wsPaiLoad(r){
       +(p==='openrouter'?_wsPaiOrModelHtml(r.openrouter||{}):'')
       +'</div>';
   });
+  h+='<div class="ws-card" id="pai-speech"><h3>Meeting transcription (Deepgram)</h3><span class="lu-skel one" role="status" aria-label="Loading"><i></i></span></div>';
   box.innerHTML=h;
   if(document.getElementById('pai-or-model'))_wsPaiOrModelsFill((r.openrouter||{}).model||'');
+  _wsPaiSpeechLoad();
+}
+// LevelUp's shared Deepgram key (-347): turns meeting recordings into text for every workspace without its own key.
+async function _wsPaiSpeechLoad(r){
+  var box=document.getElementById('pai-speech');if(!box)return;
+  try{if(!r)r=await _trpc('aiSettings.platformSpeechGet',undefined,'query');}
+  catch(e){box.innerHTML='<h3>Meeting transcription (Deepgram)</h3><p style="color:var(--red);font-size:13px">'+_wsEsc((e&&e.message)||'Could not load')+'</p>';return;}
+  box.innerHTML='<h3>Meeting transcription (Deepgram) '+(r.configured?'<span class="ws-pill ok">saved '+_wsEsc(r.hint||'')+'</span>':'<span class="ws-pill">no key</span>')+'</h3>'
+    +'<p style="font-size:11.5px">Turns meeting recordings into text on the Meetings page, for every workspace that has not entered its own Deepgram key. You pay Deepgram by the minute (about $'+Number(r.usdPerMinute||0).toFixed(4)+' a minute); each workspace is limited by its plan’s meeting minutes a month (Billing & sign-up), or by the minutes set on its Manage page. Without a key here, customers can still paste or upload transcripts. Get a key at console.deepgram.com; it is checked with Deepgram when you save it.</p>'
+    +'<div class="ws-row"><div class="ws-f"><label for="pai-deepgram">'+(r.configured?'Replace with a new key':'Key')+'</label><input class="inp" id="pai-deepgram" type="password" autocomplete="off" spellcheck="false" maxlength="512"></div>'
+    +'<button class="btn btn-s"'+_wsAct('wsPaiSpeechSave',[false])+'>Save</button>'+(r.configured?'<button class="btn btn-s" style="color:var(--red)"'+_wsAct('wsPaiSpeechSave',[true])+'>Remove</button>':'')
+    +'</div><div id="pai-msg-deepgram" class="ws-msg" role="status"></div>';
+}
+async function wsPaiSpeechSave(clear){
+  var msg=document.getElementById('pai-msg-deepgram'),inp=document.getElementById('pai-deepgram');
+  var key=clear?'':String((inp&&inp.value)||'').trim();
+  if(!clear&&!key){if(msg)msg.textContent='Paste the key first.';return;}
+  if(clear&&!confirm('Remove LevelUp’s Deepgram key? Workspaces without their own key will no longer be able to upload recordings.'))return;
+  if(msg)msg.textContent=clear?'Removing…':'Checking with Deepgram…';
+  try{var r=await _trpc('aiSettings.platformSpeechSet',{key:key},'mutation');await _wsPaiSpeechLoad();var m2=document.getElementById('pai-msg-deepgram');if(m2)m2.textContent=clear?'Removed.':(r.checked?'Saved — Deepgram accepted the key.':'Saved. Deepgram could not be reached to check it.');}
+  catch(e){if(msg)msg.textContent=(e&&e.message)||'Could not save';}
 }
 // The model used on LevelUp's OpenRouter key: OpenRouter's own list (server-cached), price per million tokens.
 function _wsPaiOrModelHtml(o){
@@ -965,7 +988,7 @@ function _wsPlanCards(plans,buy,cur){
     }
     return '<div class="ws-plan"><h4>'+_wsEsc(p.name)+'</h4><div class="ws-price">'+price+'</div>'+alt
       +(p.blurb?'<p>'+_wsEsc(p.blurb)+'</p>':'')
-      +'<ul><li>'+people+'</li><li>'+Number(p.ai).toLocaleString()+' AI requests a day</li><li>'+_wsEsc(_wsStorageMb(p.storageMb))+' file storage</li></ul>'+btns+'</div>';
+      +'<ul><li>'+people+'</li><li>'+Number(p.ai).toLocaleString()+' AI requests a day</li><li>'+_wsEsc(_wsStorageMb(p.storageMb))+' file storage</li>'+(p.meetingMinutes?'<li>'+Number(p.meetingMinutes).toLocaleString()+' minutes of meeting recordings a month</li>':'')+'</ul>'+btns+'</div>';
   }).join('')+'</div>';
 }
 function _wsBillLine(b){
@@ -1033,6 +1056,7 @@ function _wsBillingHtml(st){
     +_wsMeter('AI requests today',(u.ai&&u.ai.used)||0,u.ai?u.ai.cap:null)
     +_wsMeter('Emails today',(u.email&&u.email.used)||0,u.email?u.email.cap:null)
     +(u.storageBytes!=null&&l&&l.storageMb!=null?_wsMeter('File storage',Math.round(u.storageBytes/1048576),l.storageMb,_wsStorageMb):'')
+    +(u.speech?_wsMeter('Meeting minutes this month',u.speech.used||0,u.speech.cap):'')
     +'<p>AI requests count only when LevelUp’s keys are used — with your own key (Settings → AI Features) they don’t. File storage counts LevelUp’s storage only, not your own bucket or Drive.</p></div>';
   if(st.isOwner&&st.hasSubscription&&st.canBuy&&(st.status==='active'||st.status==='trialing')&&(st.plans||[]).some(function(p){return p.buyable;})){
     h+='<div class="ws-card"><h3>Change plan</h3>'+_wsPlanCards(st.plans,false,{plan:st.plan,interval:st.interval})
@@ -1531,7 +1555,7 @@ function _wsBillAdminHtml(r){
     +'<p style="font-size:12px;color:var(--t3)">The front page explains LevelUp and shows the plans with Stripe’s prices. Anyone who has opened the app on that browser, or is signed in, still goes straight to the app. <a href="/welcome" target="_blank" rel="noopener" style="color:var(--ach)">Preview the front page</a></p>'
     +'<label style="display:flex;gap:8px;align-items:center;font-size:12.5px;margin:6px 0"><input type="checkbox" id="wsb-tax"'+(c.automaticTax?' checked':'')+'> Let Stripe add sales tax / VAT at checkout (needs Stripe Tax set up in Stripe)</label>'
     +'<p>When a trial ends without a plan, or a payment stays unpaid past the days allowed, the workspace is locked: nothing is deleted, and its owner can pay, export or close it. Workspaces you created yourself and your own are never billed unless you say so on their Manage page.</p></div>';
-  h+='<div class="ws-card"><h3>Plans</h3><p>The limits each plan allows, and the Stripe prices that sell it. A plan without a price id cannot be bought. The amounts customers see are read from Stripe.</p><div class="ws-scroll"><table class="ws-tbl wsb-tbl"><thead><tr><th>Plan</th><th>People</th><th>AI / day</th><th>Emails / day</th><th>Storage MB</th><th>Stripe price ids</th><th>Options</th></tr></thead><tbody>';
+  h+='<div class="ws-card"><h3>Plans</h3><p>The limits each plan allows, and the Stripe prices that sell it. A plan without a price id cannot be bought. The amounts customers see are read from Stripe.</p><div class="ws-scroll"><table class="ws-tbl wsb-tbl"><thead><tr><th>Plan</th><th>People</th><th>AI / day</th><th>Emails / day</th><th>Storage MB</th><th>Meeting min / month</th><th>Stripe price ids</th><th>Options</th></tr></thead><tbody>';
   c.plans.forEach(function(p){
     var k=_wsEsc(p.key),pr=(r.prices||{})[p.key]||{};
     var shown=function(id,info,label){return id?(info?'<span style="color:var(--ok)">'+_wsEsc(_wsMoney(info))+' / '+_wsEsc(info.interval)+'</span>':'<span style="color:var(--red)">'+label+' price not found in Stripe</span>'):'';};
@@ -1540,6 +1564,7 @@ function _wsBillAdminHtml(r){
       +'<td><input class="inp" aria-label="AI requests a day" data-f="ai" type="number" min="0" value="'+_wsEsc(p.ai)+'"></td>'
       +'<td><input class="inp" aria-label="Emails a day" data-f="email" type="number" min="0" value="'+_wsEsc(p.email)+'"></td>'
       +'<td><input class="inp" aria-label="Storage in megabytes" data-f="storageMb" type="number" min="0" value="'+(p.storageMb==null?'':_wsEsc(p.storageMb))+'" placeholder="no limit"></td>'
+      +'<td><input class="inp" aria-label="Meeting minutes a month" data-f="meetingMinutes" type="number" min="0" value="'+_wsEsc(p.meetingMinutes==null?'':p.meetingMinutes)+'"></td>'
       +'<td><input class="inp" aria-label="Monthly price id" data-f="priceMonthly" value="'+_wsEsc(p.priceMonthly)+'" placeholder="price_… (monthly)"><div style="font-size:11px">'+shown(p.priceMonthly,pr.monthly,'Monthly')+'</div>'
       +'<input class="inp" aria-label="Yearly price id" data-f="priceYearly" value="'+_wsEsc(p.priceYearly)+'" placeholder="price_… (yearly)" style="margin-top:4px"><div style="font-size:11px">'+shown(p.priceYearly,pr.yearly,'Yearly')+'</div></td>'
       +'<td style="white-space:nowrap;font-size:12px"><label style="display:flex;gap:6px;align-items:center"><input type="checkbox" data-f="perSeat"'+(p.perSeat?' checked':'')+'> per person</label><label style="display:flex;gap:6px;align-items:center;margin-top:4px"><input type="checkbox" data-f="public"'+(p.public?' checked':'')+'> offered</label></td></tr>';
@@ -1562,7 +1587,7 @@ async function wsBillAdminSave(){
     var key=tr.getAttribute('data-wsb-plan'),old=cur.plans.filter(function(p){return p.key===key;})[0]||{};
     var f=function(n){var el=tr.querySelector('[data-f="'+n+'"]');return el?(el.type==='checkbox'?el.checked:String(el.value||'').trim()):'';};
     var num=function(n){var s=f(n);return s===''?null:Math.max(0,Math.floor(Number(s)||0));};
-    plans.push({key:key,name:f('name')||old.name,blurb:f('blurb'),perSeat:!!f('perSeat'),members:num('members'),ai:num('ai')==null?0:num('ai'),email:num('email')==null?0:num('email'),storageMb:num('storageMb'),priceMonthly:f('priceMonthly'),priceYearly:f('priceYearly'),'public':!!f('public'),order:old.order||i+1});
+    plans.push({key:key,name:f('name')||old.name,blurb:f('blurb'),perSeat:!!f('perSeat'),members:num('members'),ai:num('ai')==null?0:num('ai'),email:num('email')==null?0:num('email'),storageMb:num('storageMb'),meetingMinutes:num('meetingMinutes')==null?(old.meetingMinutes==null?600:old.meetingMinutes):num('meetingMinutes'),priceMonthly:f('priceMonthly'),priceYearly:f('priceYearly'),'public':!!f('public'),order:old.order||i+1});
   });
   var open=!!(document.getElementById('wsb-open')||{}).checked;
   if(open&&!cur.signupOpen&&!confirm('Open sign-up? Anyone will be able to create a workspace from the sign-in page.'))return;

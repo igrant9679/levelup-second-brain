@@ -115,7 +115,7 @@ export const billingRouter = router({
       const seat = await billing.seatCheck(w, { countInvites: true, adding: 0 });
       return {
         ...site, isOwner: owner, suspended: site.locked || site.readOnly, limits: null,
-        usage: { members, seatsUsed: seat.used, ai: usage.ai, email: usage.email, storageBytes: null },
+        usage: { members, seatsUsed: seat.used, ai: usage.ai, email: usage.email, storageBytes: null, speech: await (await import("../_core/quota")).speechUsage(w) },
       };
     }
     const ent = await billing.entitlement(w);
@@ -125,7 +125,7 @@ export const billingRouter = router({
     const base = {
       billed: ent.billed, status: ent.status, planName: ent.planName, locked: ent.locked, lockReason: ent.lockReason,
       trialDaysLeft: ent.trialDaysLeft, limits: ent.limits, isOwner: owner,
-      usage: { members, ai: usage.ai, email: usage.email, storageBytes },
+      usage: { members, ai: usage.ai, email: usage.email, storageBytes, speech: await (await import("../_core/quota")).speechUsage(w) },
     };
     if (!owner) return base;
     return {

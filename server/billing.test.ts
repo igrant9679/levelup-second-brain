@@ -28,7 +28,7 @@ describe("what a billing record means", () => {
   it("a trial runs on the trial plan's limits and counts down", () => {
     const e = entitlementOf(row({ trialEndsAt: new Date(NOW + 2.2 * DAY) }), team, 7, NOW);
     expect(e).toMatchObject({ billed: true, status: "trialing", locked: false, trialDaysLeft: 3 });
-    expect(e.limits).toEqual({ members: 25, ai: 3000, email: 500, storageMb: 20480 });
+    expect(e.limits).toEqual({ members: 25, ai: 3000, email: 500, storageMb: 20480, meetingMinutes: 1500 });
   });
   it("a trial that ended without a subscription is locked; with one it is Stripe's to end", () => {
     expect(entitlementOf(row({ trialEndsAt: new Date(NOW - 1000) }), team, 7, NOW)).toMatchObject({ status: "trial_ended", locked: true, lockReason: "trial_ended", trialDaysLeft: 0 });

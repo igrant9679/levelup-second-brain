@@ -269,6 +269,43 @@ export async function putForMember(who: { wsId: number; userId: number }, relKey
   return { key: put.key, url: pub ? put.url : fileUrl(publicId, name) };
 }
 
+/**
+ * A streamed upload by a member (build -347: a meeting recording). Sent on in pieces, never held
+ * whole in memory. Goes to the workspace's store and is recorded like any upload, so storage
+ * counts, moves and the purge include it — but NO link is returned: the caller keeps the record's
+ * id to itself and serves the file behind its own check (the /api/files proxy is workspace-wide).
+ */
+export async function putStreamForMember(who: { wsId: number; userId: number }, relKey: string, src: NodeJS.ReadableStream | AsyncIterable<any>, contentType: string, length: number): Promise<{ publicId: string }> {
+  const state = await readStorage(who.wsId);
+  const key = `ws${who.wsId}/${relKey.replace(/^\/+/, "")}`;
+  const name = (relKey.split("/").pop() || "file").slice(0, 200);
+  const own = state.current !== "platform" ? state.stores[state.current] : null;
+  if (own) {
+    const put = await ownPutStream(own, hashed(key), src, contentType, false, length);
+    return { publicId: await record({ wsId: who.wsId, userId: who.userId, store: own.id, backend: put.backend, ref: put.ref, name, size: length, mime: contentType, isPublic: false }) };
+  }
+  await (await import("./billing")).assertStorageRoom(who.wsId, length);
+  const { storagePutPlatformStream, storageBackend } = await import("../storage");
+  const driveFolderId = storageBackend() === "drive" ? await platformDriveFolder(who.wsId) : undefined;
+  const put: PutResult = await storagePutPlatformStream(key, src, contentType, { driveFolderId, length });
+  return { publicId: await record({ wsId: who.wsId, userId: who.userId, store: "platform", backend: put.backend, ref: put.ref, name, size: length, mime: contentType, isPublic: false }) };
+}
+
+/** Delete one recorded file of this workspace: the stored object, then its record. False = nothing was there. */
+export async function removeFile(wsId: number, publicId: string): Promise<boolean> {
+  if (!/^[a-f0-9]{32}$/.test(publicId)) return false;
+  const db = await getDb();
+  if (!db) return false;
+  const [row]: any[] = await db.select().from(files).where(and(eq(files.workspaceId, Number(wsId)), eq(files.publicId, publicId))).limit(1);
+  if (!row) return false;
+  try {
+    if (row.store === "platform") await (await import("../storage")).storageDeletePlatform(row.backend, row.ref);
+    else { const st = (await readStorage(row.workspaceId)).stores[row.store]; if (st) await ownDelete(st, row.ref); }
+  } catch (e) { console.warn("[files] could not delete a stored object:", String((e as Error)?.message || e).slice(0, 160)); }
+  await db.delete(files).where(and(eq(files.workspaceId, Number(wsId)), eq(files.publicId, publicId)));
+  return true;
+}
+
 // ── serving ─────────────────────────────────────────────────────────────────
 export async function fileByPublicId(publicId: string): Promise<any | null> {
   if (!/^[a-f0-9]{32}$/.test(publicId)) return null;

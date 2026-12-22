@@ -53,6 +53,8 @@ export type Entitlement = {
 };
 
 const DAY = 86_400_000;
+/** A free trial (no card yet) may turn this many minutes of recordings into text a month (build -347). */
+export const TRIAL_MEETING_MINUTES = 60;
 const TTL = 30_000;
 const _rows = new Map<number, { at: number; v: BillingRow | null }>();
 export function invalidateBilling(wsId?: number | null) { if (wsId == null) _rows.clear(); else _rows.delete(Number(wsId)); }
@@ -124,7 +126,7 @@ export function entitlementOf(row: BillingRow | null, plan: Plan | null, graceDa
     if (end <= now && !row.stripeSubscriptionId) { base.status = "trial_ended"; base.locked = true; base.lockReason = "trial_ended"; }
     // Audit 3: a FREE trial (no card yet) gets small daily AI / email allowances whatever the trial plan allows
     if (!row.stripeSubscriptionId && base.limits && trialCaps) {
-      base.limits = { ...base.limits, ai: Math.min(base.limits.ai, trialCaps.ai), email: Math.min(base.limits.email, trialCaps.email) };
+      base.limits = { ...base.limits, ai: Math.min(base.limits.ai, trialCaps.ai), email: Math.min(base.limits.email, trialCaps.email), meetingMinutes: Math.min(base.limits.meetingMinutes, TRIAL_MEETING_MINUTES) };
     }
   } else if (row.status === "past_due") {
     const since = row.pastDueSince ? row.pastDueSince.getTime() : now;
@@ -163,6 +165,10 @@ export async function isBillingLocked(wsId: number | null | undefined): Promise<
 async function assertNotWebsiteBilled(wsId: number): Promise<void> {
   const { membershipOfWorkspace } = await import("./websiteMembership");
   if (await membershipOfWorkspace(wsId, true)) throw new Error("This workspace comes with a membership from the website and is billed there, not by LevelUp.");
+}
+/** The plan's monthly minutes of meeting transcription, or null when no plan limits this workspace (build -347). */
+export async function planMeetingMinutes(wsId: number | null | undefined): Promise<number | null> {
+  try { const l = (await entitlement(wsId)).limits; return l ? l.meetingMinutes : null; } catch { return null; }
 }
 /** The plan's daily allowance for a bucket, or null when no plan limits this workspace. */
 export async function planDailyLimit(wsId: number | null | undefined, bucket: "ai" | "email"): Promise<number | null> {

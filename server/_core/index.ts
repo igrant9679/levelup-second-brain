@@ -63,6 +63,9 @@ async function startServer() {
   }
   const app = express();
   const server = createServer(app);
+  // A meeting recording can take a while to arrive on a slow connection (-347): allow 15 minutes for a
+  // whole request (Node's default is 5). Slow HEADERS are still cut off after a minute.
+  server.requestTimeout = 15 * 60_000;
   // Deploys send SIGTERM: let running cron passes finish (up to 20 s) and
   // hand unsent emails back to the ledger before exiting (-264).
   installShutdown(server);
@@ -96,6 +99,8 @@ async function startServer() {
   // The membership website's signed provisioning calls read their raw bytes too (-300).
   // 404 until MEMBERSHIP_API_SECRET (32+ characters) is set. docs/integrations/meyousocial.md
   (await import("./provisionApi")).registerProvisionRoutes(app);
+  // A meeting's recording arrives as raw bytes and is streamed on to file storage (-347): before the parsers too.
+  (await import("./meetingUpload")).registerMeetingUpload(app, sdk);
   installBodyParsers(app, (req) => sdk.hasValidSessionCookie(req));
   registerStorageProxy(app);
   // Private uploads, signed-in only (audit F35).
@@ -417,6 +422,8 @@ async function startServer() {
     } catch (e) { console.error('[startup] workspace purge job failed:', e); }
     // -326: copy new mail of the accounts people chose to copy, every 5 minutes.
     void import('./mailSync').then((m) => m.startMailJob()).catch(e => console.error('[startup] mail job failed:', e));
+    // -347: meetings waiting to be turned into text and summarized (resumed after a restart), and their 30-day trash.
+    void import('./meetingJob').then((m) => m.startMeetingJob()).catch(e => console.error('[startup] meeting job failed:', e));
     // File moves between a workspace's storages (-283): a stored job worked through in slices, resumed after a restart.
     try { void import('./workspaceFiles').then((m) => m.startFileMoveJob()).catch(e => console.error('[startup] file-move job failed:', e)); } catch (e) { console.error('[startup] file-move job failed:', e); }
     // Daily (-279): trial / failed-payment reminders to owners, seat counts of per-seat plans, stale sign-up requests.

@@ -12,7 +12,14 @@
  *     listed at http://127.0.0.1:<mail port>/ (the line below says which) —
  *     that is where a sign-up's confirmation link shows up;
  *   - payments go to a FAKE Stripe on this machine (scripts/lib/fake-stripe.mjs):
- *     its "checkout" and "billing portal" are pages with buttons.
+ *     its "checkout" and "billing portal" are pages with buttons;
+ *   - meeting recordings (-347) go to a FAKE Deepgram on this machine: it accepts
+ *     any key and answers every recording with the same short two-speaker
+ *     conversation. Sign in as avery, paste any text as the Deepgram key in
+ *     Platform console → LevelUp's AI keys, then Meetings → Add a meeting →
+ *     Upload a recording. The summary still needs a real AI key in Settings →
+ *     AI Features (without one the meeting stops at "didn't finish" with its
+ *     transcript kept).
  * Sign-up is open and three plans have prices, so the whole of Phase I can be
  * clicked through: Create one → confirm → trial → choose a plan → pay →
  * payment fails → locked → pay again.
@@ -89,16 +96,35 @@ const sink = http.createServer(async (req, res) => {
 });
 await new Promise((r) => sink.listen(0, '127.0.0.1', r));
 const mailUrl = `http://127.0.0.1:${sink.address().port}`;
+// a stand-in Deepgram (-347): any key is good, every recording gets the same words
+const fakeSpeech = http.createServer(async (req, res) => {
+  let bytes = 0; for await (const c of req) bytes += c.length;
+  const json = (o) => { res.writeHead(200, { 'content-type': 'application/json' }); res.end(JSON.stringify(o)); };
+  if (req.url.startsWith('/v1/projects')) return json({ projects: [{ project_id: 'preview', name: 'Preview' }] });
+  if (req.method === 'POST' && req.url.startsWith('/v1/listen')) {
+    console.log(`[preview speech] a recording of ${bytes} bytes was "transcribed"`);
+    const say = (speaker, start, end, transcript) => ({ speaker, start, end, transcript });
+    return json({ metadata: { duration: 95 }, results: { channels: [{ detected_language: 'en' }], utterances: [
+      say(0, 1, 9, 'Thanks for joining. We need to decide when the spring release ships.'),
+      say(1, 10, 18, 'Friday works for me, if the contract is signed by Wednesday.'),
+      say(0, 19, 30, 'Agreed, we ship on Friday. Ari, please send the contract to the client by Monday.'),
+      say(1, 31, 40, 'I will. One risk: their sign-off may slip past Wednesday.'),
+    ] } });
+  }
+  res.writeHead(404); res.end('{}');
+});
+await new Promise((r) => fakeSpeech.listen(0, '127.0.0.1', r));
+const speechUrl = `http://127.0.0.1:${fakeSpeech.address().port}`;
 await mconn.end();
-console.log(`[preview] mail sink ${mailUrl}/ · fake Stripe ${fakeStripe.url}`);
+console.log(`[preview] mail sink ${mailUrl}/ · fake Stripe ${fakeStripe.url} · fake Deepgram ${speechUrl}`);
 console.log(`[preview] database ready (workspace 1 "LevelUp", workspace ${beta.id} "Beta Corp")`);
 
 const child = spawn(process.execPath, [path.join(ROOT, 'dist', 'index.js')], {
   cwd: ROOT, stdio: 'inherit',
   env: { ...process.env, NODE_ENV: 'production', PORT: String(PORT), DATABASE_URL: url, JWT_SECRET: 'preview-only-not-a-secret-0123456789', SECRETS_KEY: 'preview-only-secrets-key-0123456789', APP_ORIGIN: `http://localhost:${PORT}`, OWNER_OPEN_ID: '',
     STRIPE_SECRET_KEY: fakeStripe.secretKey, STRIPE_WEBHOOK_SECRET: 'whsec_preview_only', STRIPE_API_BASE: fakeStripe.url,
-    MAIL_PROVIDER: 'resend', RESEND_API_KEY: 'preview-only', MAIL_FROM: 'LevelUp <preview@levelup.test>', MAIL_API_BASE: mailUrl },
+    MAIL_PROVIDER: 'resend', RESEND_API_KEY: 'preview-only', MAIL_FROM: 'LevelUp <preview@levelup.test>', MAIL_API_BASE: mailUrl, DEEPGRAM_API_BASE: speechUrl },
 });
-const stop = async () => { try { child.kill(); } catch { /* gone */ } try { await fakeStripe.stop(); } catch { /* gone */ } try { sink.close(); } catch { /* gone */ } try { await mem.stop(); } catch { /* gone */ } process.exit(0); };
+const stop = async () => { try { child.kill(); } catch { /* gone */ } try { await fakeStripe.stop(); } catch { /* gone */ } try { sink.close(); } catch { /* gone */ } try { fakeSpeech.close(); } catch { /* gone */ } try { await mem.stop(); } catch { /* gone */ } process.exit(0); };
 process.on('SIGINT', stop); process.on('SIGTERM', stop);
 child.on('exit', async (code) => { try { await mem.stop(); } catch { /* gone */ } process.exit(code ?? 0); });

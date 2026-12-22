@@ -505,6 +505,13 @@
       "when": 1792088400000,
       "tag": "0071_member_photo",
       "breakpoints": true
+    },
+    {
+      "idx": 72,
+      "version": "5",
+      "when": 1792952400000,
+      "tag": "0072_meetings",
+      "breakpoints": true
     }
   ]
 }

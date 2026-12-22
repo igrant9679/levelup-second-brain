@@ -247,6 +247,61 @@ export const aiSettingsRouter = router({
       return platformBudgetStatus();
     }),
 
+  // ── Meeting transcription (build -347): the Deepgram key ──────────────────
+  // Not a chat provider, so it is kept apart from the keys above. The workspace's own key answers
+  // first and is not limited; without one, LevelUp's shared key answers within the workspace's
+  // monthly minutes. Never the key itself: a masked hint only.
+  speechGet: protectedProcedure.query(async ({ ctx }) => {
+    const speech = await import("../_core/speech");
+    const w = Number(await wsIdOf(ctx.user as any)) || 0;
+    const own = String((await getSettingFor(ctx.user as any, speech.SPEECH_WS_KEY)) || "").trim();
+    const shared = !!(await speech.platformSpeechKey());
+    const minutes = !own && shared && w ? await (await import("../_core/quota")).speechUsage(w) : null;
+    return { configured: !!own, hint: speech.maskSpeechKey(own), shared, available: !!own || shared, minutes, canEdit: await canManageAIKeys(ctx.user as any) };
+  }),
+  /** Save or clear ("") the workspace's own Deepgram key. Owner and admins. A key Deepgram refuses is not saved. */
+  speechSet: protectedProcedure.input(z.object({ key: z.string().max(512) })).mutation(async ({ ctx, input }) => {
+    if (!(await canManageAIKeys(ctx.user as any))) throw new TRPCError({ code: "FORBIDDEN", message: "Only the workspace owner or an admin can change the AI keys" });
+    const speech = await import("../_core/speech");
+    const key = input.key.trim();
+    let checked = false;
+    if (key) {
+      const c = await speech.checkSpeechKey(key);
+      if (c.valid === false) throw new TRPCError({ code: "BAD_REQUEST", message: `${String(c.error || "Deepgram refused the key.").replace(/\.$/, "")}. The key was not saved.` });
+      checked = c.valid === true;
+    }
+    await setSettingFor(ctx.user as any, speech.SPEECH_WS_KEY, key);
+    return { success: true, configured: !!key, checked };
+  }),
+  /** Ask Deepgram whether the key in use here (the workspace's own, else LevelUp's) still works. */
+  speechTest: protectedProcedure.mutation(async ({ ctx }) => {
+    const speech = await import("../_core/speech");
+    const k = await speech.resolveSpeechKey(Number(await wsIdOf(ctx.user as any)) || 0);
+    if (!k) throw new TRPCError({ code: "PRECONDITION_FAILED", message: "No speech-to-text key is set up." });
+    const c = await speech.checkSpeechKey(k.key);
+    if (c.valid !== true) throw new TRPCError({ code: "BAD_REQUEST", message: c.error || "Deepgram did not accept the key." });
+    return { ok: true, source: k.source };
+  }),
+  platformSpeechGet: operatorProcedure.query(async () => {
+    const speech = await import("../_core/speech");
+    const key = await speech.platformSpeechKey();
+    return { configured: !!key, hint: speech.maskSpeechKey(key), usdPerMinute: speech.speechUsdPerMinute() };
+  }),
+  /** LevelUp's shared Deepgram key (the one workspaces without their own use). Operator only; audited. */
+  platformSpeechSet: operatorProcedure.input(z.object({ key: z.string().max(512) })).mutation(async ({ input }) => {
+    const speech = await import("../_core/speech");
+    const key = input.key.trim();
+    let checked = false;
+    if (key) {
+      const c = await speech.checkSpeechKey(key);
+      if (c.valid === false) throw new TRPCError({ code: "BAD_REQUEST", message: `${String(c.error || "Deepgram refused the key.").replace(/\.$/, "")}. The key was not saved.` });
+      checked = c.valid === true;
+    }
+    const { setSystemSetting } = await import("../db");
+    await setSystemSetting(speech.SPEECH_PLATFORM_KEY, key);
+    return { configured: !!key, hint: speech.maskSpeechKey(key), checked };
+  }),
+
   platformGet: operatorProcedure.query(async () => platformAIStatus()),
 
   /** Change LevelUp's own keys. Empty string clears. Audited. A new OpenRouter key is checked first. */

@@ -27,6 +27,8 @@ export type PlanLimits = {
   email: number;
   /** Megabytes of files in LevelUp's storage. null = no limit. */
   storageMb: number | null;
+  /** Minutes of meeting recordings turned into text each month, on LevelUp's speech key (build -347). */
+  meetingMinutes: number;
 };
 export type Plan = PlanLimits & {
   key: string;
@@ -76,9 +78,9 @@ export type BillingConfig = {
 export const DEFAULT_MEMBERSHIP_URL = "https://www.meyousocial.com/membership/";
 
 export const DEFAULT_PLANS: Plan[] = [
-  { key: "solo", name: "Solo", blurb: "One person. Everything in LevelUp, for yourself.", perSeat: false, members: 1, ai: 300, email: 100, storageMb: 2048, priceMonthly: "", priceYearly: "", public: true, order: 1 },
-  { key: "team", name: "Team", blurb: "A team that shares projects, tasks and notes.", perSeat: true, members: 25, ai: 3000, email: 500, storageMb: 20480, priceMonthly: "", priceYearly: "", public: true, order: 2 },
-  { key: "business", name: "Business", blurb: "Larger organisations: no member limit, higher allowances.", perSeat: true, members: null, ai: 10000, email: 2000, storageMb: 102400, priceMonthly: "", priceYearly: "", public: true, order: 3 },
+  { key: "solo", name: "Solo", blurb: "One person. Everything in LevelUp, for yourself.", perSeat: false, members: 1, ai: 300, email: 100, storageMb: 2048, meetingMinutes: 300, priceMonthly: "", priceYearly: "", public: true, order: 1 },
+  { key: "team", name: "Team", blurb: "A team that shares projects, tasks and notes.", perSeat: true, members: 25, ai: 3000, email: 500, storageMb: 20480, meetingMinutes: 1500, priceMonthly: "", priceYearly: "", public: true, order: 2 },
+  { key: "business", name: "Business", blurb: "Larger organisations: no member limit, higher allowances.", perSeat: true, members: null, ai: 10000, email: 2000, storageMb: 102400, meetingMinutes: 5000, priceMonthly: "", priceYearly: "", public: true, order: 3 },
 ];
 export const DEFAULT_CONFIG: BillingConfig = {
   plans: DEFAULT_PLANS, signupOpen: false, trialDays: 14, trialPlan: "team", trialAi: 200, trialEmail: 50, graceDays: 7, termsUrl: "", privacyUrl: "", automaticTax: false,
@@ -118,6 +120,7 @@ export function normalizeConfig(raw: any): BillingConfig {
       ai: num(p?.ai, d?.ai ?? 1000, 0, 10_000_000),
       email: num(p?.email, d?.email ?? 200, 0, 10_000_000),
       storageMb: numOrNull(p?.storageMb, d ? d.storageMb : null, 100_000_000),
+      meetingMinutes: num(p?.meetingMinutes, d?.meetingMinutes ?? 600, 0, 10_000_000),
       priceMonthly: priceId(p?.priceMonthly),
       priceYearly: priceId(p?.priceYearly),
       public: p?.public !== false,
@@ -174,7 +177,7 @@ export async function planByPrice(price: string | null | undefined): Promise<{ p
   }
   return null;
 }
-export function limitsOf(p: Plan): PlanLimits { return { members: p.members, ai: p.ai, email: p.email, storageMb: p.storageMb }; }
+export function limitsOf(p: Plan): PlanLimits { return { members: p.members, ai: p.ai, email: p.email, storageMb: p.storageMb, meetingMinutes: p.meetingMinutes }; }
 /**
  * Sign-up is open when the operator switched it on. (Audit 3: ALLOW_SIGNUP no longer forces it —
  * one variable opened two sign-up paths, one of them unchecked.) Whether it can actually be USED

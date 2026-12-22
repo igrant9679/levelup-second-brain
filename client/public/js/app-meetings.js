@@ -1,0 +1,790 @@
+// ═══════════════════════════════════════════════════════════════════════════
+// MEETINGS (build -347)
+//
+// A transcript or a recording goes in; a summary, action items, decisions, open
+// questions, detailed notes and a follow-up email come out. The person then
+// chooses what to FILE into LevelUp: a meeting note, tasks (a teammate's by
+// account id), decisions and risks in a project's log, the follow-up as a mail
+// draft. Nothing is filed by itself.
+//
+// A meeting is private to the person who added it (server: routers/meetings.ts,
+// _core/meetingStore.ts). The work happens in the background on the server
+// (_core/meetingJob.ts); this page asks again until a meeting is ready.
+//
+// Loaded after app-pm.js. Registers its own screen, sidebar row and palette
+// entries (the pattern app-pm.js uses). Markup uses _act() only; inputs are
+// wired by one delegated listener at the end of this file.
+// ═══════════════════════════════════════════════════════════════════════════
+var MT={list:[],loaded:false,loading:null,err:'',q:'',open:null,detail:null,tab:'summary',speech:null,timer:null,tq:'',form:null};
+var MT_TYPES=[['general','General meeting'],['client','Client or sales call'],['oneonone','One-on-one'],['project','Project review'],['interview','Interview'],['class','Class or talk'],['brainstorm','Brainstorm']];
+var MT_WORKING={queued:1,transcribing:1,analyzing:1};
+var MT_EXT_TYPE={mp3:'audio/mpeg',m4a:'audio/mp4',mp4:'video/mp4',mov:'video/quicktime',wav:'audio/wav',webm:'video/webm',ogg:'audio/ogg',oga:'audio/ogg',opus:'audio/ogg',aac:'audio/aac',flac:'audio/flac',mkv:'video/x-matroska',wma:'audio/x-ms-wma'};
+
+function _mtCss(){
+  if(document.getElementById('lu-meetings-css'))return;
+  var s=document.createElement('style');s.id='lu-meetings-css';
+  s.textContent=[
+  '.si[data-n="meetings"] svg{stroke:#0ea5e9}',
+  '#meetings-main .mt-sub{font-size:12px;color:var(--t2);margin-top:2px}',
+  '#meetings-main .mt-acts{display:flex;gap:8px;align-items:center;flex-wrap:wrap}',
+  '#meetings-main .mt-list{display:flex;flex-direction:column;gap:8px;margin-top:12px}',
+  '#meetings-main .mt-row{display:flex;gap:12px;align-items:flex-start;padding:12px 14px;border:1px solid var(--bd1);border-radius:10px;background:var(--s1);cursor:pointer;text-align:left}',
+  '#meetings-main .mt-row:hover{border-color:var(--bd2);background:var(--s2)}',
+  '#meetings-main .mt-row .t{font-size:14px;font-weight:600;color:var(--t1);overflow-wrap:anywhere}',
+  '#meetings-main .mt-row .m{font-size:12px;color:var(--t2);margin-top:2px}',
+  '#meetings-main .mt-row .p{font-size:12px;color:var(--t2);margin-top:6px;line-height:1.5;overflow-wrap:anywhere}',
+  '#meetings-main .mt-row .g{flex:1;min-width:0}',
+  '.mt-chip{display:inline-flex;align-items:center;gap:4px;font-size:11px;font-weight:600;padding:2px 8px;border-radius:10px;border:1px solid var(--bd2);color:var(--t1);background:var(--s3);white-space:nowrap}',
+  '.mt-chip.work{border-color:var(--ac)}.mt-chip.bad{border-color:var(--red)}.mt-chip.ok{border-color:var(--ok)}',
+  '#meetings-main .mt-head{display:flex;gap:10px;align-items:flex-start;flex-wrap:wrap;margin:10px 0 4px}',
+  '#meetings-main .mt-head h2{font-size:20px;font-weight:700;color:var(--t1);margin:0;overflow-wrap:anywhere;flex:1;min-width:200px}',
+  '#meetings-main .mt-meta{display:flex;gap:8px;align-items:center;flex-wrap:wrap;font-size:12px;color:var(--t2);margin-bottom:10px}',
+  '#meetings-main .mt-tabs{display:flex;gap:4px;flex-wrap:wrap;border-bottom:1px solid var(--bd1);margin:12px 0}',
+  '#meetings-main .mt-tab{border:none;background:transparent;color:var(--t2);font:inherit;font-size:13px;font-weight:600;padding:8px 12px;border-bottom:2px solid transparent;cursor:pointer}',
+  '#meetings-main .mt-tab[aria-selected=true]{color:var(--t1);border-bottom-color:var(--ac)}',
+  '#meetings-main .mt-card{border:1px solid var(--bd1);border-radius:10px;background:var(--s1);padding:14px 16px;margin-bottom:12px}',
+  '#meetings-main .mt-card h3{font-size:13px;font-weight:700;color:var(--t1);margin:0 0 8px}',
+  '#meetings-main .mt-card p,#meetings-main .mt-card li{font-size:13px;line-height:1.6;color:var(--t1);overflow-wrap:anywhere}',
+  '#meetings-main .mt-card ul{margin:0;padding-left:20px}',
+  '#meetings-main .mt-md h1,#meetings-main .mt-md h2,#meetings-main .mt-md h3{font-size:14px;margin:14px 0 4px;line-height:1.4}#meetings-main .mt-md>:first-child{margin-top:0}#meetings-main .mt-md ul,#meetings-main .mt-md ol{padding-left:20px;margin:4px 0 8px}#meetings-main .mt-md p{margin:4px 0 8px}#meetings-main .mt-md li{margin:2px 0}',
+  '#meetings-main .mt-act{display:flex;gap:10px;align-items:flex-start;padding:8px 0;border-top:1px solid var(--bd1)}',
+  '#meetings-main .mt-act:first-of-type{border-top:none}',
+  '#meetings-main .mt-act .w{font-size:12px;color:var(--t2);margin-top:2px}',
+  '#meetings-main .mt-turn{display:grid;grid-template-columns:140px minmax(0,1fr);gap:10px;padding:8px 0;border-top:1px solid var(--bd1);font-size:13px;line-height:1.6}',
+  '#meetings-main .mt-turn .who{font-weight:600;color:var(--t1);overflow-wrap:anywhere}',
+  '#meetings-main .mt-turn .who small{display:block;font-weight:400;color:var(--t2);font-size:11px}',
+  '#meetings-main .mt-turn .said{color:var(--t1);overflow-wrap:anywhere}',
+  '#meetings-main .mt-pre{white-space:pre-wrap;font:inherit;font-size:13px;line-height:1.6;color:var(--t1);margin:0;overflow-wrap:anywhere}',
+  '#meetings-main .mt-warn{border:1px solid var(--red);border-radius:10px;padding:12px 14px;font-size:13px;color:var(--t1);background:var(--s1);margin-bottom:12px}',
+  '#meetings-main .mt-wait{border:1px solid var(--bd1);border-radius:10px;padding:26px 16px;text-align:center;font-size:13px;color:var(--t1);background:var(--s1)}',
+  '#meetings-main .mt-spin{display:inline-block;width:16px;height:16px;border:2px solid var(--bd2);border-top-color:var(--ac);border-radius:50%;animation:mtSpin 1s linear infinite;vertical-align:-3px;margin-right:8px}',
+  '@keyframes mtSpin{to{transform:rotate(360deg)}}',
+  '@media (prefers-reduced-motion:reduce){#meetings-main .mt-spin{animation:none}}',
+  '#mt-modal{position:fixed;inset:0;background:rgba(0,0,0,.55);z-index:1000;display:flex;align-items:flex-start;justify-content:center;padding:5vh 12px;overflow-y:auto}',
+  '#mt-modal .mt-dlg{width:min(640px,100%);background:var(--s1);border:1px solid var(--bd2);border-radius:12px;padding:18px 20px;color:var(--t1);box-shadow:0 20px 60px rgba(0,0,0,.4)}',
+  '#mt-modal .mt-dlg.wide{width:min(860px,100%)}',
+  '#mt-modal h2{font-size:17px;font-weight:700;margin:0 0 12px;display:flex;justify-content:space-between;align-items:center;gap:8px}',
+  '#mt-modal label{font-size:12px;font-weight:600;color:var(--t2);display:block;margin-bottom:4px}',
+  '#mt-modal .f{margin-bottom:12px}#mt-modal .f2{display:grid;grid-template-columns:1fr 1fr;gap:10px}',
+  '#mt-modal .inp{width:100%;box-sizing:border-box}',
+  '#mt-modal textarea.inp{min-height:180px;resize:vertical;font-size:13px;line-height:1.5}',
+  '#mt-modal .modes{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:12px}',
+  '#mt-modal .modes .btn[aria-pressed=true]{background:var(--ac);color:#fff;border-color:var(--ac)}',
+  '#mt-modal .hint{font-size:12px;color:var(--t2);line-height:1.5;margin-top:4px}',
+  '#mt-modal .mt-chk{display:flex;gap:8px;align-items:flex-start;font-size:13px;color:var(--t1);font-weight:400;line-height:1.5}',
+  '#mt-modal .mt-chk input{margin-top:3px;flex:none}',
+  '#mt-modal .acts{display:flex;gap:8px;justify-content:flex-end;flex-wrap:wrap;margin-top:14px}',
+  '#mt-modal .bar{height:8px;border-radius:4px;background:var(--s3);overflow:hidden;margin-top:8px}',
+  '#mt-modal .bar i{display:block;height:100%;background:var(--ac);width:0}',
+  '#mt-modal .ap-row{display:grid;grid-template-columns:22px minmax(0,1fr) 210px 140px;gap:8px;align-items:center;padding:6px 0;border-top:1px solid var(--bd1)}',
+  '#mt-modal .ap-sec{font-size:12px;font-weight:700;color:var(--t2);margin:14px 0 4px}',
+  '@media (max-width:700px){#meetings-main .mt-turn{grid-template-columns:1fr;gap:2px}#mt-modal .f2{grid-template-columns:1fr}#mt-modal .ap-row{grid-template-columns:22px minmax(0,1fr)}#mt-modal .ap-row .o,#mt-modal .ap-row .d{grid-column:2}}'
+  ].join('\n');
+  document.head.appendChild(s);
+}
+
+// ── small helpers ───────────────────────────────────────────────────────────
+function _mtTypeLabel(k){for(var i=0;i<MT_TYPES.length;i++)if(MT_TYPES[i][0]===k)return MT_TYPES[i][1];return MT_TYPES[0][1];}
+function _mtWhen(ms){
+  var d=new Date(Number(ms)||0);if(isNaN(d.getTime()))return '';
+  var sameYear=d.getFullYear()===new Date().getFullYear();
+  return d.toLocaleDateString(undefined,sameYear?{weekday:'short',month:'short',day:'numeric'}:{month:'short',day:'numeric',year:'numeric'})+' · '+d.toLocaleTimeString(undefined,{hour:'numeric',minute:'2-digit'});
+}
+function _mtLen(sec){sec=Number(sec)||0;if(sec<60)return '';var m=Math.round(sec/60);return m<60?m+' min':Math.floor(m/60)+' h '+(m%60?m%60+' min':'').trim();}
+function _mtClock(sec){sec=Math.max(0,Math.round(Number(sec)||0));var h=Math.floor(sec/3600),m=Math.floor(sec%3600/60),s=sec%60;return (h?h+':'+String(m).padStart(2,'0'):String(m))+':'+String(s).padStart(2,'0');}
+function _mtStatusChip(m){
+  if(m.status==='ready')return '';
+  if(m.status==='failed')return '<span class="mt-chip bad">Didn’t finish</span>';
+  var t=m.status==='transcribing'?'Turning into text…':m.status==='analyzing'?'Reading…':(m.source==='audio'?'Waiting for the recording…':'Waiting to start…');
+  return '<span class="mt-chip work">'+esc(t)+'</span>';
+}
+function _mtProjects(){return (Array.isArray(D.projects)?D.projects:[]).filter(function(p){return p&&!p.archived;});}
+function _mtProjectName(id){var p=_mtProjects().find(function(x){return String(x.id)===String(id);});return p?(p.name||'(untitled project)'):'';}
+function _mtMembers(){try{return (typeof _assigneeMembers==='function'?_assigneeMembers():[]).filter(function(m){return m&&m.userId!=null&&String(m.name||'').trim();});}catch(_){return [];}}
+function _mtMeName(){return (D.creds&&D.creds.userName)||'';}
+function _mtToast(title,msg,type){if(typeof toast==='function')toast({type:type||'info',title:title,msg:msg||'',duration:type==='error'?8000:5000});}
+function _mtSpeaker(name,map){return (name&&map&&map[name])||name||'';}
+
+/**
+ * Who a name in the transcript is. A teammate only when exactly one account has
+ * that name (or that first name, for a single word): a name never picks between
+ * two accounts. Pure.
+ */
+function _mtOwnerMatch(name,members,meName){
+  var n=String(name||'').trim();
+  if(!n)return {kind:'none',name:''};
+  var k=n.toLowerCase();
+  if(k==='me'||k==='i'||(meName&&k===String(meName).trim().toLowerCase()))return {kind:'me',name:meName||'Me'};
+  var list=(members||[]).filter(function(m){return m&&m.userId!=null;});
+  var full=list.filter(function(m){return String(m.name||'').trim().toLowerCase()===k;});
+  if(full.length===1)return {kind:'member',userId:Number(full[0].userId),name:full[0].name};
+  if(full.length>1)return {kind:'outside',name:n};
+  if(k.indexOf(' ')<0){
+    var first=list.filter(function(m){return String(m.name||'').trim().toLowerCase().split(/\s+/)[0]===k;});
+    if(meName&&String(meName).trim().toLowerCase().split(/\s+/)[0]===k&&!first.some(function(m){return String(m.name||'').trim().toLowerCase()!==String(meName).trim().toLowerCase();}))return {kind:'me',name:meName};
+    if(first.length===1)return {kind:'member',userId:Number(first[0].userId),name:first[0].name};
+  }
+  return {kind:'outside',name:n};
+}
+
+/** The meeting as a note's Markdown. Pure. */
+function _mtNoteMd(m,r){
+  var out=[];
+  out.push('**'+_mtTypeLabel(m.sessionType)+'**'+(m.attendees&&m.attendees.length?' · '+m.attendees.join(', '):''));
+  if(r.summary)out.push('## Summary\n\n'+r.summary);
+  if(r.keyPoints&&r.keyPoints.length)out.push('## Key points\n\n'+r.keyPoints.map(function(x){return '- '+x;}).join('\n'));
+  if(r.decisions&&r.decisions.length)out.push('## Decisions\n\n'+r.decisions.map(function(x){return '- '+x.text+(x.by?' ('+x.by+')':'');}).join('\n'));
+  if(r.actions&&r.actions.length)out.push('## Action items\n\n'+r.actions.map(function(x){return '- [ ] '+x.title+(x.owner?' — '+x.owner:'')+(x.due?', by '+x.due:'');}).join('\n'));
+  if(r.risks&&r.risks.length)out.push('## Risks and worries\n\n'+r.risks.map(function(x){return '- '+x.text;}).join('\n'));
+  if(r.questions&&r.questions.length)out.push('## Open questions\n\n'+r.questions.map(function(x){return '- '+x;}).join('\n'));
+  if(r.minutes)out.push('## Detailed notes\n\n'+r.minutes);
+  return out.join('\n\n');
+}
+
+/**
+ * What "File into LevelUp" makes, without touching the workspace: the note, the
+ * tasks, and the decisions / risks to log. Pure (the caller pushes and saves).
+ *   picks {note:bool, actions:[{i,title,due,owner:{kind,userId,name}}], decisions:[i], risks:[i], projectId, projectName}
+ *   env   {now, meName, noteId, firstTaskId, folderId}
+ */
+function _mtBuildApply(m,r,picks,env){
+  var out={note:null,tasks:[],decisions:[],risks:[]};
+  var day=_ymd(new Date(Number(m.at)||Date.now()));
+  if(picks.note){
+    out.note={id:env.noteId,title:(m.title||'Meeting')+' — '+day,body:'',bodyHtml:'',noteType:'Meeting',para:'Resource',source:'Meeting',tags:['meeting'],
+      updated:env.now,starred:false,meetings:m.eventRef?[{id:m.eventRef.id,title:m.eventRef.title,date:m.eventRef.date}]:[],meetingId:m.id,
+      linkedTaskIds:[],createdBy:env.meName||'',createdAt:env.now,_md:_mtNoteMd(m,r)};
+    if(env.folderId!=null)out.note.folderId=env.folderId;
+    if(picks.projectId!=null&&picks.projectId!=='')out.note.linkedProjectIds=[picks.projectId];
+  }
+  var noteId=out.note?out.note.id:(picks.existingNoteId!=null?picks.existingNoteId:null);
+  (picks.actions||[]).forEach(function(a,n){
+    var src=(r.actions||[])[a.i]||{};
+    var title=String(a.title||src.title||'').trim().slice(0,300);if(!title)return;
+    var o=a.owner||{kind:'none'};
+    var t={id:env.firstTaskId+n,title:title,notes:(src.notes?src.notes+'\n':'')+'From the meeting: '+(m.title||'Meeting')+' ('+day+')',priority:'Medium',status:'Not Started',smartList:'Task Intake',
+      startDate:'',endDate:'',due:a.due||'',startTime:'',endTime:'',estimatedMins:0,actualMins:0,energy:'medium',context:'',location:'Anywhere',pi:'Process',recurring:'None',
+      projectId:picks.projectId!=null&&picks.projectId!==''?picks.projectId:null,project:picks.projectName||'',linkedGoalId:null,assignedTo:null,delegatedTo:null,
+      snoozeUntil:'',reminder:'',myDay:false,isWorkTask:true,tags:['meeting'],scope:{personal:false,business:true},subtasks:[],linkedNoteIds:noteId!=null?[noteId]:[],
+      predecessorIds:[],comments:[],meetingId:m.id,createdBy:env.meName||'',createdAt:env.now,_act:a.i};
+    if(o.kind==='member'&&o.userId!=null){t.assignees=[Number(o.userId)];t.assigneeNames=[o.name];t.primaryAssigneeId=Number(o.userId);t.assignedTo=o.name;}
+    else if(o.kind==='outside'&&o.name){t.delegatedTo=o.name;}
+    out.tasks.push(t);
+  });
+  if(out.note)out.note.linkedTaskIds=out.tasks.map(function(t){return t.id;});
+  (picks.decisions||[]).forEach(function(i){var d=(r.decisions||[])[i];if(d&&d.text)out.decisions.push({i:i,title:String(d.text).slice(0,500),by:d.by||'',date:day});});
+  (picks.risks||[]).forEach(function(i){var k=(r.risks||[])[i];if(k&&k.text)out.risks.push({i:i,title:String(k.text).slice(0,500)});});
+  return out;
+}
+
+// ── loading ─────────────────────────────────────────────────────────────────
+function mtLoad(force){
+  if(MT.loading)return MT.loading;
+  if(MT.loaded&&!force)return Promise.resolve(MT.list);
+  MT.loading=_trpc('meetings.list',{}).then(function(r){
+    MT.list=(r&&Array.isArray(r.meetings))?r.meetings:[];MT.loaded=true;MT.err='';
+  }).catch(function(e){MT.err=String(e&&e.message||e);}).then(function(){MT.loading=null;_mtArm();if(_mtOnPage())mtRender();return MT.list;});
+  return MT.loading;
+}
+function _mtOnPage(){return typeof curScreen!=='undefined'&&curScreen==='meetings';}
+function _mtWorkingIds(){var ids=MT.list.filter(function(m){return MT_WORKING[m.status];}).map(function(m){return m.id;});return ids.slice(0,50);}
+function _mtArm(){
+  var need=_mtWorkingIds().length>0;
+  if(need&&!MT.timer)MT.timer=setInterval(_mtPoll,3000);
+  if(!need&&MT.timer){clearInterval(MT.timer);MT.timer=null;}
+}
+function _mtPoll(){
+  if(document.visibilityState!=='visible')return;
+  var ids=_mtWorkingIds();if(!ids.length){_mtArm();return;}
+  _trpc('meetings.status',{ids:ids}).then(function(r){
+    var changed=false;
+    ((r&&r.meetings)||[]).forEach(function(s){var m=MT.list.find(function(x){return x.id===s.id;});if(m&&m.status!==s.status)changed=true;});
+    if(!changed)return;
+    return mtLoad(true).then(function(){if(MT.open!=null)return _mtLoadDetail(MT.open);});
+  }).catch(function(){});
+}
+function _mtLoadDetail(id){
+  return _trpc('meetings.get',{id:id}).then(function(r){
+    if(MT.open!==id)return;
+    MT.detail=r||null;
+    if(r&&r.meeting){var i=MT.list.findIndex(function(x){return x.id===id;});if(i>=0)MT.list[i]=r.meeting;}
+    _mtArm();if(_mtOnPage())mtRender();
+  }).catch(function(e){if(MT.open===id){MT.detail={error:String(e&&e.message||e)};if(_mtOnPage())mtRender();}});
+}
+function _mtSpeech(){
+  return _trpc('meetings.speech',{}).then(function(r){MT.speech=r||null;return MT.speech;}).catch(function(){MT.speech=null;return null;});
+}
+
+// ── the page ────────────────────────────────────────────────────────────────
+function mtRender(){
+  var main=document.getElementById('meetings-main');if(!main)return;
+  _mtCss();
+  var keep=typeof _keepFocus==='function'?_keepFocus:function(fn){fn();};
+  keep(function(){main.innerHTML=MT.open!=null?_mtDetailHtml():_mtListHtml();});
+}
+function _mtListHtml(){
+  var q=MT.q.trim().toLowerCase();
+  var rows=MT.list.filter(function(m){return !q||(String(m.title||'')+' '+String(m.summary||'')+' '+(m.attendees||[]).join(' ')).toLowerCase().indexOf(q)>=0;});
+  var working=MT.list.filter(function(m){return MT_WORKING[m.status];}).length;
+  var sub=MT.list.length?MT.list.length+' meeting'+(MT.list.length===1?'':'s')+(working?' · '+working+' being worked on':''):'Turn a transcript or a recording into notes, tasks and a follow-up';
+  var head='<div class="ph-r" style="margin-bottom:6px;gap:8px;flex-wrap:wrap"><div><h1 style="font-size:22px;font-weight:700;display:inline-flex;align-items:center;gap:8px">'+_icon('users',22,'var(--page-accent)')+'Meetings</h1><div class="mt-sub">'+esc(sub)+'</div></div>'+
+    '<div class="mt-acts">'+(MT.list.length?'<input class="inp" type="search" data-mt="q" aria-label="Search meetings" placeholder="Search meetings" value="'+esc(MT.q)+'" style="height:32px;width:200px;font-size:12px">':'')+
+    '<button type="button" class="btn btn-p" style="height:32px;font-size:12px"'+_act('mtNew',[])+'>＋ Add a meeting</button></div></div>';
+  if(!MT.loaded&&!MT.err)return head+'<div class="mt-wait"><span class="lu-skel rows" role="status" aria-label="Loading"><i></i><i></i><i></i><i></i></span></div>';
+  if(!MT.list.length){
+    return head+'<div class="mt-card" style="margin-top:14px;text-align:center;padding:28px 18px">'+
+      '<div style="display:inline-flex;margin-bottom:8px">'+_icon('users',40,'var(--page-accent)')+'</div>'+
+      '<h3 style="font-size:16px;margin-bottom:6px">No meetings yet</h3>'+
+      '<p style="max-width:520px;margin:0 auto 14px;color:var(--t2)">Add a meeting after it ends: paste the transcript from Teams, Zoom or Meet, upload the transcript file, or upload a recording. LevelUp writes the summary, picks out who agreed to do what, and drafts the follow-up. You choose what to file.</p>'+
+      '<button type="button" class="btn btn-p" style="height:34px"'+_act('mtNew',[])+'>＋ Add a meeting</button>'+
+      (MT.err?'<p style="margin-top:14px;color:var(--t2);font-size:12px">Your meetings could not be loaded just now. <button type="button" class="btn btn-s" style="height:26px;font-size:11px"'+_act('mtReload',[])+'>Try again</button></p>':'')+'</div>';
+  }
+  var list=rows.map(function(m){
+    var meta=[_mtWhen(m.at),_mtLen(m.durationSec),_mtTypeLabel(m.sessionType)].filter(Boolean).join(' · ');
+    var pn=m.projectId!=null?_mtProjectName(m.projectId):'';
+    return '<div class="mt-row"'+_act('mtOpen',[m.id])+'><div class="g"><div class="t">'+esc(m.title||'Meeting')+'</div><div class="m">'+esc(meta)+(pn?' · '+esc(pn):'')+'</div>'+
+      (m.status==='failed'&&m.error?'<div class="p">'+esc(m.error)+'</div>':(m.summary?'<div class="p">'+esc(m.summary)+'</div>':''))+'</div>'+
+      '<div style="display:flex;gap:6px;align-items:center;flex:none">'+_mtStatusChip(m)+(m.applied&&m.applied.at?'<span class="mt-chip ok">Filed</span>':'')+'</div></div>';
+  }).join('');
+  return head+'<div class="mt-list">'+(list||'<div class="mt-card" style="text-align:center;color:var(--t2)">No meeting matches “'+esc(MT.q)+'”.</div>')+'</div>';
+}
+function mtReload(){MT.loaded=false;MT.err='';mtRender();mtLoad(true);}
+function mtOpen(id){MT.open=id;MT.detail=null;MT.tab='summary';MT.tq='';mtRender();_mtLoadDetail(id);}
+function mtBack(){MT.open=null;MT.detail=null;mtRender();mtLoad(true);}
+function mtTab(t){MT.tab=t;mtRender();}
+
+function _mtDetailHtml(){
+  var back='<button type="button" class="btn btn-s" style="height:28px;font-size:12px"'+_act('mtBack',[])+'>← All meetings</button>';
+  var d=MT.detail;
+  if(!d)return back+'<div class="mt-wait" style="margin-top:12px"><span class="lu-skel rows" role="status" aria-label="Loading"><i></i><i></i><i></i><i></i></span></div>';
+  if(d.error||!d.meeting)return back+'<div class="mt-warn" style="margin-top:12px">'+esc(d.error||'This meeting could not be opened.')+'</div>';
+  var m=d.meeting,r=d.result,busy=!!MT_WORKING[m.status];
+  var pn=m.projectId!=null?_mtProjectName(m.projectId):'';
+  var meta='<div class="mt-meta"><span>'+esc(_mtWhen(m.at))+'</span>'+(_mtLen(m.durationSec)?'<span>· '+esc(_mtLen(m.durationSec))+'</span>':'')+
+    '<span><label class="sr-only" for="mt-type" style="position:absolute;left:-9999px">Kind of meeting</label><select id="mt-type" class="inp" data-mt="type" style="height:28px;font-size:12px;width:auto;padding:0 26px 0 8px;line-height:26px"'+(busy?' disabled':'')+'>'+MT_TYPES.map(function(t){return '<option value="'+t[0]+'"'+(t[0]===m.sessionType?' selected':'')+'>'+esc(t[1])+'</option>';}).join('')+'</select></span>'+
+    (m.eventRef?'<span class="mt-chip">📅 '+esc(m.eventRef.title)+'</span>':'')+(pn?'<span class="mt-chip">📁 '+esc(pn)+'</span>':'')+_mtStatusChip(m)+'</div>';
+  var acts='<div class="mt-acts">'+
+    (r&&!busy?'<button type="button" class="btn btn-p" style="height:30px;font-size:12px"'+_act('mtApplyOpen',[])+'>File into LevelUp</button>':'')+
+    (!busy&&d.transcript&&d.transcript.length?'<button type="button" class="btn btn-s" style="height:30px;font-size:12px"'+_act('mtSpeakers',[])+'>Name the speakers</button><button type="button" class="btn btn-s" style="height:30px;font-size:12px"'+_act('mtRerun',[])+'>Read it again</button>':'')+
+    '<button type="button" class="btn btn-s" style="height:30px;font-size:12px"'+_act('mtDelete',[m.id])+'>Delete</button></div>';
+  var head=back+'<div class="mt-head"><h2>'+esc(m.title||'Meeting')+' <button type="button" class="btn btn-s" style="height:24px;font-size:11px;vertical-align:middle" aria-label="Rename this meeting"'+_act('mtRename',[])+'>Rename</button></h2>'+acts+'</div>'+meta;
+  if(m.status==='failed'){
+    return head+'<div class="mt-warn"><b>This meeting didn’t finish.</b><br>'+esc(m.error||'Something went wrong.')+'<div style="margin-top:10px"><button type="button" class="btn btn-p" style="height:30px;font-size:12px"'+_act('mtRerun',[])+'>Try again</button></div></div>'+(d.transcript&&d.transcript.length?_mtTranscriptHtml(d,m):'');
+  }
+  if(busy||!r){
+    var what=m.status==='transcribing'?'Turning the recording into text. A one-hour recording takes about a minute.':m.status==='analyzing'?'Reading the meeting and writing it up…':(m.source==='audio'?'Waiting for the recording to finish uploading…':'Waiting to start…');
+    return head+'<div class="mt-wait" role="status"><span class="mt-spin" aria-hidden="true"></span>'+esc(what)+'<div class="mt-sub" style="margin-top:6px">You can leave this page; it carries on.</div></div>';
+  }
+  var tabs=[['summary','Summary'],['actions','Action items'+(r.actions.length?' ('+r.actions.length+')':'')],['decisions','Decisions'+(r.decisions.length||r.risks.length?' ('+(r.decisions.length+r.risks.length)+')':'')],['transcript','Transcript'],['followup','Follow-up']];
+  var bar='<div class="mt-tabs" role="tablist">'+tabs.map(function(t){return '<button type="button" role="tab" class="mt-tab" aria-selected="'+(MT.tab===t[0])+'"'+_act('mtTab',[t[0]])+'>'+esc(t[1])+'</button>';}).join('')+'</div>';
+  var body='';
+  var ap=m.applied||{};
+  if(MT.tab==='summary'){
+    body='<div class="mt-card"><h3>Summary</h3><p class="mt-pre">'+esc(r.summary||'No summary was written.')+'</p></div>'+
+      (r.keyPoints.length?'<div class="mt-card"><h3>Key points</h3><ul>'+r.keyPoints.map(function(x){return '<li>'+esc(x)+'</li>';}).join('')+'</ul></div>':'')+
+      (r.questions.length?'<div class="mt-card"><h3>Open questions</h3><ul>'+r.questions.map(function(x){return '<li>'+esc(x)+'</li>';}).join('')+'</ul></div>':'')+
+      (r.minutes?'<div class="mt-card"><h3>Detailed notes</h3><div class="mt-md">'+renderMd(r.minutes)+'</div></div>':'')+
+      '<button type="button" class="btn btn-s" style="height:28px;font-size:12px"'+_act('mtCopy',['summary'])+'>Copy the notes</button>';
+  }else if(MT.tab==='actions'){
+    body='<div class="mt-card"><h3>Who agreed to do what</h3>'+(r.actions.length?r.actions.map(function(a,i){
+      var filed=(ap.actions||[]).indexOf(i)>=0;
+      return '<div class="mt-act"><div style="flex:1;min-width:0"><div style="font-size:13px;font-weight:600;overflow-wrap:anywhere">'+esc(a.title)+'</div><div class="w">'+esc([a.owner?_mtSpeaker(a.owner,m.speakers):'No owner named',a.due?'by '+a.due:'',a.notes||''].filter(Boolean).join(' · '))+'</div></div>'+(filed?'<span class="mt-chip ok">Filed as a task</span>':'')+'</div>';
+    }).join(''):'<p style="color:var(--t2)">Nobody agreed to do anything in this meeting.</p>')+'</div>'+
+      (r.actions.length?'<button type="button" class="btn btn-p" style="height:30px;font-size:12px"'+_act('mtApplyOpen',[])+'>Make tasks from these…</button>':'');
+  }else if(MT.tab==='decisions'){
+    body='<div class="mt-card"><h3>Decisions</h3>'+(r.decisions.length?'<ul>'+r.decisions.map(function(x){return '<li>'+esc(x.text)+(x.by?' <span style="color:var(--t2)">('+esc(x.by)+')</span>':'')+'</li>';}).join('')+'</ul>':'<p style="color:var(--t2)">No decisions were made.</p>')+'</div>'+
+      '<div class="mt-card"><h3>Risks and worries</h3>'+(r.risks.length?'<ul>'+r.risks.map(function(x){return '<li>'+esc(x.text)+'</li>';}).join('')+'</ul>':'<p style="color:var(--t2)">None were raised.</p>')+'</div>';
+  }else if(MT.tab==='transcript'){
+    body=_mtTranscriptHtml(d,m);
+  }else{
+    var f=r.followUp||{subject:'',body:''};
+    body=(f.subject||f.body)?'<div class="mt-card"><h3>'+esc(f.subject||'Follow-up')+'</h3><pre class="mt-pre">'+esc(f.body||'')+'</pre></div>'+
+      '<div class="mt-acts"><button type="button" class="btn btn-p" style="height:30px;font-size:12px"'+_act('mtDraft',[])+'>Save as a draft in Mail</button><button type="button" class="btn btn-s" style="height:30px;font-size:12px"'+_act('mtCopy',['followup'])+'>Copy</button></div>'+
+      '<p class="mt-sub" style="margin-top:8px">LevelUp never sends this. A draft waits in Mail → Drafts for you to address, check and send.</p>'
+      :'<div class="mt-card"><p style="color:var(--t2)">No follow-up email was written for this kind of meeting.</p></div>';
+  }
+  return head+bar+'<div role="tabpanel">'+body+'</div>';
+}
+function _mtTranscriptHtml(d,m){
+  var q=MT.tq.trim().toLowerCase();
+  var segs=(d.transcript||[]).filter(function(s){return !q||String(s.text||'').toLowerCase().indexOf(q)>=0||_mtSpeaker(s.speaker,m.speakers).toLowerCase().indexOf(q)>=0;});
+  var player=m.hasAudio?'<div class="mt-card"><h3>Recording</h3><audio controls preload="none" style="width:100%" src="/api/meetings/'+Number(m.id)+'/audio"></audio><div style="margin-top:8px"><button type="button" class="btn btn-s" style="height:26px;font-size:11px"'+_act('mtDropAudio',[])+'>Delete the recording</button> <span class="mt-sub">The transcript and notes stay.</span></div></div>':'';
+  return player+'<div class="mt-card"><div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:6px"><h3 style="margin:0;flex:1">Transcript</h3>'+
+    '<input class="inp" type="search" data-mt="tq" aria-label="Search the transcript" placeholder="Search the transcript" value="'+esc(MT.tq)+'" style="height:28px;width:200px;font-size:12px">'+
+    '<button type="button" class="btn btn-s" style="height:28px;font-size:12px"'+_act('mtCopy',['transcript'])+'>Copy</button></div>'+
+    (segs.length?segs.slice(0,1500).map(function(s){return '<div class="mt-turn"><div class="who">'+esc(_mtSpeaker(s.speaker,m.speakers)||'—')+((s.t||s.end)?'<small>'+_mtClock(s.t)+'</small>':'')+'</div><div class="said">'+esc(s.text)+'</div></div>';}).join('')+(segs.length>1500?'<p class="mt-sub">Showing the first 1,500 turns. Search to find a later one.</p>':'')
+      :'<p style="color:var(--t2)">'+(q?'Nothing in the transcript matches.':'There is no transcript.')+'</p>')+'</div>';
+}
+
+// ── dialogs ─────────────────────────────────────────────────────────────────
+function _mtModal(html,wide,label){
+  mtCloseModal();
+  var ov=document.createElement('div');ov.id='mt-modal';
+  ov.innerHTML='<div class="mt-dlg'+(wide?' wide':'')+'" role="dialog" aria-modal="true" aria-label="'+esc(label||'Meeting')+'">'+html+'</div>';
+  ov.addEventListener('mousedown',function(e){ov._down=e.target===ov;});
+  ov.addEventListener('mouseup',function(e){if(e.target===ov&&ov._down&&!ov._busy)mtCloseModal();ov._down=false;});
+  document.body.appendChild(ov);
+  var first=ov.querySelector('input:not([type=hidden]),textarea,select,button');if(first)try{first.focus();}catch(_){}
+  return ov;
+}
+function mtCloseModal(){var ov=document.getElementById('mt-modal');if(ov&&ov.parentNode)ov.parentNode.removeChild(ov);MT.form=null;}
+function _mtVal(id){var e=document.getElementById(id);return e?String(e.value||''):'';}
+
+function _mtDayEvents(day){
+  try{
+    if(typeof _calLocalEventsOn!=='function')return [];
+    return _calLocalEventsOn(_pd(day)).filter(function(e){return e&&e.title&&!e._ghost;}).slice(0,40);
+  }catch(_){return [];}
+}
+function _mtEventOptions(day,sel){
+  var evs=_mtDayEvents(day);
+  return '<option value="">Not linked to an event</option>'+evs.map(function(e){
+    var t=typeof e.hour==='number'?String(e.hour).padStart(2,'0')+':'+String(e.minute||0).padStart(2,'0')+' ':'';
+    return '<option value="'+esc(String(e.id))+'"'+(sel!=null&&String(sel)===String(e.id)?' selected':'')+'>'+esc(t+e.title)+'</option>';
+  }).join('');
+}
+/** Open the Add a meeting dialog. pre = {eventId, date, title, projectId, mode}. */
+function mtNew(pre){
+  pre=pre||{};
+  _mtCss();
+  var now=new Date();
+  var day=pre.date||_ymd(now);
+  var hm=String(now.getHours()).padStart(2,'0')+':'+String(Math.floor(now.getMinutes()/5)*5).padStart(2,'0');
+  if(pre.eventId!=null){var ev=_mtDayEvents(day).find(function(e){return String(e.id)===String(pre.eventId);});if(ev&&typeof ev.hour==='number')hm=String(ev.hour).padStart(2,'0')+':'+String(ev.minute||0).padStart(2,'0');}
+  var mode=pre.mode||'paste';
+  var html='<h2>Add a meeting <button type="button" class="btn btn-s" style="height:26px;font-size:11px"'+_act('mtCloseModal',[])+'>✕ Close</button></h2>'+
+    '<div class="modes" role="group" aria-label="How to add it">'+[['paste','Paste a transcript'],['file','Upload a transcript file'],['audio','Upload a recording']].map(function(x){return '<button type="button" class="btn btn-s" style="height:30px;font-size:12px" data-mode="'+x[0]+'" aria-pressed="'+(mode===x[0])+'"'+_act('mtNewMode',[x[0]])+'>'+x[1]+'</button>';}).join('')+'</div>'+
+    '<div id="mt-new-src"></div>'+
+    '<div class="f"><label for="mt-new-title">Name of the meeting</label><input id="mt-new-title" class="inp" maxlength="200" placeholder="Leave empty and LevelUp names it" value="'+esc(pre.title||'')+'"></div>'+
+    '<div class="f2"><div class="f"><label for="mt-new-date">Day</label><input id="mt-new-date" class="inp" type="date" data-mt="newdate" value="'+esc(day)+'"></div>'+
+    '<div class="f"><label for="mt-new-time">Time</label><input id="mt-new-time" class="inp" type="time" value="'+esc(hm)+'"></div></div>'+
+    '<div class="f2"><div class="f"><label for="mt-new-type">Kind of meeting</label><select id="mt-new-type" class="inp">'+MT_TYPES.map(function(t){return '<option value="'+t[0]+'">'+esc(t[1])+'</option>';}).join('')+'</select></div>'+
+    '<div class="f"><label for="mt-new-proj">Project</label><select id="mt-new-proj" class="inp"><option value="">No project</option>'+_mtProjects().map(function(p){return '<option value="'+esc(String(p.id))+'"'+(pre.projectId!=null&&String(pre.projectId)===String(p.id)?' selected':'')+'>'+esc(p.name||'(untitled project)')+'</option>';}).join('')+'</select></div></div>'+
+    '<div class="f"><label for="mt-new-ev">Calendar event</label><select id="mt-new-ev" class="inp" data-mt="newev">'+_mtEventOptions(day,pre.eventId)+'</select></div>'+
+    '<div id="mt-new-msg" class="hint" role="status"></div>'+
+    '<div class="acts"><button type="button" class="btn btn-s"'+_act('mtCloseModal',[])+'>Cancel</button><button type="button" class="btn btn-p" id="mt-new-go"'+_act('mtNewSave',[])+'>Add the meeting</button></div>';
+  _mtModal(html,false,'Add a meeting');
+  MT.form={mode:mode,file:null};   // after _mtModal: opening a dialog closes the one before it, and that clears the form
+  _mtNewSrc();
+  var first=document.getElementById(mode==='paste'?'mt-new-text':'mt-new-file');if(first)try{first.focus();}catch(_){}
+  if(mode==='audio'&&!MT.speech)_mtSpeech().then(function(){if(MT.form&&MT.form.mode==='audio')_mtNewSrc();});
+}
+function mtNewMode(mode){
+  if(!MT.form)return;
+  MT.form.mode=mode;MT.form.file=null;
+  Array.prototype.forEach.call(document.querySelectorAll('#mt-modal .modes .btn'),function(b){b.setAttribute('aria-pressed',String(b.getAttribute('data-mode')===mode));});
+  _mtNewSrc();
+  if(mode==='audio')_mtSpeech().then(function(){if(MT.form&&MT.form.mode==='audio')_mtNewSrc();});
+}
+function _mtNewSrc(){
+  var box=document.getElementById('mt-new-src');if(!box||!MT.form)return;
+  var mode=MT.form.mode,h='';
+  if(mode==='paste'){
+    h='<div class="f"><label for="mt-new-text">Transcript</label><textarea id="mt-new-text" class="inp" placeholder="Paste the whole transcript here. Lines like “Dana: we should ship on Friday” keep who said what."></textarea>'+
+      '<div class="hint">In Teams, Zoom and Meet, open the meeting’s transcript and copy it, or download it and use “Upload a transcript file”.</div></div>';
+  }else if(mode==='file'){
+    h='<div class="f"><label for="mt-new-file">Transcript file</label><input id="mt-new-file" class="inp" type="file" data-mt="newfile" accept=".vtt,.srt,.txt,.md,.docx,text/vtt,text/plain">'+
+      '<div class="hint">A .vtt, .srt, .txt or .docx file, as Teams, Zoom and Meet give you.</div></div>';
+  }else{
+    var s=MT.speech,ok=!!(s&&s.available),left=s&&s.minutes?s.minutes.left:null;
+    h='<div class="f"><label for="mt-new-file">Recording</label><input id="mt-new-file" class="inp" type="file" data-mt="newfile" accept="audio/*,video/*,.m4a,.mp3,.wav,.mp4,.mov,.webm,.ogg,.aac,.flac"'+(ok&&left!==0?'':' disabled')+'>'+
+      '<div class="hint">'+(!s?'Checking whether recordings can be turned into text…'
+        :!ok?'Recordings can’t be turned into text yet: no speech-to-text key is set up. An owner or admin can add one in Settings → AI Features. Meanwhile, paste or upload a transcript.'
+        :left===0?'This workspace has used its '+Number(s.minutes.cap).toLocaleString()+' meeting minutes for this month. Paste or upload a transcript instead.'
+        :'An audio or video file, up to '+Number(s.maxUploadMb||500)+' MB. An audio-only file uploads much faster than a video.'+(left!=null?' '+Number(left).toLocaleString()+' of '+Number(s.minutes.cap).toLocaleString()+' minutes left this month.':''))+'</div></div>'+
+      '<div class="f"><label class="mt-chk" for="mt-new-consent"><input id="mt-new-consent" type="checkbox"><span>Everyone in this recording agreed to be recorded. (In some places the law requires it.)</span></label></div>'+
+      '<div class="f"><label class="mt-chk" for="mt-new-keep"><input id="mt-new-keep" type="checkbox"><span>Keep the recording so I can listen again. Left unticked, it is deleted as soon as it has been turned into text.</span></label></div>'+
+      '<div id="mt-new-bar" class="bar" hidden><i></i></div>';
+  }
+  box.innerHTML=h;
+}
+function _mtMsg(t){var e=document.getElementById('mt-new-msg');if(e)e.textContent=t||'';}
+function _mtReadText(file){return new Promise(function(res,rej){var r=new FileReader();r.onload=function(){res(String(r.result||''));};r.onerror=function(){rej(new Error('That file could not be read.'));};r.readAsText(file);});}
+function _mtReadB64(file){return new Promise(function(res,rej){var r=new FileReader();r.onload=function(){var s=String(r.result||'');res(s.slice(s.indexOf(',')+1));};r.onerror=function(){rej(new Error('That file could not be read.'));};r.readAsDataURL(file);});}
+function _mtFileType(file){var t=String(file.type||'').toLowerCase();if(/^(audio|video)\//.test(t))return t;var ext=String(file.name||'').toLowerCase().split('.').pop();return MT_EXT_TYPE[ext]||'application/octet-stream';}
+function _mtUpload(id,file,onProgress){
+  return new Promise(function(res,rej){
+    var x=new XMLHttpRequest();
+    x.open('PUT','/api/meetings/'+Number(id)+'/audio?name='+encodeURIComponent(String(file.name||'recording').slice(0,180)));
+    x.withCredentials=true;
+    x.setRequestHeader('Content-Type',_mtFileType(file));
+    x.upload.onprogress=function(e){if(e.lengthComputable&&onProgress)onProgress(e.loaded/e.total);};
+    x.onload=function(){var j=null;try{j=JSON.parse(x.responseText);}catch(_){j=null;}
+      if(x.status>=200&&x.status<300&&j&&j.ok)res();else rej(new Error((j&&j.error)||'The upload did not work ('+x.status+'). Try again.'));};
+    x.onerror=function(){rej(new Error('The upload was interrupted. Check your connection and try again.'));};
+    x.send(file);
+  });
+}
+async function mtNewSave(){
+  var f=MT.form;if(!f)return;
+  var go=document.getElementById('mt-new-go'),ov=document.getElementById('mt-modal');
+  var day=_mtVal('mt-new-date')||_ymd(),hm=_mtVal('mt-new-time')||'09:00';
+  var at=_pd(day);at.setHours(Number(hm.split(':')[0])||0,Number(hm.split(':')[1])||0,0,0);
+  var evId=_mtVal('mt-new-ev'),ev=evId?_mtDayEvents(day).find(function(e){return String(e.id)===evId;}):null;
+  var proj=_mtVal('mt-new-proj');
+  var input={title:_mtVal('mt-new-title').trim(),at:at.getTime(),sessionType:_mtVal('mt-new-type')||'general',source:f.mode,
+    eventRef:ev?{id:String(ev.id),title:String(ev.title||'').slice(0,300),date:day}:null,
+    projectId:proj===''?null:(isFinite(Number(proj))&&String(Number(proj))===proj?Number(proj):proj),
+    attendees:ev&&Array.isArray(ev.attendees)?ev.attendees.map(function(a){return String(a).slice(0,120);}).slice(0,40):[]};
+  if(!input.title&&ev)input.title=String(ev.title||'').slice(0,200);
+  try{
+    if(f.mode==='paste'){
+      input.text=_mtVal('mt-new-text');
+      if(input.text.trim().length<40){_mtMsg('Paste the transcript first (a few lines at least).');return;}
+    }else if(f.mode==='file'){
+      if(!f.file){_mtMsg('Choose the transcript file first.');return;}
+      if(f.file.size>25*1024*1024){_mtMsg('That file is too big for a transcript. If it is a recording, use “Upload a recording”.');return;}
+      input.fileName=String(f.file.name||'').slice(0,200);
+      if(/\.docx$/i.test(f.file.name||''))input.docxBase64=await _mtReadB64(f.file);else input.text=await _mtReadText(f.file);
+    }else{
+      if(!f.file){_mtMsg('Choose the recording first.');return;}
+      var max=((MT.speech&&MT.speech.maxUploadMb)||500)*1048576;
+      if(f.file.size>max){_mtMsg('That recording is too big (the most is '+Math.round(max/1048576)+' MB). An audio-only file is much smaller than a video.');return;}
+      var c=document.getElementById('mt-new-consent');
+      if(!c||!c.checked){_mtMsg('Tick the box to confirm that everyone in the recording agreed to be recorded.');return;}
+      input.consent=true;input.keepAudio=!!(document.getElementById('mt-new-keep')||{}).checked;input.fileName=String(f.file.name||'').slice(0,200);
+    }
+    if(go)go.disabled=true;if(ov)ov._busy=true;
+    _mtMsg(f.mode==='audio'?'Starting the upload…':'Adding…');
+    var r=await _trpc('meetings.create',input,'mutation');
+    if(f.mode==='audio'&&r&&r.id){
+      var bar=document.getElementById('mt-new-bar');if(bar)bar.hidden=false;
+      try{
+        await _mtUpload(r.id,f.file,function(p){var i=bar&&bar.querySelector('i');if(i)i.style.width=Math.round(p*100)+'%';_mtMsg('Uploading… '+Math.round(p*100)+'%. Keep this window open.');});
+      }catch(e){
+        // nothing arrived: don't leave an empty meeting behind
+        try{await _trpc('meetings.remove',{id:r.id},'mutation');await _trpc('meetings.purge',{id:r.id},'mutation');}catch(_){}
+        throw e;
+      }
+    }
+    mtCloseModal();
+    if(typeof curScreen!=='undefined'&&curScreen!=='meetings'&&typeof nav==='function')nav('meetings');
+    await mtLoad(true);
+    if(r&&r.id)mtOpen(r.id);
+  }catch(e){
+    _mtMsg(String(e&&e.message||e));
+    if(go)go.disabled=false;if(ov)ov._busy=false;
+  }
+}
+
+function mtRename(){
+  var m=MT.detail&&MT.detail.meeting;if(!m)return;
+  _mtModal('<h2>Rename this meeting</h2><div class="f"><label for="mt-rn">Name</label><input id="mt-rn" class="inp" maxlength="200" value="'+esc(m.title||'')+'"></div><div class="acts"><button type="button" class="btn btn-s"'+_act('mtCloseModal',[])+'>Cancel</button><button type="button" class="btn btn-p"'+_act('mtRenameSave',[])+'>Save</button></div>',false,'Rename this meeting');
+}
+function mtRenameSave(){
+  var m=MT.detail&&MT.detail.meeting;if(!m)return;
+  var title=_mtVal('mt-rn').trim();if(!title)return;
+  mtCloseModal();
+  _trpc('meetings.update',{id:m.id,title:title},'mutation').then(function(r){if(r&&r.meeting&&MT.detail){MT.detail.meeting=r.meeting;var i=MT.list.findIndex(function(x){return x.id===m.id;});if(i>=0)MT.list[i]=r.meeting;}mtRender();}).catch(function(e){_mtToast('Not renamed',String(e&&e.message||e),'error');});
+}
+function _mtSetType(type){
+  var m=MT.detail&&MT.detail.meeting;if(!m||m.sessionType===type)return;
+  _trpc('meetings.update',{id:m.id,sessionType:type},'mutation').then(function(r){
+    if(r&&r.meeting&&MT.detail)MT.detail.meeting=r.meeting;
+    if(typeof toast==='function')toast({type:'info',title:'Kind of meeting changed',msg:'Read it again to write it up as a '+_mtTypeLabel(type).toLowerCase()+'.',duration:8000,actions:[{label:'Read it again',primary:true,onClick:function(){mtRerun();}}]});
+    mtRender();
+  }).catch(function(e){_mtToast('Not changed',String(e&&e.message||e),'error');});
+}
+function mtRerun(){
+  var m=MT.detail&&MT.detail.meeting;if(!m)return;
+  _trpc('meetings.rerun',{id:m.id},'mutation').then(function(){return mtLoad(true);}).then(function(){return _mtLoadDetail(m.id);}).catch(function(e){_mtToast('Could not start',String(e&&e.message||e),'error');});
+}
+function mtDelete(id){
+  var m=MT.list.find(function(x){return x.id===id;});
+  _trpc('meetings.remove',{id:id},'mutation').then(function(){
+    MT.open=null;MT.detail=null;
+    return mtLoad(true);
+  }).then(function(){
+    if(typeof toast==='function')toast({type:'info',title:'Meeting deleted',msg:(m&&m.title?'“'+String(m.title).slice(0,60)+'” ':'')+'It stays in the trash for 30 days.',duration:8000,actions:[{label:'Undo',primary:true,onClick:function(){_trpc('meetings.restore',{id:id},'mutation').then(function(){return mtLoad(true);}).catch(function(){});}}]});
+  }).catch(function(e){_mtToast('Not deleted',String(e&&e.message||e),'error');});
+}
+function mtDropAudio(){
+  var m=MT.detail&&MT.detail.meeting;if(!m)return;
+  _trpc('meetings.dropAudio',{id:m.id},'mutation').then(function(){_mtToast('Recording deleted','The transcript and notes are still here.');return _mtLoadDetail(m.id);}).catch(function(e){_mtToast('Not deleted',String(e&&e.message||e),'error');});
+}
+function mtSpeakers(){
+  var d=MT.detail;if(!d||!d.meeting)return;
+  var names=[];(d.transcript||[]).forEach(function(s){if(s.speaker&&names.indexOf(s.speaker)<0)names.push(s.speaker);});
+  if(!names.length){_mtToast('No speakers to name','This transcript doesn’t say who was speaking.');return;}
+  var map=d.meeting.speakers||{};
+  var html='<h2>Name the speakers</h2><p class="hint" style="margin:0 0 10px">Give each voice its real name. A teammate’s name, spelled as on their account, lets tasks go to them. LevelUp then reads the meeting again with the names.</p>'+
+    names.slice(0,30).map(function(n,i){
+      var sample=((d.transcript||[]).find(function(s){return s.speaker===n;})||{}).text||'';
+      return '<div class="f"><label for="mt-sp-'+i+'">'+esc(n)+' <span style="font-weight:400">— “'+esc(String(sample).slice(0,70))+'…”</span></label><input id="mt-sp-'+i+'" class="inp" maxlength="80" data-sp="'+esc(n)+'" list="mt-sp-names" value="'+esc(map[n]||'')+'" placeholder="'+esc(n)+'"></div>';
+    }).join('')+
+    '<datalist id="mt-sp-names">'+_mtMembers().map(function(x){return '<option value="'+esc(x.name)+'">';}).join('')+'</datalist>'+
+    '<div class="acts"><button type="button" class="btn btn-s"'+_act('mtCloseModal',[])+'>Cancel</button><button type="button" class="btn btn-p"'+_act('mtSpeakersSave',[])+'>Save and read again</button></div>';
+  _mtModal(html,false,'Name the speakers');
+}
+function mtSpeakersSave(){
+  var m=MT.detail&&MT.detail.meeting;if(!m)return;
+  var map={};
+  Array.prototype.forEach.call(document.querySelectorAll('#mt-modal input[data-sp]'),function(i){var v=String(i.value||'').trim();if(v)map[i.getAttribute('data-sp')]=v.slice(0,80);});
+  mtCloseModal();
+  _trpc('meetings.update',{id:m.id,speakers:map},'mutation').then(function(){return _trpc('meetings.rerun',{id:m.id},'mutation');}).then(function(){return mtLoad(true);}).then(function(){return _mtLoadDetail(m.id);}).catch(function(e){_mtToast('Not saved',String(e&&e.message||e),'error');});
+}
+function mtCopy(what){
+  var d=MT.detail;if(!d||!d.meeting)return;
+  var m=d.meeting,r=d.result||{},text='';
+  if(what==='summary')text='# '+(m.title||'Meeting')+'\n\n'+_mtNoteMd(m,r);
+  else if(what==='followup')text=(r.followUp&&r.followUp.subject?'Subject: '+r.followUp.subject+'\n\n':'')+((r.followUp&&r.followUp.body)||'');
+  else text=(d.transcript||[]).map(function(s){var w=_mtSpeaker(s.speaker,m.speakers);return (w?w+': ':'')+s.text;}).join('\n');
+  var done=function(){_mtToast('Copied');};
+  try{if(navigator.clipboard&&navigator.clipboard.writeText){navigator.clipboard.writeText(text).then(done,function(){_mtToast('Not copied','Your browser would not allow it.','error');});return;}}catch(_){}
+  var ta=document.createElement('textarea');ta.value=text;ta.style.position='fixed';ta.style.left='-9999px';document.body.appendChild(ta);ta.select();
+  try{document.execCommand('copy');done();}catch(_){_mtToast('Not copied','Your browser would not allow it.','error');}
+  document.body.removeChild(ta);
+}
+async function mtDraft(){
+  var d=MT.detail;if(!d||!d.meeting||!d.result)return;
+  var f=d.result.followUp||{};
+  try{
+    var ov=await _trpc('mail.overview',{});
+    var senders=(ov&&ov.senders)||[];
+    if(!senders.length){_mtToast('No account to write from','Connect a mail account in Settings → Accounts, or use Copy.');return;}
+    var html=esc(String(f.body||'')).replace(/\r?\n/g,'<br>');
+    var tz='UTC';try{tz=Intl.DateTimeFormat().resolvedOptions().timeZone||'UTC';}catch(_){}
+    var r=await _trpc('mail.draftSave',{acct:senders[0].acct,to:'',cc:'',bcc:'',subject:String(f.subject||d.meeting.title||'Follow-up').slice(0,300),html:html,tz:tz},'mutation');
+    if(r&&r.id)await _trpc('meetings.setApplied',{id:d.meeting.id,draftId:Number(r.id)},'mutation').catch(function(){});
+    if(typeof toast==='function')toast({type:'success',title:'Draft saved in Mail',msg:'Open Mail → Drafts to address it, check it and send.',duration:8000,actions:[{label:'Open Mail',primary:true,onClick:function(){if(typeof nav==='function')nav('mail');}}]});
+  }catch(e){_mtToast('Draft not saved',String(e&&e.message||e),'error');}
+}
+
+// ── File into LevelUp ───────────────────────────────────────────────────────
+function mtApplyOpen(){
+  var d=MT.detail;if(!d||!d.meeting||!d.result)return;
+  var m=d.meeting,r=d.result,ap=m.applied||{};
+  var members=_mtMembers(),me=_mtMeName();
+  var haveNote=ap.noteId!=null&&(D.notes||[]).some(function(n){return String(n.id)===String(ap.noteId);});
+  var pmOk=typeof pmNew==='function'&&typeof pmPut==='function';
+  var ownerSel=function(i,a){
+    var o=_mtOwnerMatch(_mtSpeaker(a.owner,m.speakers),members,me);
+    var opts='<option value="none"'+(o.kind==='none'?' selected':'')+'>Nobody yet</option><option value="me"'+(o.kind==='me'?' selected':'')+'>Me</option>'+
+      members.filter(function(x){return String(x.name).trim().toLowerCase()!==String(me).trim().toLowerCase();}).map(function(x){return '<option value="u:'+Number(x.userId)+'"'+(o.kind==='member'&&Number(o.userId)===Number(x.userId)?' selected':'')+'>'+esc(x.name)+'</option>';}).join('')+
+      (o.kind==='outside'?'<option value="x:'+esc(o.name)+'" selected>'+esc(o.name)+' (not in LevelUp)</option>':'');
+    return '<select class="inp o" id="mt-ap-o-'+i+'" aria-label="Who does it" style="height:30px;font-size:12px">'+opts+'</select>';
+  };
+  var acts=r.actions.map(function(a,i){
+    if((ap.actions||[]).indexOf(i)>=0)return '';
+    return '<div class="ap-row"><input type="checkbox" class="mt-ap-a" data-i="'+i+'" id="mt-ap-a-'+i+'" checked aria-label="Make this a task"><input class="inp" id="mt-ap-t-'+i+'" aria-label="Task" maxlength="300" style="height:30px;font-size:12px" value="'+esc(a.title)+'">'+ownerSel(i,a)+
+      '<input class="inp d" id="mt-ap-d-'+i+'" type="date" aria-label="Due" style="height:30px;font-size:12px" value="'+esc(a.due||'')+'"></div>';
+  }).join('');
+  var newDec=r.decisions.map(function(_,i){return i;}).filter(function(i){return (ap.decisions||[]).indexOf(i)<0;});
+  var newRisk=r.risks.map(function(_,i){return i;}).filter(function(i){return (ap.risks||[]).indexOf(i)<0;});
+  var html='<h2>File into LevelUp <button type="button" class="btn btn-s" style="height:26px;font-size:11px"'+_act('mtCloseModal',[])+'>✕ Close</button></h2>'+
+    '<p class="hint" style="margin:0 0 10px">Choose what to keep. Nothing is made until you press the button, and what you already filed is not offered again.</p>'+
+    '<div class="f"><label for="mt-ap-proj">Project</label><select id="mt-ap-proj" class="inp"><option value="">No project</option>'+_mtProjects().map(function(p){return '<option value="'+esc(String(p.id))+'"'+(m.projectId!=null&&String(m.projectId)===String(p.id)?' selected':'')+'>'+esc(p.name||'(untitled project)')+'</option>';}).join('')+'</select></div>'+
+    '<label class="mt-chk" for="mt-ap-note"><input type="checkbox" id="mt-ap-note"'+(haveNote?' disabled':' checked')+'><span>'+(haveNote?'A meeting note was already made.':'A meeting note with the summary, decisions and detailed notes'+(m.eventRef?', linked to the calendar event':''))+'</span></label>'+
+    (acts?'<div class="ap-sec">Tasks</div>'+acts+'<p class="hint">A teammate chosen here gets the task in their own LevelUp. Someone not in LevelUp is noted on the task as the person you are waiting on.</p>':'')+
+    (newDec.length?'<label class="mt-chk" for="mt-ap-dec" style="margin-top:12px"><input type="checkbox" id="mt-ap-dec"'+(pmOk?' checked':' disabled')+'><span>'+newDec.length+' decision'+(newDec.length===1?'':'s')+' into the project’s decision log (needs a project)</span></label>':'')+
+    (newRisk.length?'<label class="mt-chk" for="mt-ap-risk" style="margin-top:8px"><input type="checkbox" id="mt-ap-risk"'+(pmOk?' checked':' disabled')+'><span>'+newRisk.length+' risk'+(newRisk.length===1?'':'s')+' into the project’s risk log (needs a project)</span></label>':'')+
+    '<div id="mt-ap-msg" class="hint" role="status"></div>'+
+    '<div class="acts"><button type="button" class="btn btn-s"'+_act('mtCloseModal',[])+'>Cancel</button><button type="button" class="btn btn-p" id="mt-ap-go"'+_act('mtApplyRun',[])+'>File these</button></div>';
+  _mtModal(html,true,'File into LevelUp');
+}
+async function mtApplyRun(){
+  var d=MT.detail;if(!d||!d.meeting||!d.result)return;
+  var m=d.meeting,r=d.result,ap=m.applied||{};
+  var say=function(t){var e=document.getElementById('mt-ap-msg');if(e)e.textContent=t||'';};
+  var projVal=_mtVal('mt-ap-proj');
+  var proj=projVal===''?null:_mtProjects().find(function(p){return String(p.id)===projVal;})||null;
+  var members=_mtMembers();
+  var noteBox=document.getElementById('mt-ap-note');
+  var picks={note:!!(noteBox&&noteBox.checked&&!noteBox.disabled),actions:[],decisions:[],risks:[],projectId:proj?proj.id:null,projectName:proj?(proj.name||''):'',existingNoteId:ap.noteId!=null?ap.noteId:null};
+  Array.prototype.forEach.call(document.querySelectorAll('#mt-modal .mt-ap-a:checked'),function(c){
+    var i=Number(c.getAttribute('data-i'));var ov=_mtVal('mt-ap-o-'+i),owner={kind:'none'};
+    if(ov==='me')owner={kind:'me'};
+    else if(ov.indexOf('u:')===0){var mem=members.find(function(x){return String(x.userId)===ov.slice(2);});if(mem)owner={kind:'member',userId:Number(mem.userId),name:mem.name};}
+    else if(ov.indexOf('x:')===0)owner={kind:'outside',name:ov.slice(2)};
+    picks.actions.push({i:i,title:_mtVal('mt-ap-t-'+i),due:_mtVal('mt-ap-d-'+i),owner:owner});
+  });
+  var decBox=document.getElementById('mt-ap-dec'),riskBox=document.getElementById('mt-ap-risk');
+  var wantDec=!!(decBox&&decBox.checked&&!decBox.disabled),wantRisk=!!(riskBox&&riskBox.checked&&!riskBox.disabled);
+  if((wantDec||wantRisk)&&!proj){say('Choose a project for the decisions and risks, or untick them.');return;}
+  if(wantDec)picks.decisions=r.decisions.map(function(_,i){return i;}).filter(function(i){return (ap.decisions||[]).indexOf(i)<0;});
+  if(wantRisk)picks.risks=r.risks.map(function(_,i){return i;}).filter(function(i){return (ap.risks||[]).indexOf(i)<0;});
+  if(!picks.note&&!picks.actions.length&&!picks.decisions.length&&!picks.risks.length){say('Nothing is ticked.');return;}
+  var go=document.getElementById('mt-ap-go');if(go)go.disabled=true;
+  try{
+    if(!Array.isArray(D.notes))D.notes=[];if(!Array.isArray(D.tasks))D.tasks=[];
+    var folder=null;try{folder=(typeof _noteFolders==='function'?_noteFolders():[]).find(function(f){return /meeting/i.test(f.name||'');})||null;}catch(_){folder=null;}
+    var built=_mtBuildApply(m,r,picks,{now:new Date().toISOString(),meName:_mtMeName(),noteId:nextId(D.notes),firstTaskId:nextId(D.tasks),folderId:folder?folder.id:null});
+    if(built.note){
+      var md=built.note._md;delete built.note._md;
+      D.notes.push(built.note);
+      if(typeof _noteSetMd==='function')_noteSetMd(built.note,md);else built.note.body=md;
+    }
+    built.tasks.forEach(function(t){delete t._act;D.tasks.push(t);});
+    if(built.tasks.length&&picks.existingNoteId!=null&&!built.note){
+      var old=D.notes.find(function(n){return String(n.id)===String(picks.existingNoteId);});
+      if(old){old.linkedTaskIds=(old.linkedTaskIds||[]).concat(built.tasks.map(function(t){return t.id;}));}
+    }
+    if(built.note||(built.tasks.length&&picks.existingNoteId!=null))save('notes');
+    if(built.tasks.length)save('tasks');
+    var pmIds=[];
+    if((built.decisions.length||built.risks.length)&&proj&&typeof pmNew==='function'){
+      if(typeof pmLoad==='function')await pmLoad();
+      var key='p:'+proj.id,from='From the meeting: '+(m.title||'Meeting');
+      for(var i=0;i<built.decisions.length;i++){var x=built.decisions[i];var rec=await pmPut(pmNew('decision',key,{title:x.title,status:'approved',data:{decidedBy:x.by||'',date:x.date,rationale:from}}));if(rec&&rec.id)pmIds.push(String(rec.id));}
+      for(var j=0;j<built.risks.length;j++){var k=built.risks[j];var rr=await pmPut(pmNew('risk',key,{title:k.title,status:'open',data:{category:'',probability:3,impact:3,owner:'',response:'',mitigation:'',trend:'',source:from}}));if(rr&&rr.id)pmIds.push(String(rr.id));}
+    }
+    var res=await _trpc('meetings.setApplied',{id:m.id,noteId:built.note?built.note.id:undefined,taskIds:built.tasks.map(function(t){return t.id;}),pmIds:pmIds,
+      actions:picks.actions.map(function(a){return a.i;}),decisions:built.decisions.map(function(x){return x.i;}),risks:built.risks.map(function(x){return x.i;})},'mutation').catch(function(){return null;});
+    if(res&&res.applied){m.applied=res.applied;var li=MT.list.find(function(x){return x.id===m.id;});if(li)li.applied=res.applied;}
+    mtCloseModal();
+    var parts=[];if(built.note)parts.push('a note');if(built.tasks.length)parts.push(built.tasks.length+' task'+(built.tasks.length===1?'':'s'));if(built.decisions.length)parts.push(built.decisions.length+' decision'+(built.decisions.length===1?'':'s'));if(built.risks.length)parts.push(built.risks.length+' risk'+(built.risks.length===1?'':'s'));
+    var noteId=built.note?built.note.id:null;
+    if(typeof toast==='function')toast({type:'success',title:'Filed into LevelUp',msg:parts.join(', ')+'.',duration:8000,actions:noteId!=null?[{label:'Open the note',primary:true,onClick:function(){if(typeof nav==='function')nav('notes');setTimeout(function(){if(typeof showNoteInEditor==='function')showNoteInEditor(noteId);},200);}}]:[]});
+    mtRender();
+  }catch(e){
+    say('Something was not filed: '+String(e&&e.message||e));
+    if(go)go.disabled=false;
+  }
+}
+/** From a calendar event's window: add this meeting's transcript or recording. */
+function mtNewFromEvent(evId,day){
+  if(typeof closeModal==='function')closeModal();
+  var title='';
+  try{var hit=typeof _findCalEventById==='function'?_findCalEventById(evId):null;if(hit&&hit.ev)title=String(hit.ev.title||'');}catch(_){}
+  mtNew({eventId:evId,date:day||_ymd(),title:title});
+}
+
+// ── Settings → AI Features: the speech-to-text key ──────────────────────────
+// Settings (app-part2.js renderSettingsHTML) leaves an empty, hidden
+// #mt-speech-card; this file fills it whenever Settings is drawn (an observer
+// on #settings-main, set up in the wiring below). The key itself never comes
+// back from the server: only whether one is saved, and a masked hint.
+var MT_KEY={cfg:null,at:0,loading:false};
+function _mtSpeechMount(){
+  var e=document.getElementById('mt-speech-card');
+  if(!e||e.getAttribute('data-on'))return;
+  e.setAttribute('data-on','1');e.hidden=false;e.innerHTML=_mtSpeechCardInner();
+  _mtSpeechCfgLoad(false);
+}
+function _mtSpeechCardInner(){
+  var c=MT_KEY.cfg;
+  var h='<h4 style="font-size:12px;font-weight:600;margin-bottom:6px">🎙 Meeting transcription (Deepgram)</h4>'+
+    '<div style="font-size:11px;color:var(--t2);margin-bottom:8px;line-height:1.5">Turns a meeting recording into text on the Meetings page. Pasting or uploading a transcript needs no key.</div>';
+  if(!c)return h+'<span class="lu-skel one" role="status" aria-label="Loading"><i></i></span>';
+  var st=c.configured?'<span style="color:var(--ok)">✓ This workspace’s own key'+(c.hint?' · <code style="font-size:11px">'+esc(c.hint)+'</code>':'')+' — recordings are not limited</span>'
+    :c.shared?'<span style="color:var(--ok)">✓ Ready — on LevelUp’s shared key'+(c.minutes?': '+Number(c.minutes.left).toLocaleString()+' of '+Number(c.minutes.cap).toLocaleString()+' minutes left this month':'')+'</span>'
+    :'<span style="color:var(--warn)">⚠ Not set up: recordings can’t be turned into text yet</span>';
+  h+='<div style="font-size:11px;margin-bottom:8px">'+st+'</div>';
+  if(c.canEdit){
+    h+='<div style="display:flex;gap:6px;flex-wrap:wrap"><label for="mt-speech-key" style="position:absolute;left:-9999px">Deepgram key</label>'+
+      '<input id="mt-speech-key" class="inp" type="password" autocomplete="off" spellcheck="false" maxlength="512" placeholder="'+(c.configured?'Paste a new key to replace '+esc(c.hint||'the saved key'):'Deepgram API key')+'" style="flex:1;min-width:140px;font-size:11px">'+
+      '<button type="button" class="btn btn-p" style="height:30px;font-size:11px"'+_act('mtSpeechSave',[false])+'>'+(c.configured?'Replace':'Save')+'</button>'+
+      (c.configured?'<button type="button" class="btn btn-s" style="height:30px;font-size:11px"'+_act('mtSpeechSave',[true])+'>Clear</button>':'')+
+      (c.available?'<button type="button" class="btn btn-s" style="height:30px;font-size:11px"'+_act('mtSpeechTest',[])+'>⚡ Test</button>':'')+'</div>'+
+      '<div style="font-size:11px;color:var(--t2);margin-top:4px">Get a key at console.deepgram.com. It is checked with Deepgram before it is saved.</div>';
+  }else if(c.available){
+    h+='<button type="button" class="btn btn-s" style="height:30px;font-size:11px"'+_act('mtSpeechTest',[])+'>⚡ Test</button>';
+  }
+  return h+'<div id="mt-speech-msg" role="status" style="font-size:11px;margin-top:4px;color:var(--t2)"></div>';
+}
+function _mtSpeechPaint(msg){
+  var e=document.getElementById('mt-speech-card');if(e)e.innerHTML=_mtSpeechCardInner();
+  var m=document.getElementById('mt-speech-msg');if(m&&msg)m.textContent=msg;
+}
+function _mtSpeechCfgLoad(force,msg){
+  if(MT_KEY.loading)return;
+  if(MT_KEY.cfg&&!force&&Date.now()-MT_KEY.at<60000)return;
+  MT_KEY.loading=true;
+  _trpc('aiSettings.speechGet',{}).then(function(r){MT_KEY.cfg=r||null;MT_KEY.at=Date.now();}).catch(function(){}).then(function(){MT_KEY.loading=false;_mtSpeechPaint(msg);});
+}
+function mtSpeechSave(clear){
+  var key=clear?'':_mtVal('mt-speech-key').trim();
+  var m=document.getElementById('mt-speech-msg');
+  if(!clear&&!key){if(m)m.textContent='Paste the key first.';return;}
+  if(m)m.textContent=clear?'Removing…':'Checking with Deepgram…';
+  _trpc('aiSettings.speechSet',{key:key},'mutation').then(function(r){
+    MT.speech=null;
+    _mtSpeechCfgLoad(true,clear?'Removed.':(r&&r.checked?'Saved — Deepgram accepted the key.':'Saved. Deepgram could not be reached to check it.'));
+  }).catch(function(e){var x=document.getElementById('mt-speech-msg');if(x)x.textContent=String(e&&e.message||e);});
+}
+function mtSpeechTest(){
+  var m=document.getElementById('mt-speech-msg');if(m)m.textContent='Asking Deepgram…';
+  _trpc('aiSettings.speechTest',{},'mutation').then(function(r){var x=document.getElementById('mt-speech-msg');if(x)x.textContent='✓ Deepgram accepted the key'+(r&&r.source==='platform'?' (LevelUp’s shared key).':'.');})
+    .catch(function(e){var x=document.getElementById('mt-speech-msg');if(x)x.textContent=String(e&&e.message||e);});
+}
+
+// ── wiring ──────────────────────────────────────────────────────────────────
+(function(){
+  _mtCss();
+  try{SM.meetings='s-meetings';}catch(_){}
+  try{if(typeof PAGE_ACCENT_DEFAULTS==='object')PAGE_ACCENT_DEFAULTS.meetings='#0ea5e9';}catch(_){}
+  if(!document.getElementById('s-meetings')){
+    var div=document.createElement('div');div.className='scr';div.id='s-meetings';
+    div.innerHTML='<div class="bg"><nav class="sb" data-sb></nav><main class="mn" id="meetings-main"></main></div>';
+    var near=document.getElementById('s-mail');
+    if(near&&near.parentNode)near.parentNode.insertBefore(div,near.nextSibling);else (document.querySelector('.app')||document.body).appendChild(div);
+  }
+  try{
+    var tpl=document.getElementById('sb-tpl');
+    if(tpl&&tpl.content&&!tpl.content.querySelector('.si[data-n="meetings"]')){
+      var after=tpl.content.querySelector('.si[data-n="mail"]');
+      var row='<div class="si" data-n="meetings" title="Meetings: a transcript or a recording becomes notes, tasks and a follow-up"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 2a3 3 0 0 0-3 3v6a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3z"/><path d="M19 10v1a7 7 0 0 1-14 0v-1"/><path d="M12 18v4"/><path d="M8 22h8"/></svg><span class="l">Meetings</span></div>';
+      if(after)after.insertAdjacentHTML('afterend',row);
+    }
+  }catch(_){}
+  try{if(typeof LU_PAGES!=='undefined'&&Array.isArray(LU_PAGES)&&!LU_PAGES.some(function(p){return p.id==='meetings';})){var i=LU_PAGES.findIndex(function(p){return p.id==='mail';});LU_PAGES.splice(i>=0?i+1:LU_PAGES.length,0,{id:'meetings',label:'Meetings',group:'comms',nav:true,core:false,rail:false});}}catch(_){}
+  // Wherever Mail is offered by a detail level or a role preset, Meetings is too.
+  try{[typeof LU_LEVELS!=='undefined'?LU_LEVELS:[],typeof LU_PRESETS!=='undefined'?LU_PRESETS:[]].forEach(function(list){(Array.isArray(list)?list:[]).forEach(function(x){if(x&&Array.isArray(x.pages)&&x.pages.indexOf('mail')>=0&&x.pages.indexOf('meetings')<0)x.pages.push('meetings');});});}catch(_){}
+  if(typeof renderScreen==='function'){
+    var orig=renderScreen;
+    window.renderScreen=function(s){var r=orig.apply(this,arguments);if(s==='meetings'){try{mtRender();mtLoad(true);}catch(e){console.error('[meetings] render failed',e);}}return r;};
+  }
+  try{if(typeof curScreen!=='undefined'&&curScreen&&typeof initSidebars==='function')initSidebars(curScreen);}catch(_){}
+  if(typeof _cmdpActions==='function'){
+    var oc=_cmdpActions;
+    window._cmdpActions=function(){var list=oc();try{
+      // ("Go to Meetings" is added for every page in LU_PAGES; only the action is ours)
+      list.unshift({id:'mt-new',group:'Create',icon:'🎙',title:'Add a meeting (transcript or recording)',run:function(){mtNew();}});
+    }catch(_){}return list;};
+  }
+  // The calendar event window gains "Add transcript or recording".
+  if(typeof openCalEvent==='function'){
+    var oe=openCalEvent;
+    window.openCalEvent=function(id){var r=oe.apply(this,arguments);try{
+      var mc=document.getElementById('modal-content');
+      var notes=mc&&Array.prototype.find.call(mc.querySelectorAll('button'),function(b){return /openMeetingNote/.test(b.getAttribute('onclick')||'');});
+      if(notes&&!mc.querySelector('[data-mt-ev]')){
+        var hit=typeof _findCalEventById==='function'?_findCalEventById(id):null;
+        var day=(hit&&hit.ev&&hit.ev.dateStr)||_ymd();
+        var b=document.createElement('button');b.type='button';b.className=notes.className;b.style.cssText=notes.style.cssText;b.setAttribute('data-mt-ev','1');
+        b.setAttribute('data-act','mtNewFromEvent');b.setAttribute('data-a',JSON.stringify([String(id),day]));
+        b.title='Turn this meeting’s transcript or recording into notes, tasks and a follow-up';b.textContent='🎙 Add transcript';
+        notes.parentNode.insertBefore(b,notes.nextSibling);
+      }
+    }catch(_){}return r;};
+  }
+  // inputs (no inline handlers): search boxes, the kind of meeting, the add dialog's fields
+  document.addEventListener('input',function(e){
+    var t=e.target,k=t&&t.getAttribute&&t.getAttribute('data-mt');
+    if(k==='q'){MT.q=t.value;mtRender();}
+    else if(k==='tq'){MT.tq=t.value;mtRender();}
+  });
+  document.addEventListener('change',function(e){
+    var t=e.target,k=t&&t.getAttribute&&t.getAttribute('data-mt');
+    if(k==='type')_mtSetType(t.value);
+    else if(k==='newfile'){if(MT.form)MT.form.file=(t.files&&t.files[0])||null;_mtMsg('');}
+    else if(k==='newdate'){var sel=document.getElementById('mt-new-ev');if(sel)sel.innerHTML=_mtEventOptions(t.value||_ymd(),null);}
+    else if(k==='newev'){
+      var day=_mtVal('mt-new-date')||_ymd(),ev=_mtDayEvents(day).find(function(x){return String(x.id)===t.value;});
+      if(ev){var ti=document.getElementById('mt-new-title');if(ti&&!ti.value.trim())ti.value=String(ev.title||'').slice(0,200);
+        var tm=document.getElementById('mt-new-time');if(tm&&typeof ev.hour==='number')tm.value=String(ev.hour).padStart(2,'0')+':'+String(ev.minute||0).padStart(2,'0');}
+    }
+  });
+  document.addEventListener('keydown',function(e){
+    if(e.key!=='Escape')return;
+    var ov=document.getElementById('mt-modal');
+    if(ov&&!ov._busy){e.stopPropagation();mtCloseModal();}
+  },true);
+  document.addEventListener('visibilitychange',function(){if(document.visibilityState==='visible'&&_mtOnPage()&&MT.loaded)mtLoad(true);});
+  // Settings → AI Features: fill the speech-to-text card each time Settings is drawn.
+  try{
+    var sm=document.getElementById('settings-main');
+    if(sm&&typeof MutationObserver!=='undefined')new MutationObserver(function(){_mtSpeechMount();}).observe(sm,{childList:true,subtree:true});
+    _mtSpeechMount();
+  }catch(_){}
+})();

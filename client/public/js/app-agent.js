@@ -1288,6 +1288,8 @@ window._renderAISuggestions=function(){
     help:['Teach me the weekly review','How do I get the most out of this?'],
     // build -284: every other page too
     mail:['Which emails need a reply?','Turn an email into a task'],
+    // -347: the assistant reads what was FILED from a meeting (the note and its tasks), never the transcript itself
+    meetings:['Which tasks from my meetings are still open?','What did I decide in my last meeting note?'],
     clusters:['Group my loose tasks into clusters','Which cluster is furthest behind?'],
     archive:['What did I finish last month?','Bring back an archived task'],
     myweek:['Plan my week','What slipped from last week?'],

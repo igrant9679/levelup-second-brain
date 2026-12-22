@@ -1588,3 +1588,39 @@ export const mailDrafts = mysqlTable("mail_drafts", {
   content: sealedJson("content"),
   updatedAt: bigint("updatedAt", { mode: "number" }).notNull(),
 }, (t) => ({ idxUser: index("idx_mail_drafts_user").on(t.userId) }));
+
+/**
+ * Meetings (migration 0072, build -347; server/_core/meetingStore.ts). Each row is one member's own
+ * and is never read through the workspace: a meeting is private to the person who added it.
+ * status: queued | transcribing | analyzing | ready | failed. source: paste | file | audio.
+ * `head` (title, people, links, what was filed) and meeting_texts are sealed and left out of backups.
+ * `audioFile` is the files.publicId of the recording while it exists; it is never sent to the browser.
+ */
+export const meetings = mysqlTable("meetings", {
+  id: int("id").autoincrement().primaryKey(),
+  userId: int("userId").notNull(),
+  status: varchar("status", { length: 16 }).notNull().default("queued"),
+  source: varchar("source", { length: 12 }).notNull().default("paste"),
+  sessionType: varchar("sessionType", { length: 24 }).notNull().default("general"),
+  at: bigint("at", { mode: "number" }).notNull(),
+  durationSec: int("durationSec").notNull().default(0),
+  minutes: int("minutes").notNull().default(0),
+  keepAudio: tinyint("keepAudio").notNull().default(0),
+  audioFile: varchar("audioFile", { length: 64 }),
+  audioType: varchar("audioType", { length: 80 }),
+  tries: int("tries").notNull().default(0),
+  error: varchar("error", { length: 300 }),
+  head: sealedJson("head"),
+  createdAt: bigint("createdAt", { mode: "number" }).notNull(),
+  updatedAt: bigint("updatedAt", { mode: "number" }).notNull(),
+  deletedAt: bigint("deletedAt", { mode: "number" }),
+}, (t) => ({
+  idxUser: index("idx_meetings_user").on(t.userId, t.at),
+  idxStatus: index("idx_meetings_status").on(t.status),
+}));
+export const meetingTexts = mysqlTable("meeting_texts", {
+  meetingId: int("meetingId").primaryKey(),
+  userId: int("userId").notNull(),
+  transcript: sealedJson("transcript"),
+  result: sealedJson("result"),
+}, (t) => ({ idxUser: index("idx_meeting_texts_user").on(t.userId) }));

@@ -162,3 +162,72 @@ export async function trySpendQuota(userId: number, bucket: QuotaBucket, n = 1):
     return true;
   }
 }
+
+// ── Meeting transcription minutes (build -347) ──────────────────────────────
+// Counted per MONTH (usage_counters.day = "YYYY-MM", UTC), in the bucket "speech", for the member,
+// the workspace (-workspaceId) and the whole platform (0). Only minutes on LevelUp's shared speech
+// key are counted: a workspace that uses its own Deepgram key is not limited here.
+// The workspace's allowance: the operator's override (workspaces.quotas.speech) → the plan's
+// meetingMinutes → the default below (workspaces that are not billed). QUOTA_SPEECH_GLOBAL and
+// QUOTA_SPEECH_PLATFORM change the two defaults.
+const SPEECH_DEFAULTS = { global: 600, platform: 100_000 };
+function speechCap(kind: "global" | "platform"): number {
+  const env = process.env[`QUOTA_SPEECH_${kind.toUpperCase()}`];
+  const v = env != null && env !== "" ? Number(env) : NaN;
+  return Number.isFinite(v) && v >= 0 ? v : SPEECH_DEFAULTS[kind];
+}
+export function speechMonth(at: Date = new Date()): string { return at.toISOString().slice(0, 7); }
+
+async function counter(db: any, userId: number, bucket: string, day: string): Promise<number> {
+  try {
+    const res: any = await db.execute(sql`SELECT n FROM usage_counters WHERE userId = ${userId} AND bucket = ${bucket} AND day = ${day}`);
+    const rows = Array.isArray(res?.[0]) ? res[0] : Array.isArray(res) ? res : [];
+    return Number(rows[0]?.n ?? 0);
+  } catch { return 0; }
+}
+
+/** A workspace's minutes a month on LevelUp's speech key. */
+export async function speechWorkspaceCap(wsId: number): Promise<number> {
+  try {
+    const { getWorkspace } = await import("./workspace");
+    const q = (await getWorkspace(wsId))?.quotas?.speech;
+    const n = Number(q);
+    if (q != null && q !== "" && Number.isFinite(n) && n >= 0) return n;
+  } catch { /* default */ }
+  try {
+    const { planMeetingMinutes } = await import("./billing");
+    const p = await planMeetingMinutes(wsId);
+    if (p != null) return p;
+  } catch { /* default */ }
+  return speechCap("global");
+}
+
+/** This month's minutes for a workspace: used, allowed, and what is left (never below 0). */
+export async function speechUsage(wsId: number, at: Date = new Date()): Promise<{ used: number; cap: number; left: number }> {
+  let db: any = null;
+  try { db = await getDb(); } catch { db = null; }
+  const month = speechMonth(at);
+  const cap = await speechWorkspaceCap(wsId);
+  if (!db) return { used: 0, cap, left: cap };
+  const used = await counter(db, -wsId, "speech", month);
+  const platformLeft = Math.max(0, speechCap("platform") - (await counter(db, 0, "speech", month)));
+  return { used, cap, left: Math.max(0, Math.min(cap - used, platformLeft)) };
+}
+
+/**
+ * Count minutes just used on LevelUp's speech key. Called AFTER the recording was turned into text
+ * (its real length is only known then), so it never refuses: the check before the work is
+ * speechUsage().left > 0, and one recording may take a workspace a little past its allowance.
+ */
+export async function spendSpeech(userId: number, wsId: number, minutes: number, at: Date = new Date()): Promise<void> {
+  const n = Math.max(0, Math.ceil(minutes));
+  if (!n || !userId || !wsId) return;
+  let db: any = null;
+  try { db = await getDb(); } catch { db = null; }
+  if (!db) return;
+  const month = speechMonth(at);
+  for (const who of [userId, -wsId, 0]) {
+    await db.execute(sql`INSERT INTO usage_counters (userId, bucket, day, n) VALUES (${who}, ${"speech"}, ${month}, ${n})
+      ON DUPLICATE KEY UPDATE n = n + ${n}, updatedAt = NOW()`);
+  }
+}

@@ -326,7 +326,8 @@ export const workspaceRouter = router({
       status: z.enum(["active", "suspended"]).optional(),
       features: z.record(z.enum(FEATURES), z.boolean()).optional(),
       /** Daily caps; null clears an override (back to the default). */
-      quotas: z.object({ ai: z.number().int().min(0).max(1_000_000).nullable().optional(), email: z.number().int().min(0).max(1_000_000).nullable().optional() }).optional(),
+      /** `speech` = meeting-transcription minutes a MONTH on LevelUp's speech key (-347). */
+      quotas: z.object({ ai: z.number().int().min(0).max(1_000_000).nullable().optional(), email: z.number().int().min(0).max(1_000_000).nullable().optional(), speech: z.number().int().min(0).max(10_000_000).nullable().optional() }).optional(),
     }))
     .mutation(async ({ ctx, input }) => {
       const conn = await getDb();
@@ -345,7 +346,7 @@ export const workspaceRouter = router({
       if (input.features) set.features = JSON.stringify({ ...parse(row.features), ...input.features });
       if (input.quotas) {
         const q = parse(row.quotas);
-        for (const k of ["ai", "email"] as const) {
+        for (const k of ["ai", "email", "speech"] as const) {
           const v = input.quotas[k];
           if (v === null) delete q[k]; else if (v !== undefined) q[k] = v;
         }

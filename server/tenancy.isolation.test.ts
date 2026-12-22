@@ -127,6 +127,13 @@ async function seedWorkspace(owner: Member, member: Member, tag: string, outside
     });
   await conn.query("INSERT INTO files (publicId, workspaceId, ownerUserId, store, backend, ref, name, size, mime) VALUES (?,?,?,?,?,?,?,?,?)",
     [crypto.createHash("md5").update(tag).digest("hex"), owner.ws, owner.id, "platform", "drive", `driveid_${tag}_0123456789`, `${S}-file.png`, 10, "image/png"]);
+  // a meeting (-347): private to the person who added it. Stored as finished, so no background work touches it.
+  const ms = await import("./_core/meetingStore");
+  for (const who of [owner, member]) {
+    const mid = await ms.createMeeting(who.id, { head: { title: `${S} meeting`, summary: `${S} meeting summary`, attendees: [`${S} attendee`] }, source: "paste", sessionType: "general", at: Date.now(), status: "ready" });
+    await ms.saveTranscript(who.id, mid, [{ t: 0, end: 4, speaker: `${S} speaker`, text: `${S} said in a meeting` }]);
+    await ms.saveResult(who.id, mid, { summary: `${S} meeting result`, keyPoints: [], decisions: [{ text: `${S} decision` }], actions: [{ title: `${S} action` }], risks: [], questions: [], minutes: "", followUp: { subject: `${S} follow-up`, body: `${S} body` } });
+  }
   // an invite created by the owner
   await o.teamInvites.create({ email: `invitee-${tag.toLowerCase()}@invites.test`, name: `${S} invitee`, role: "user", expiryDays: 7 });
 }
@@ -169,6 +176,7 @@ async function sweep(actor: Member, victim: { owner: Member; member: Member; ws:
   const victimInvite = Number((await q("SELECT id FROM team_invites WHERE workspaceId = ? LIMIT 1", [victim.ws]))[0]?.id || 1);
   const victimCoach = Number((await q("SELECT id FROM coach_messages WHERE userId = ? LIMIT 1", [victim.owner.id]))[0]?.id || 1);
   const victimBookmark = Number((await q("SELECT id FROM bookmarks WHERE userId = ? LIMIT 1", [victim.owner.id]))[0]?.id || 1);
+  const victimMeetings = (await q("SELECT id FROM meetings WHERE userId IN (?, ?) ORDER BY id", [victim.owner.id, victim.member.id])).map((r) => Number(r.id));
   // "kitchen sink" inputs: zod keeps the fields a procedure declares and drops the rest
   const base: Record<string, any> = {
     taskId: "101", noteId: "201", itemId: "101", ideaId: "301", kind: "tasks", projectId: 1, programId: 2, sheetId: 3, deckId: 4, mindMapId: 5, mapId: 5, reportId: "r1",
@@ -188,6 +196,7 @@ async function sweep(actor: Member, victim: { owner: Member; member: Member; ws:
     { ...base, id: victimInvite },
     { ...base, id: victimCoach },
     { ...base, id: victimBookmark },
+    ...victimMeetings.map((id) => ({ ...base, id, ids: victimMeetings, source: "paste" })),   // the victim's meetings (-347)
     { ...base, id: victimRisk, ownerUserId: victim.owner.id, userId: victim.owner.id, memberUserId: victim.owner.id, linkedUserId: victim.owner.id }, // naming the victim outright
     { ...base, id: victimRisk, patch: { ...base.patch, assignees: [victim.member.id], primaryAssigneeId: victim.member.id } },
   ];

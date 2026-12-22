@@ -784,6 +784,7 @@ function renderSettingsHTML(){
     </div>`;
     }).join('')}
   </div>
+  <div id="mt-speech-card" hidden style="padding:12px;background:var(--s2);border-radius:8px;border:1px solid var(--bd1);margin-bottom:12px"></div>
   <!-- Usage & Cost Caps -->
   <div style="padding:12px;background:var(--s2);border-radius:8px;border:1px solid var(--brd);margin-bottom:12px">
     <h4 style="font-size:12px;font-weight:600;margin-bottom:8px">💰 Usage & Cost Caps</h4>
@@ -11542,6 +11543,7 @@ function renderHelpDrawer(q){
     ideas:[5,16,11],
     calendar:[4,11,12],
     mail:[18,11,12],
+    meetings:[82,11,12],
     habits:[8,11,12],
     goals:[9,11,12,14],
     projects:[3,9,11],

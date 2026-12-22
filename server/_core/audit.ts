@@ -109,6 +109,8 @@ export const AUDITED: Record<string, Spec> = {
   "oauthSync.adminSaveSmtpImapAccount": { action: "mail.save_user_smtp", target: (i) => ({ targetUserId: i?.userId ?? null, targetType: "smtp", detail: { email: i?.email ?? null } }) },
   "oauthSync.adminDeleteSmtpImapAccount": { action: "mail.delete_user_smtp", target: (i) => ({ targetUserId: i?.userId ?? null, targetType: "smtp" }) },
   "aiSettings.set": { action: "ai.keys_change", target: (i) => ({ detail: { provider: i?.provider ?? null, changed: ["openai", "claude", "gemini", "openrouter", "openrouterModel"].filter((k) => i?.[k] !== undefined) } }) },
+  "aiSettings.speechSet": { action: "ai.speech_key_change", target: (i) => ({ detail: { cleared: i?.key === "" } }) },
+  "aiSettings.platformSpeechSet": { action: "ai.platform_speech_key_change", target: (i) => ({ detail: { cleared: i?.key === "" } }) },
   "aiSettings.setPlatformBudget": { action: "ai.budget_change", target: (i) => ({ detail: { monthlyUsd: i?.monthlyUsd ?? null, perWorkspaceUsd: i?.perWorkspaceUsd ?? null, atLimit: i?.atLimit ?? null } }) },
   "aiSettings.setWorkspaceLimit": { action: "ai.workspace_limit_change", target: (i) => ({ targetType: "workspace", targetId: i?.workspaceId ?? null, detail: { limit: i?.limit ?? null } }) },
   "aiSettings.setOwnBudget": { action: "ai.own_budget_change", target: (i) => ({ detail: { monthlyUsd: i?.monthlyUsd ?? null } }) },

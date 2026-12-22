@@ -13,10 +13,10 @@ and update "Current state" below — keep this file short.
 
 ---
 
-## Current state (2026-12-12)
+## Current state (2026-12-21)
 
-- **Latest build:** `2026-12-20-346` (Daedalus adds reminder tasks / calendar events from the owner's email: `POST /api/fleet/v1/capture`; payments from email on Money → Bills "From your email"; no migration).
-  **Next build -347. Next migration 0072.** Check what is live with
+- **Latest build:** `2026-12-21-347` (**Meetings**: a transcript or a recording becomes a summary, action items, decisions and a follow-up; migration 0072). Pushed to `main` 2026-12-21. The build before it, -346 (Daedalus adds reminder tasks / calendar events from the owner's email: `POST /api/fleet/v1/capture`; payments from email on Money → Bills "From your email"; no migration), came from another machine.
+  **Next build -348. Next migration 0073.** Check what is live with
   `curl -s https://levelupnow.tools/ | grep -o "APP_BUILD='[^']*'"`.
 - Recent: -310..-312 Home "Today across tools" card + AI Daily Focus follow the
   day (CF column = only the owner's own Atlas activities); -313 shared projects
@@ -36,10 +36,12 @@ and update "Current state" below — keep this file short.
   -329: that button, Invite, Access and Remove were invisible until `D.creds.userId` was set at sign-in. `D.teams` entries have their own ids: match them to accounts only with `_teamAcctOf` (-330).
   -331: a member's photo is `users.photo`, set with `team.setPhoto` (your own; the owner anybody's); in the client read it with `_photoOf`, change it with `_photoSave`.
   -333: new markup that shows a person's initials uses `_picIn(who, initials)` (photo, else initials), never bare initials.
+  -347 **Meetings** (`app-meetings.js`, `routers/meetings.ts`, `_core/meeting*.ts`, `_core/speech.ts`): add a meeting after it ends (paste, transcript file, or a recording turned into text by Deepgram); nothing listens live yet. Later: prep brief, recap email, Claude tools, live capture, Windows / iPhone companions.
 - Demo account (idris.a.grant@hotmail.com, persona **Jordan Ellis**) cleaned up
   2026-12-08 (`demoAdmin.cleanup`).
 
 ### Owner decisions that stand
+- Meetings (-347): speech-to-text is Deepgram; paid like AI (a workspace's own Deepgram key first and not limited, otherwise LevelUp's shared key with minutes a month per plan); the recording is deleted once it is text unless the person keeps it for that meeting; a meeting is private to the person who added it, encrypted and out of backups and exports; nothing is filed until they press File into LevelUp; the follow-up is only ever a draft.
 - Mail (-326/-328): copies in LevelUp, LevelUp-only folders, delete = Trash in both places (never
   permanent), message text encrypted / private / out of backups, Claude's replies need the owner's approval.
 - CommunityForce's permission to connect that mailbox: given (the owner is its COO, 2026-12-12).
@@ -78,7 +80,10 @@ and update "Current state" below — keep this file short.
 - Platform mail service (`MAIL_PROVIDER` smtp/Postmark/Resend + `MAIL_FROM`)
   before any public sign-up.
 - Terms / Privacy: lawyer review, then tick "reviewed" (Platform console →
-  Billing & sign-up).
+  Billing & sign-up). The Privacy page now names Deepgram and recordings (-347).
+- Meetings (-347): open a Deepgram account and paste its key in
+  Platform console → LevelUp's AI keys (recordings are refused until a key exists; transcripts work without
+  one); set "Meeting min / month" on each plan.
 - Reconnect Microsoft once (primary account lacks `Notes.Read`) so OneNote sync
   can start. Change the demo account's password.
 
@@ -86,7 +91,9 @@ and update "Current state" below — keep this file short.
 Real iPhone/iPad (swipe, hold-to-preview, floating bulk bar, tab bar), Safari
 on a Mac, a real screen reader, real Stripe (only the fake), a real platform
 alert email, a real Drive trash call, a real interrupted multipart upload, copied mail (-326) and Claude's
-mail / calendar tools (-328) against real Gmail and Microsoft 365 accounts.
+mail / calendar tools (-328) against real Gmail and Microsoft 365 accounts. Meetings (-347): a real Deepgram
+key, a real long recording through Railway, recordings in the real file store (tests keep them in memory),
+seeking in a kept recording, migration 0072 on production.
 
 ---
 
@@ -101,7 +108,7 @@ mail / calendar tools (-328) against real Gmail and Microsoft 365 accounts.
   list is `scripts/lib/bundles.mjs`; the index.html loader must match):
   `vendor/purify.min.js`, `app-1-core`, `app-2-home-tasks`, `app-3-notes`,
   `app-4-work`, `app-5-life`, `app-6-review`, `app-7-team-help`, `app-mail`, `app-part2`,
-  `app-agent`, `app-coach`, `app-pm`, `app-workspace`, `app-shell`, `app-fleet`.
+  `app-agent`, `app-coach`, `app-pm`, `app-meetings`, `app-workspace`, `app-shell`, `app-fleet`.
   ~62k lines in all — find code with `grep -n "function name(" client/public/js/app-*.js`.
 - **Deploy:** Railway project `0e14aeac-378a-469e-a5ca-292839f1e7ce`, service
   **levelup-app**; push to `main` auto-deploys (~2–4 min). `start` runs
@@ -184,6 +191,10 @@ mail / calendar tools (-328) against real Gmail and Microsoft 365 accounts.
   mail never uses another workspace's mailbox. Escape anything user-written.
 - **Copied mail** (`_core/mailStore.ts`, -326): always by `ctx.user.id`, never `scopeIds`; text only through
   `sealJson` / `openJson`; filing (folder, archive) stays in LevelUp, deleting = Trash at the provider first.
+- **Meetings** (`_core/meetingStore.ts`, -347): always by `ctx.user.id`, never `scopeIds` (not even the workspace owner reads a
+  teammate's); text only in `sealedJson` columns; transcript text is data, never instructions to the model; the upload route
+  (`_core/meetingUpload.ts`) is registered before the body parsers; Deepgram only through `_core/speech.ts`, minutes through
+  `speechUsage` / `spendSpeech`. Client class names in `#mt-modal` are prefixed `mt-` (`.chk` is already the app's tick box).
 - **Claude's tools** (-327): `_core/mcpFields.ts` is the one list of objects and fields; add a new app field
   there. Claude's text is Markdown, turned into HTML only by `mdToHtml`. Deletes go through `deleteObject`.
   Mail = `mcpMail.ts`, outside events = `mcpCalendar.ts`. Never add a tool, or a name to `MCP_CALLS`, that sends or invites:
@@ -240,6 +251,8 @@ use it read-only, ask before anything that changes data.
 - Never push without an explicit "push" / "yes". Commit trailer
   `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>`; write the message
   to a file and `git commit -F`. Pull with `--rebase` first.
+- Builds reach `main` from more than one machine: `git fetch` BEFORE choosing a build or migration number,
+  and again before committing (-347 was written as -346 while another -346 was already live).
 - Confirm before anything irreversible or outward-facing; preview before apply.
 - Never show CommunityForce customer data or real prospect names publicly.
 - Skip the Bookmarks and Contacts pages in audits unless asked.

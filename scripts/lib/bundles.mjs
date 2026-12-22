@@ -21,6 +21,7 @@ export const BUNDLES = [
   'app-agent.js',
   'app-coach.js',
   'app-pm.js',
+  'app-meetings.js',
   'app-workspace.js',
   'app-shell.js',
   'app-fleet.js',

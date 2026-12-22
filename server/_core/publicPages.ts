@@ -29,7 +29,7 @@
 import type { Express, Request, Response, NextFunction } from "express";
 import type { BillingConfig } from "./plans";
 
-export const LEGAL_UPDATED = "7 December 2026";
+export const LEGAL_UPDATED = "21 December 2026";
 
 export type PublicPrice = { amount: number; currency: string; interval: string } | null;
 export type PublicPlan = {
@@ -456,12 +456,12 @@ export function privacyHtml(d: PageData): string {
 <h2>2. What we collect</h2>
 <ul>
 <li><b>Your account:</b> your name, email address, workspace name and role. Your password is stored only as a one-way hash, so we can't read it.</li>
-<li><b>What you put in:</b> tasks, notes, projects, calendar entries, journal entries, goals, habits, budget and money records, comments, and files you upload.</li>
+<li><b>What you put in:</b> tasks, notes, projects, calendar entries, journal entries, goals, habits, budget and money records, comments, files you upload, and meetings you add: a transcript, or a recording that is turned into text.</li>
 <li><b>Connected accounts:</b> when you connect Microsoft 365, Google, a mailbox, bank data through SimpleFIN, or your own file storage, we store the access tokens or passwords needed (encrypted) and the data those services send back, such as calendar events, mail or transactions, as far as the features you use need it.</li>
 <li><b>Membership:</b> if you join through our membership website (${esc(site.name)}), it tells us your name, email address, the workspace name you chose, your membership plan, its status and how many people your workspace can have — nothing about your payment.</li>
 <li><b>Billing:</b> your plan, its status, invoices, and the customer and subscription identifiers Stripe gives us. Stripe handles your card details. We never see or store your full card number.</li>
 <li><b>Security and running the service:</b> sign-in attempts and IP addresses (to block password guessing), a record of administrative actions, a log of the emails the service sends, error reports, and, if you turn notifications on, your browser's push subscription.</li>
-<li><b>AI use:</b> how many AI requests each person makes per day, with the AI model used, how much text was sent and received (counted in tokens) and what it cost — never the text itself. Your workspace's owner and admins can see these totals, including each member's.</li>
+<li><b>AI use:</b> how many AI requests each person makes per day, with the AI model used, how much text was sent and received (counted in tokens) and what it cost — never the text itself. For meeting recordings, how many minutes were turned into text. Your workspace's owner and admins can see these totals, including each member's.</li>
 </ul>
 <p>We don't use advertising or analytics trackers.</p>
 
@@ -481,6 +481,7 @@ export function privacyHtml(d: PageData): string {
 <ul>
 <li><b>Hosting:</b> Railway runs our servers and database. Uploaded files are kept in LevelUp's cloud file storage, or in your own S3 bucket or Google Drive if your workspace connects one.</li>
 <li><b>AI providers</b> (OpenAI, Anthropic, Google, or OpenRouter — which passes the request on to the maker of the model chosen — depending on the workspace's settings): only when you use an AI feature, and only the text that request needs, such as your question and the notes or tasks it's about.</li>
+<li><b>Speech to text</b> (Deepgram): only when you add a meeting recording. The recording is sent to be turned into text; nothing else is.</li>
 <li><b>Stripe</b> for payments made directly in LevelUp.</li>
 <li><b>Our membership website</b> (${esc(site.name)}), if you join there: it handles your membership and its payment, and sends us the details listed in section 2.</li>
 <li><b>Email delivery:</b> the mail service that sends LevelUp's emails, or your own mailbox if you connect one.</li>
@@ -493,6 +494,7 @@ export function privacyHtml(d: PageData): string {
 <ul>
 <li>Your content stays for as long as your workspace exists. When a workspace is closed, it is deleted for good 30 days later.</li>
 <li>Deleted notes stay in the Trash for 30 days.</li>
+<li>A meeting recording is deleted as soon as it has been turned into text, unless you choose to keep that recording. A meeting's transcript and notes are private to the person who added it, stay until that person deletes the meeting, then sit in the Trash for 30 days. They are left out of backups.</li>
 <li>Email and task logs are deleted after 90 days (the operator can shorten this).</li>
 <li>Nightly backups are encrypted. We keep the backups from the last 30 days, plus one backup from each of the last 12 months, so a backup is deleted after a year at most. Something you delete can stay in a backup until that backup is deleted.</li>
 </ul>

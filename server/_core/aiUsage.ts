@@ -256,3 +256,23 @@ export async function usageSummary(o: { from: string; to: string; workspaceId?: 
   } catch { /* ids only */ }
   return summarize(rows, from, to, names, await personNames(rows));
 }
+
+/**
+ * Speech turned into text (build -347): one row a day per workspace and member beside the AI
+ * calls, so the spending pages show it. Priced per minute from a published rate, so it is stored
+ * as an estimate. `calls` counts recordings; the token columns stay 0. Never throws.
+ */
+export async function recordSpeechUsage(o: { userId: number; workspaceId: number; minutes: number; keySource: KeySource; model: string; usdPerMinute: number }, at: Date = new Date()): Promise<void> {
+  try {
+    const db: any = await getDb();
+    if (!db) return;
+    const micros = Math.max(0, Math.round(Math.max(0, o.minutes) * Math.max(0, o.usdPerMinute) * 1e6));
+    const day = at.toISOString().slice(0, 10);
+    await db.execute(sql`INSERT INTO ai_usage (day, workspaceId, userId, provider, model, keySource, calls, inputTokens, outputTokens, costMicros, estimatedMicros, unpricedCalls)
+      VALUES (${day}, ${Number(o.workspaceId) || 0}, ${Number(o.userId) || 0}, ${"deepgram"}, ${String(o.model || "").slice(0, 120)}, ${String(o.keySource).slice(0, 12)}, 1, 0, 0, ${micros}, ${micros}, 0)
+      ON DUPLICATE KEY UPDATE calls = calls + 1, costMicros = costMicros + VALUES(costMicros), estimatedMicros = estimatedMicros + VALUES(estimatedMicros)`);
+    if (micros > 0) (await import("./aiBudget")).noteSpend(Number(o.workspaceId) || 0, String(o.keySource), micros);
+  } catch (e) {
+    console.warn("[ai-usage] could not record speech:", String((e as Error)?.message || e).slice(0, 160));
+  }
+}
