@@ -24,7 +24,7 @@ const C: any = { console };
 vm.createContext(C);
 vm.runInContext([
   pick("app-1-core.js", ["_ymd"]),
-  pick("app-meetings.js", ["MT_TYPES", "_mtTypeLabel", "_mtOwnerMatch", "_mtNoteMd", "_mtBuildApply"]),
+  pick("app-meetings.js", ["MT_TYPES", "_mtTypeLabel", "_mtOwnerMatch", "_mtNoteMd", "_mtBuildApply", "_mtHm", "_mtTimed", "_mtUpcoming", "_mtAttendees", "_mtPrepNote"]),
 ].join("\n"), C);
 
 const MEMBERS = [
@@ -121,5 +121,31 @@ describe("filing a meeting into LevelUp (-347)", () => {
     expect(n.note.meetings).toEqual([]);
     expect(n.note.linkedProjectIds).toBeUndefined();
     expect("folderId" in n.note).toBe(false);
+  });
+});
+
+describe("before a meeting (-348)", () => {
+  it("Coming up: timed events from now to the day after tomorrow, soonest first; all-day and finished ones left out", () => {
+    const now = new Date(2026, 11, 22, 10, 0);
+    const days: Record<string, any[]> = {
+      "2026-12-22": [{ id: 1, title: "Standup", hour: 9, minute: 0 }, { id: 2, title: "Just started", hour: 9, minute: 45 }, { id: 3, title: "Holiday", hour: 8, isAllDay: 1 }, { id: 4, title: "Review", hour: 15, minute: 30 }],
+      "2026-12-23": [{ id: 5, title: "Client call", hour: 11, minute: 5 }],
+      "2026-12-24": [{ id: 6, title: "Trip", _cont: true, hour: 0 }, { id: 7, title: "Planning", hour: 8, minute: 0 }],
+      "2026-12-25": [{ id: 8, title: "Too far", hour: 9, minute: 0 }],
+    };
+    C._mtDayEvents = (day: string) => days[day] || [];
+    const up = C._mtUpcoming(now);
+    expect(up.map((u: any) => [u.ev.title, u.day, u.start])).toEqual([
+      ["Just started", "2026-12-22", "09:45"], ["Review", "2026-12-22", "15:30"], ["Client call", "2026-12-23", "11:05"], ["Planning", "2026-12-24", "08:00"],
+    ]);
+  });
+  it("an event's people, whatever shape a calendar gives them", () => {
+    expect(C._mtAttendees({ attendees: ["Dana Lee", { name: "Pat" }, { displayName: "Sam" }, { email: "kim@x.test" }, "", null] })).toEqual(["Dana Lee", "Pat", "Sam", "kim@x.test"]);
+    expect(C._mtAttendees({})).toEqual([]);
+  });
+  it("a saved brief is a meeting note linked to the event and the project", () => {
+    const n = C._mtPrepNote({ id: "ev-1", title: "Weekly sync", date: "2026-12-23" }, "## x", { id: 12, name: "Launch" }, { noteId: 50, now: "2026-12-22T15:00:00.000Z", meName: "Avery Alpha", folderId: 3 });
+    expect(n).toMatchObject({ id: 50, title: "Prep — Weekly sync — 2026-12-23", noteType: "Meeting", tags: ["meeting", "prep"], meetings: [{ id: "ev-1", title: "Weekly sync", date: "2026-12-23" }], linkedProjectIds: [12], folderId: 3 });
+    expect(C._mtPrepNote({ id: "e", title: "t", date: "2026-12-23" }, "", null, { noteId: 1, now: "", meName: "" }).linkedProjectIds).toBeUndefined();
   });
 });

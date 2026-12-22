@@ -129,6 +129,8 @@ export async function processMeeting(userId: number, id: number, io: MeetingIo =
       h.summary = String(result.summary || "").replace(/\s+/g, " ").slice(0, 240);
     });
     await store.setMeeting(userId, id, { status: "ready", error: null, tries: 0 });
+    // the recap goes to this person only, once per meeting (meetingEmail.ts); never holds up the job
+    void import("./meetingEmail").then((m) => m.sendRecap(userId, id)).catch((e) => console.error("[meetings] recap email failed:", msg(e)));
     return "ready";
   } catch (e) {
     const m = msg(e);

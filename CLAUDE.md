@@ -13,10 +13,10 @@ and update "Current state" below — keep this file short.
 
 ---
 
-## Current state (2026-12-21)
+## Current state (2026-12-22)
 
-- **Latest build:** `2026-12-21-347` (**Meetings**: a transcript or a recording becomes a summary, action items, decisions and a follow-up; migration 0072). Pushed to `main` 2026-12-21. The build before it, -346 (Daedalus adds reminder tasks / calendar events from the owner's email: `POST /api/fleet/v1/capture`; payments from email on Money → Bills "From your email"; no migration), came from another machine.
-  **Next build -348. Next migration 0073.** Check what is live with
+- **Latest build:** `2026-12-22-348` (**Meetings**: a prep brief before a meeting, and the recap by email; no migration). On branch `meetings`, committed, **not pushed** — live is `2026-12-21-347` (**Meetings**: a transcript or a recording becomes a summary, action items, decisions and a follow-up; migration 0072), pushed 2026-12-21. The build before it, -346 (Daedalus adds reminder tasks / calendar events from the owner's email: `POST /api/fleet/v1/capture`; payments from email on Money → Bills "From your email"; no migration), came from another machine.
+  **Next build -349. Next migration 0073.** Check what is live with
   `curl -s https://levelupnow.tools/ | grep -o "APP_BUILD='[^']*'"`.
 - Recent: -310..-312 Home "Today across tools" card + AI Daily Focus follow the
   day (CF column = only the owner's own Atlas activities); -313 shared projects
@@ -36,12 +36,12 @@ and update "Current state" below — keep this file short.
   -329: that button, Invite, Access and Remove were invisible until `D.creds.userId` was set at sign-in. `D.teams` entries have their own ids: match them to accounts only with `_teamAcctOf` (-330).
   -331: a member's photo is `users.photo`, set with `team.setPhoto` (your own; the owner anybody's); in the client read it with `_photoOf`, change it with `_photoSave`.
   -333: new markup that shows a person's initials uses `_picIn(who, initials)` (photo, else initials), never bare initials.
-  -347 **Meetings** (`app-meetings.js`, `routers/meetings.ts`, `_core/meeting*.ts`, `_core/speech.ts`): add a meeting after it ends (paste, transcript file, or a recording turned into text by Deepgram); nothing listens live yet. Later: prep brief, recap email, Claude tools, live capture, Windows / iPhone companions.
+  -347 **Meetings** (`app-meetings.js`, `routers/meetings.ts`, `_core/meeting*.ts`, `_core/speech.ts`): add a meeting after it ends (paste, transcript file, or a recording turned into text by Deepgram); nothing listens live yet. -348: the prep brief (`_core/meetingPrep.ts`; Coming up, the calendar window) and the emails (`_core/meetingEmail.ts`: the recap, on by default; a brief before meetings, off by default), both only ever to the person. Later: Claude tools, copied mail in the brief, live capture, Windows / iPhone companions.
 - Demo account (idris.a.grant@hotmail.com, persona **Jordan Ellis**) cleaned up
   2026-12-08 (`demoAdmin.cleanup`).
 
 ### Owner decisions that stand
-- Meetings (-347): speech-to-text is Deepgram; paid like AI (a workspace's own Deepgram key first and not limited, otherwise LevelUp's shared key with minutes a month per plan); the recording is deleted once it is text unless the person keeps it for that meeting; a meeting is private to the person who added it, encrypted and out of backups and exports; nothing is filed until they press File into LevelUp; the follow-up is only ever a draft.
+- Meetings (-347): speech-to-text is Deepgram; paid like AI (a workspace's own Deepgram key first and not limited, otherwise LevelUp's shared key with minutes a month per plan); the recording is deleted once it is text unless the person keeps it for that meeting; a meeting is private to the person who added it, encrypted and out of backups and exports; nothing is filed until they press File into LevelUp; the follow-up is only ever a draft. Meeting emails (-348) go only to the person who owns the meeting, never to the others in it.
 - Mail (-326/-328): copies in LevelUp, LevelUp-only folders, delete = Trash in both places (never
   permanent), message text encrypted / private / out of backups, Claude's replies need the owner's approval.
 - CommunityForce's permission to connect that mailbox: given (the owner is its COO, 2026-12-12).
@@ -93,7 +93,7 @@ on a Mac, a real screen reader, real Stripe (only the fake), a real platform
 alert email, a real Drive trash call, a real interrupted multipart upload, copied mail (-326) and Claude's
 mail / calendar tools (-328) against real Gmail and Microsoft 365 accounts. Meetings (-347): a real Deepgram
 key, a real long recording through Railway, recordings in the real file store (tests keep them in memory),
-seeking in a kept recording, migration 0072 on production.
+seeking in a kept recording. Meeting emails (-348): a real recap / prep email arriving, a real AI brief, real Outlook / Google attendee lists.
 
 ---
 

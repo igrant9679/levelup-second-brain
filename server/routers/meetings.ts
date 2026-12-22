@@ -14,6 +14,8 @@ import * as store from "../_core/meetingStore";
 import { parseTranscript, spanOf, speakersOf, transcriptText } from "../_core/meetingAI";
 import { kickMeetings, meetingIo } from "../_core/meetingJob";
 import { maxUploadBytes } from "../_core/meetingUpload";
+import { buildPrep, realPrepDeps } from "../_core/meetingPrep";
+import { sendRecap } from "../_core/meetingEmail";
 
 const id = z.number().int().positive();
 const sessionType = z.enum(store.SESSION_TYPES);
@@ -197,6 +199,45 @@ export const meetingsRouter = router({
     const out = await store.purgeMeeting(ctx.user.id, input.id);
     if (out.audioFile) await meetingIo().removeAudio(await wsOf(ctx.user), out.audioFile).catch(() => undefined);
     return { ok: out.removed };
+  }),
+
+  /**
+   * A brief before a meeting (-348): what happened the last times, what is still open, what to ask.
+   * Built from this person's own earlier meetings, tasks and notes; nothing is stored.
+   */
+  prep: protectedProcedure.input(z.object({
+    event: z.object({
+      id: z.string().max(200).nullable().optional(),
+      title: z.string().min(1).max(300),
+      date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+      start: z.string().regex(/^\d{1,2}:\d{2}$/).optional(),
+      attendees: z.array(z.string().max(160)).max(40).optional(),
+    }),
+    projectId: ref.nullable().optional(),
+  })).mutation(async ({ ctx, input }) => {
+    if (!(await (await import("../_core/rateLimit")).rlHit(`meeting-prep-ui:${ctx.user.id}`, 60, 24 * 3_600_000))) bad("That is a lot of briefs for one day. Try again tomorrow.");
+    const ev = { id: input.event.id ? plain(input.event.id, 200) : null, title: plain(input.event.title, 300), date: input.event.date, start: input.event.start,
+      attendees: (input.event.attendees || []).map((a) => plain(a, 160)).filter(Boolean), projectId: input.projectId ?? null };
+    const { setMember } = await import("../_core/memberContext");
+    setMember(ctx.user.id);
+    const out = await buildPrep(ctx.user.id, ev, { ...realPrepDeps, ask: meetingIo().ask || realPrepDeps.ask });
+    return {
+      brief: out.brief, markdown: out.markdown, project: out.facts.project,
+      meetings: out.facts.meetings.map((m) => ({ id: m.id, title: m.title, at: m.at })),
+      openTasks: out.facts.openTasks.map((t) => ({ id: t.id, title: t.title, due: t.due, from: t.from })),
+      notes: out.facts.notes.map((n) => ({ id: n.id, title: n.title })),
+    };
+  }),
+
+  /** "Email me the recap": to the person's own address only. */
+  emailRecap: protectedProcedure.input(z.object({ id })).mutation(async ({ ctx, input }) => {
+    const r = await sendRecap(ctx.user.id, input.id, { request: true });
+    if (r === "sent") return { ok: true };
+    const why: Record<string, string> = {
+      "not-ready": "This meeting has no notes to send yet.", "no-address": "Your account has no email address to send it to.",
+      limited: "That is a lot of recap emails for one day. Try again tomorrow.", failed: "The email could not be sent just now. Try again in a few minutes.",
+    };
+    return bad(why[r] || "The email could not be sent.");
   }),
 
   /** Names used in a transcript, for the "who is Speaker 1?" row. */

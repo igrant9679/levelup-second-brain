@@ -77,6 +77,19 @@ function _mtCss(){
   '#mt-modal .bar{height:8px;border-radius:4px;background:var(--s3);overflow:hidden;margin-top:8px}',
   '#mt-modal .bar i{display:block;height:100%;background:var(--ac);width:0}',
   '#mt-modal .ap-row{display:grid;grid-template-columns:22px minmax(0,1fr) 210px 140px;gap:8px;align-items:center;padding:6px 0;border-top:1px solid var(--bd1)}',
+  '#meetings-main .mt-up{border:1px solid var(--bd1);border-radius:10px;padding:8px 12px;margin-top:12px;background:var(--s1)}',
+  '#meetings-main .mt-up-h{font-size:12px;font-weight:700;color:var(--t2);margin-bottom:2px}#meetings-main .mt-up-h span{font-weight:400}',
+  '#meetings-main .mt-up-r{display:flex;gap:10px;align-items:center;padding:5px 0;border-top:1px solid var(--bd1)}#meetings-main .mt-up-h+.mt-up-r{border-top:0}',
+  '#meetings-main .mt-up-r .w{font-size:12px;color:var(--t2);width:150px;flex:none}',
+  '#meetings-main .mt-up-r .t{flex:1;min-width:0;font-size:13px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}',
+  '@media (max-width:600px){#meetings-main .mt-up-r .w{width:96px}}',
+  '#mt-modal .mt-pp-head{font-size:14px;line-height:1.6;margin:0 0 10px}',
+  '#mt-modal .mt-pp-s h3{font-size:13px;font-weight:700;margin:12px 0 4px}#mt-modal .mt-pp-s ul{margin:0;padding-left:20px;font-size:13px;line-height:1.55}#mt-modal .mt-pp-s li{margin:2px 0}',
+  '#mt-modal .mt-pp-src{display:flex;gap:6px;flex-wrap:wrap}',
+  '#mt-modal .mt-pp-wait{padding:22px 4px;font-size:13px;display:flex;gap:10px;align-items:center}',
+  '#mt-modal .mt-pp-spin{display:inline-block;width:16px;height:16px;border:2px solid var(--bd2);border-top-color:var(--ac);border-radius:50%;animation:mtSpin 1s linear infinite;flex:none}',
+  '@media (prefers-reduced-motion:reduce){#mt-modal .mt-pp-spin{animation:none}}',
+  '#mt-modal .mt-pp-warn{font-size:13px;line-height:1.5;padding:10px 12px;border-radius:8px;border:1px solid var(--bd2);background:var(--s2)}',
   '#mt-modal .ap-sec{font-size:12px;font-weight:700;color:var(--t2);margin:14px 0 4px}',
   '@media (max-width:700px){#meetings-main .mt-turn{grid-template-columns:1fr;gap:2px}#mt-modal .f2{grid-template-columns:1fr}#mt-modal .ap-row{grid-template-columns:22px minmax(0,1fr)}#mt-modal .ap-row .o,#mt-modal .ap-row .d{grid-column:2}}'
   ].join('\n');
@@ -229,7 +242,9 @@ function _mtListHtml(){
   var sub=MT.list.length?MT.list.length+' meeting'+(MT.list.length===1?'':'s')+(working?' · '+working+' being worked on':''):'Turn a transcript or a recording into notes, tasks and a follow-up';
   var head='<div class="ph-r" style="margin-bottom:6px;gap:8px;flex-wrap:wrap"><div><h1 style="font-size:22px;font-weight:700;display:inline-flex;align-items:center;gap:8px">'+_icon('users',22,'var(--page-accent)')+'Meetings</h1><div class="mt-sub">'+esc(sub)+'</div></div>'+
     '<div class="mt-acts">'+(MT.list.length?'<input class="inp" type="search" data-mt="q" aria-label="Search meetings" placeholder="Search meetings" value="'+esc(MT.q)+'" style="height:32px;width:200px;font-size:12px">':'')+
+    '<button type="button" class="btn btn-s" style="height:32px;font-size:12px" title="Recap and prep emails"'+_act('mtEmails',[])+'>✉ Emails</button>'+
     '<button type="button" class="btn btn-p" style="height:32px;font-size:12px"'+_act('mtNew',[])+'>＋ Add a meeting</button></div></div>';
+  head+=_mtUpcomingHtml();
   if(!MT.loaded&&!MT.err)return head+'<div class="mt-wait"><span class="lu-skel rows" role="status" aria-label="Loading"><i></i><i></i><i></i><i></i></span></div>';
   if(!MT.list.length){
     return head+'<div class="mt-card" style="margin-top:14px;text-align:center;padding:28px 18px">'+
@@ -264,7 +279,7 @@ function _mtDetailHtml(){
     '<span><label class="sr-only" for="mt-type" style="position:absolute;left:-9999px">Kind of meeting</label><select id="mt-type" class="inp" data-mt="type" style="height:28px;font-size:12px;width:auto;padding:0 26px 0 8px;line-height:26px"'+(busy?' disabled':'')+'>'+MT_TYPES.map(function(t){return '<option value="'+t[0]+'"'+(t[0]===m.sessionType?' selected':'')+'>'+esc(t[1])+'</option>';}).join('')+'</select></span>'+
     (m.eventRef?'<span class="mt-chip">📅 '+esc(m.eventRef.title)+'</span>':'')+(pn?'<span class="mt-chip">📁 '+esc(pn)+'</span>':'')+_mtStatusChip(m)+'</div>';
   var acts='<div class="mt-acts">'+
-    (r&&!busy?'<button type="button" class="btn btn-p" style="height:30px;font-size:12px"'+_act('mtApplyOpen',[])+'>File into LevelUp</button>':'')+
+    (r&&!busy?'<button type="button" class="btn btn-p" style="height:30px;font-size:12px"'+_act('mtApplyOpen',[])+'>File into LevelUp</button><button type="button" class="btn btn-s" style="height:30px;font-size:12px"'+_act('mtEmailRecap',[])+'>✉ Email me the recap</button>':'')+
     (!busy&&d.transcript&&d.transcript.length?'<button type="button" class="btn btn-s" style="height:30px;font-size:12px"'+_act('mtSpeakers',[])+'>Name the speakers</button><button type="button" class="btn btn-s" style="height:30px;font-size:12px"'+_act('mtRerun',[])+'>Read it again</button>':'')+
     '<button type="button" class="btn btn-s" style="height:30px;font-size:12px"'+_act('mtDelete',[m.id])+'>Delete</button></div>';
   var head=back+'<div class="mt-head"><h2>'+esc(m.title||'Meeting')+' <button type="button" class="btn btn-s" style="height:24px;font-size:11px;vertical-align:middle" aria-label="Rename this meeting"'+_act('mtRename',[])+'>Rename</button></h2>'+acts+'</div>'+meta;
@@ -649,6 +664,150 @@ function mtNewFromEvent(evId,day){
   mtNew({eventId:evId,date:day||_ymd(),title:title});
 }
 
+// ── Before and after a meeting (-348): the prep brief and the emails ────────
+// The brief is built on the server from this person's own earlier meetings,
+// tasks and notes (meetings.prep); nothing is stored. The emails go only to
+// the person (prefs.meetings: recapEmail, prepEmail {enabled, minutes}).
+var MT_PREP={ev:null,projectId:null,res:null,err:'',busy:false};
+var MT_LEADS=[15,30,60,120];
+function _mtAttendees(e){return (Array.isArray(e&&e.attendees)?e.attendees:[]).map(function(a){return typeof a==='string'?a:(a&&(a.name||a.displayName||a.email))||'';}).map(function(s){return String(s).trim().slice(0,160);}).filter(Boolean).slice(0,40);}
+function _mtHm(e){return e&&typeof e.hour==='number'?String(e.hour).padStart(2,'0')+':'+String(e.minute||0).padStart(2,'0'):'';}
+function _mtTimed(e){return !!(e&&typeof e.hour==='number'&&!e.isAllDay&&!e._cont);}
+/** Timed events from now to the end of the day after tomorrow, for "Coming up". */
+function _mtUpcoming(now){
+  now=now||new Date();
+  var out=[],nowMin=now.getHours()*60+now.getMinutes();
+  for(var k=0;k<3;k++){
+    var day=_ymd(new Date(now.getFullYear(),now.getMonth(),now.getDate()+k));
+    _mtDayEvents(day).forEach(function(e){
+      if(!_mtTimed(e))return;
+      var s=e.hour*60+(e.minute||0);
+      if(k===0&&s<nowMin-30)return;   // over (one that started under half an hour ago still shows)
+      out.push({ev:e,day:day,start:_mtHm(e),sort:k*1440+s});
+    });
+  }
+  out.sort(function(a,b){return a.sort-b.sort;});
+  return out.slice(0,6);
+}
+function _mtDayWord(day){
+  var t=_ymd(),d=new Date();d.setDate(d.getDate()+1);
+  if(day===t)return 'Today';if(day===_ymd(d))return 'Tomorrow';
+  try{return _pd(day).toLocaleDateString(undefined,{weekday:'short',month:'short',day:'numeric'});}catch(_){return day;}
+}
+function _mtUpcomingHtml(){
+  var up=_mtUpcoming();if(!up.length)return '';
+  return '<div class="mt-up" aria-label="Coming up"><div class="mt-up-h">Coming up <span>· a brief from your earlier meetings, tasks and notes</span></div>'+up.map(function(u){
+    return '<div class="mt-up-r"><span class="w">'+esc(_mtDayWord(u.day)+' '+u.start)+'</span><span class="t">'+esc(u.ev.title)+'</span>'+
+      '<button type="button" class="btn btn-s" style="height:26px;font-size:11px" aria-label="'+esc('Prep brief for '+u.ev.title)+'"'+_act('mtPrep',[String(u.ev.id),u.day])+'>📋 Prep</button></div>';
+  }).join('')+'</div>';
+}
+function _mtFindEvent(evId,day){
+  var e=_mtDayEvents(day).find(function(x){return String(x.id)===String(evId);});
+  if(!e)try{var hit=typeof _findCalEventById==='function'?_findCalEventById(evId):null;if(hit&&hit.ev)e=hit.ev;}catch(_){}
+  return e||null;
+}
+/** The brief for one calendar event (evId on day). */
+function mtPrep(evId,day){
+  _mtCss();
+  day=day||_ymd();
+  var e=_mtFindEvent(evId,day);
+  if(!e){_mtToast('That event could not be found','It may have been moved or deleted.','error');return;}
+  var ev={id:String(e.id),title:String(e.title||'Meeting').slice(0,300),date:day,attendees:_mtAttendees(e)};
+  if(_mtTimed(e))ev.start=_mtHm(e);
+  var pid=e.projectId!=null&&e.projectId!==''?e.projectId:null;
+  MT_PREP={ev:ev,projectId:pid,res:null,err:'',busy:true};
+  _mtPrepPaint();
+  _trpc('meetings.prep',{event:ev,projectId:pid},'mutation').then(function(r){
+    if(MT_PREP.ev!==ev)return;MT_PREP.res=r;MT_PREP.busy=false;_mtPrepPaint();
+  }).catch(function(err){
+    if(MT_PREP.ev!==ev)return;MT_PREP.err=String(err&&err.message||err||'The brief could not be made.');MT_PREP.busy=false;_mtPrepPaint();
+  });
+}
+/** From a calendar event's window. */
+function mtPrepFromEvent(evId,day){if(typeof closeModal==='function')closeModal();mtPrep(evId,day);}
+function mtPrepRetry(){var p=MT_PREP;if(p&&p.ev)mtPrep(p.ev.id,p.ev.date);}
+function _mtPrepPaint(){_mtModal(_mtPrepHtml(),true,'Prep brief');}
+function _mtPrepHtml(){
+  var p=MT_PREP,ev=p.ev;
+  var close='<button type="button" class="btn btn-s" style="height:26px;font-size:11px"'+_act('mtCloseModal',[])+'>✕ Close</button>';
+  var h='<h2><span style="min-width:0;overflow-wrap:anywhere">📋 Prep: '+esc(ev.title)+'</span> '+close+'</h2><div class="hint" style="margin:-8px 0 12px">'+esc(_mtDayWord(ev.date)+(ev.start?' · '+ev.start:''))+'</div>';
+  if(p.busy)return h+'<div class="mt-pp-wait" role="status"><span class="mt-pp-spin" aria-hidden="true"></span>Looking through your earlier meetings, tasks and notes…</div>';
+  if(p.err)return h+'<div class="mt-pp-warn" role="alert">'+esc(p.err)+'</div><div class="acts"><button type="button" class="btn btn-p"'+_act('mtPrepRetry',[])+'>Try again</button></div>';
+  var r=p.res||{},b=r.brief||{};
+  if(b.empty)return h+'<p style="font-size:13px;line-height:1.6">Nothing earlier was found for this meeting: no earlier meeting with the same name or people, and no project with open work.</p>'+
+    '<p class="hint">After this meeting, add its transcript on the Meetings page. The next brief for it will start from there.</p><div class="acts">'+close+'</div>';
+  var sec=function(t,l){return l&&l.length?'<div class="mt-pp-s"><h3>'+esc(t)+'</h3><ul>'+l.map(function(x){return '<li>'+esc(x)+'</li>';}).join('')+'</ul></div>':'';};
+  var src=[];
+  if(r.meetings&&r.meetings.length)src.push('<div class="mt-pp-s"><h3>Earlier meetings</h3><div class="mt-pp-src">'+r.meetings.map(function(m){return '<button type="button" class="btn btn-s" style="height:26px;font-size:11px"'+_act('mtPrepOpen',[m.id])+'>'+esc(m.title+' · '+_ymd(new Date(Number(m.at)||0)))+'</button>';}).join('')+'</div></div>');
+  var also=[];if(r.openTasks&&r.openTasks.length)also.push(r.openTasks.length+' open task'+(r.openTasks.length===1?'':'s'));if(r.notes&&r.notes.length)also.push(r.notes.length+' note'+(r.notes.length===1?'':'s'));
+  return h+(b.headline?'<p class="mt-pp-head">'+esc(b.headline)+'</p>':'')+
+    sec('Last time',b.lastTime)+sec('Still open',b.openItems)+sec('Questions to ask',b.questions)+sec('Suggested agenda',b.agenda)+src.join('')+
+    '<p class="hint">'+esc('From your own LevelUp'+(r.project?' and the project '+r.project.name:'')+(also.length?' ('+also.join(', ')+')':'')+'. Only you see this.')+
+    (b.ai?'':' Written without AI (it isn’t set up, or today’s allowance is used up), so these are the facts as they stand.')+'</p>'+
+    '<div class="acts"><button type="button" class="btn btn-s"'+_act('mtPrepCopy',[])+'>Copy</button><button type="button" class="btn btn-p"'+_act('mtPrepSave',[])+'>Save as a note</button></div>';
+}
+function mtPrepOpen(id){
+  mtCloseModal();
+  if(typeof curScreen!=='undefined'&&curScreen!=='meetings'&&typeof nav==='function')nav('meetings');
+  setTimeout(function(){mtOpen(Number(id));},typeof curScreen!=='undefined'&&curScreen==='meetings'?0:250);
+}
+function mtPrepCopy(){
+  var md=MT_PREP.res&&MT_PREP.res.markdown;if(!md)return;
+  try{navigator.clipboard.writeText(md).then(function(){_mtToast('Copied','The brief is on the clipboard.','success');},function(){_mtToast('Could not copy','Select the text and copy it instead.','error');});}catch(_){_mtToast('Could not copy','Select the text and copy it instead.','error');}
+}
+/** The brief as a meeting note, linked to the event (and the project). */
+function _mtPrepNote(ev,md,project,env){
+  var n={id:env.noteId,title:('Prep — '+ev.title+' — '+ev.date).slice(0,300),body:'',bodyHtml:'',noteType:'Meeting',para:'Resource',source:'Meeting prep',tags:['meeting','prep'],
+    updated:env.now,starred:false,meetings:[{id:ev.id,title:ev.title,date:ev.date}],linkedTaskIds:[],createdBy:env.meName||'',createdAt:env.now};
+  if(env.folderId!=null)n.folderId=env.folderId;
+  if(project&&project.id!=null)n.linkedProjectIds=[project.id];
+  return n;
+}
+function mtPrepSave(){
+  var p=MT_PREP,r=p.res;if(!r||!r.markdown||!p.ev)return;
+  if(!Array.isArray(D.notes))D.notes=[];
+  var folder=null;try{folder=(typeof _noteFolders==='function'?_noteFolders():[]).find(function(f){return /meeting/i.test(f.name||'');})||null;}catch(_){folder=null;}
+  var n=_mtPrepNote(p.ev,r.markdown,r.project,{noteId:nextId(D.notes),now:new Date().toISOString(),meName:_mtMeName(),folderId:folder?folder.id:null});
+  D.notes.push(n);
+  if(typeof _noteSetMd==='function')_noteSetMd(n,r.markdown);else n.body=r.markdown;
+  save('notes');
+  mtCloseModal();
+  var id=n.id;
+  if(typeof toast==='function')toast({type:'success',title:'Saved as a note',msg:n.title,duration:8000,actions:[{label:'Open the note',primary:true,onClick:function(){if(typeof nav==='function')nav('notes');setTimeout(function(){if(typeof showNoteInEditor==='function')showNoteInEditor(id);},200);}}]});
+}
+function mtEmailRecap(){
+  var d=MT.detail;if(!d||!d.meeting)return;
+  _trpc('meetings.emailRecap',{id:d.meeting.id},'mutation').then(function(){_mtToast('Recap sent','It is on its way to your own email address.','success');})
+    .catch(function(e){_mtToast('The recap was not sent',String(e&&e.message||e),'error');});
+}
+function _mtMailPrefs(){
+  var p=(D.prefs&&D.prefs.meetings)||{},pe=p.prepEmail||{};
+  return {recap:p.recapEmail!==false,prep:pe.enabled===true,minutes:MT_LEADS.indexOf(Number(pe.minutes))>=0?Number(pe.minutes):30};
+}
+function mtEmails(){
+  _mtCss();
+  var c=_mtMailPrefs();
+  var html='<h2>Meeting emails <button type="button" class="btn btn-s" style="height:26px;font-size:11px"'+_act('mtCloseModal',[])+'>✕ Close</button></h2>'+
+    '<p class="hint" style="margin:-4px 0 14px">These go only to you, at your own address. LevelUp never emails the other people in a meeting.</p>'+
+    '<div class="f"><label class="mt-chk"><input type="checkbox" id="mt-em-recap"'+(c.recap?' checked':'')+'><span><b>Email me the recap</b> when a meeting is ready: the summary, decisions, action items and open questions.</span></label></div>'+
+    '<div class="f"><label class="mt-chk"><input type="checkbox" id="mt-em-prep"'+(c.prep?' checked':'')+'><span><b>Email me a prep brief</b> before meetings on my calendar that have something behind them: earlier meetings with the same name or people, open tasks or notes.</span></label></div>'+
+    '<div class="f" style="max-width:240px"><label for="mt-em-min">How long before</label><select id="mt-em-min" class="inp">'+MT_LEADS.map(function(m){return '<option value="'+m+'"'+(m===c.minutes?' selected':'')+'>'+(m<60?m+' minutes':m/60+' hour'+(m===60?'':'s'))+' before</option>';}).join('')+'</select></div>'+
+    '<p class="hint">A brief is written by AI, so each one uses a little of the workspace’s AI allowance. Meetings with nothing behind them get no email.</p>'+
+    '<div class="acts"><button type="button" class="btn btn-s"'+_act('mtCloseModal',[])+'>Cancel</button><button type="button" class="btn btn-p"'+_act('mtEmailsSave',[])+'>Save</button></div>';
+  _mtModal(html,false,'Meeting emails');
+}
+function mtEmailsSave(){
+  var g=function(id){var e=document.getElementById(id);return !!(e&&e.checked);};
+  D.prefs=D.prefs||{};
+  var m=Object.assign({},D.prefs.meetings||{});
+  m.recapEmail=g('mt-em-recap');
+  m.prepEmail={enabled:g('mt-em-prep'),minutes:Number(_mtVal('mt-em-min'))||30};
+  D.prefs.meetings=m;
+  save('prefs');
+  mtCloseModal();
+  _mtToast('Saved',(m.recapEmail?'Recaps on':'Recaps off')+' · '+(m.prepEmail.enabled?'prep briefs '+m.prepEmail.minutes+' minutes before':'no prep briefs'),'success');
+}
+
 // ── Settings → AI Features: the speech-to-text key ──────────────────────────
 // Settings (app-part2.js renderSettingsHTML) leaves an empty, hidden
 // #mt-speech-card; this file fills it whenever Settings is drawn (an observer
@@ -755,9 +914,26 @@ function mtSpeechTest(){
         b.setAttribute('data-act','mtNewFromEvent');b.setAttribute('data-a',JSON.stringify([String(id),day]));
         b.title='Turn this meeting’s transcript or recording into notes, tasks and a follow-up';b.textContent='🎙 Add transcript';
         notes.parentNode.insertBefore(b,notes.nextSibling);
+        var pb=document.createElement('button');pb.type='button';pb.className=notes.className;pb.style.cssText=notes.style.cssText;pb.setAttribute('data-mt-prep','1');
+        pb.setAttribute('data-act','mtPrepFromEvent');pb.setAttribute('data-a',JSON.stringify([String(id),day]));
+        pb.title='What happened the last times, what is still open, and what to ask';pb.textContent='📋 Prep brief';
+        b.parentNode.insertBefore(pb,b.nextSibling);
       }
     }catch(_){}return r;};
   }
+  // ?meeting=<id> (the recap email) opens that meeting; ?meeting=prep (the prep email) the page
+  try{
+    var q=new URLSearchParams(location.search),dl=q.get('meeting');
+    if(dl&&(/^\d+$/.test(dl)||dl==='prep')){
+      q.delete('meeting');history.replaceState(null,'',location.pathname+(q.toString()?'?'+q:'')+location.hash);
+      var tries=0,go=function(){
+        if(++tries>600)return;
+        if(!(typeof D!=='undefined'&&D.creds&&D.creds.userId)||typeof nav!=='function'){setTimeout(go,500);return;}
+        nav('meetings');if(dl!=='prep')setTimeout(function(){mtOpen(Number(dl));},300);
+      };
+      setTimeout(go,800);
+    }
+  }catch(_){}
   // inputs (no inline handlers): search boxes, the kind of meeting, the add dialog's fields
   document.addEventListener('input',function(e){
     var t=e.target,k=t&&t.getAttribute&&t.getAttribute('data-mt');

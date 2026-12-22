@@ -424,6 +424,7 @@ async function startServer() {
     void import('./mailSync').then((m) => m.startMailJob()).catch(e => console.error('[startup] mail job failed:', e));
     // -347: meetings waiting to be turned into text and summarized (resumed after a restart), and their 30-day trash.
     void import('./meetingJob').then((m) => m.startMeetingJob()).catch(e => console.error('[startup] meeting job failed:', e));
+    void import('./meetingEmail').then((m) => m.startMeetingMailJob()).catch(e => console.error('[startup] meeting email job failed:', e));
     // File moves between a workspace's storages (-283): a stored job worked through in slices, resumed after a restart.
     try { void import('./workspaceFiles').then((m) => m.startFileMoveJob()).catch(e => console.error('[startup] file-move job failed:', e)); } catch (e) { console.error('[startup] file-move job failed:', e); }
     // Daily (-279): trial / failed-payment reminders to owners, seat counts of per-seat plans, stale sign-up requests.

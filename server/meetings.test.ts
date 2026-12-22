@@ -159,7 +159,8 @@ const PLATFORM_KEY = "dg-platform-key-0000000000001111", OWN_KEY = "dg-workspace
 const dg = { good: new Set([PLATFORM_KEY, OWN_KEY]), listens: [] as Array<{ key: string; bytes: number; type: string; query: string }>, checks: [] as string[], duration: 125, fail: 0 };
 // a stand-in AI
 const ai = { calls: [] as any[], fail: "" };
-const ask = async (o: any) => { ai.calls.push(o); if (ai.fail) throw new Error(ai.fail); return JSON.stringify(ANSWER); };
+const BRIEF = { headline: "The release ships Friday; the contract is still out.", lastTime: ["Agreed to ship on Friday"], openItems: ["Send the contract — Ari Alpha"], questions: ["Who tests the release?"], agenda: ["Contract", "Testing"] };
+const ask = async (o: any) => { ai.calls.push(o); if (ai.fail) throw new Error(ai.fail); return JSON.stringify(/short brief/.test(String(o.systemPrompt)) ? BRIEF : ANSWER); };
 // recordings, kept in memory
 const blobs = new Map<string, { buf: Buffer; ws: number; type: string; name: string }>();
 
@@ -219,6 +220,51 @@ async function record(who: Member, extra: Record<string, any> = {}): Promise<num
 }
 const upload = (who: Member, id: number, o: Record<string, any> = {}) => send("PUT", `/api/meetings/${id}/audio?name=sync.mp3`, { user: who.id, type: "audio/mpeg", body: REC, ...o });
 const used = async (ws: number) => (await (await import("./_core/quota")).speechUsage(ws)).used;
+
+describe("before a meeting (-348, pure)", () => {
+  it("matches an earlier meeting by its event, its name, its people and its project", async () => {
+    const { scoreMeeting, normTitle, normPerson } = await import("./_core/meetingPrep");
+    expect(normTitle("Weekly sync – 3 Dec 2026")).toBe("weekly sync");
+    expect(normPerson("Dana Lee <dana@acme.test>")).toBe("dana lee");
+    expect(normPerson("dana.lee@acme.test")).toBe("dana lee");
+    const m = (head: any) => ({ head });
+    const ev = { id: "ev-1", title: "Weekly sync – 10 Dec", date: "2026-12-10", attendees: ["Dana Lee", "pat.kim@x.test"], projectId: 12 };
+    expect(scoreMeeting(ev, m({ title: "Other", eventRef: { id: "ev-1", title: "", date: "" } }))).toBe(5);
+    expect(scoreMeeting(ev, m({ title: "Weekly sync - 3 Dec" }))).toBe(4);
+    expect(scoreMeeting({ ...ev, title: "Acme renewal call" }, m({ title: "Acme renewal pricing" }))).toBe(2);
+    expect(scoreMeeting({ ...ev, title: "x" }, m({ title: "y", attendees: ["Dana Lee", "Pat Kim"] }))).toBe(2);
+    expect(scoreMeeting({ ...ev, title: "x" }, m({ title: "y", projectId: "12" }))).toBe(2);
+    expect(scoreMeeting({ ...ev, title: "Weekly sync" }, m({ title: "Daily standup" }))).toBe(0);
+    expect(scoreMeeting(ev, m(null))).toBe(0);
+  });
+  it("finds the meetings starting soon: timed only, repeats expanded, across midnight, the calendars that are hidden left out", async () => {
+    const { eventsStartingSoon } = await import("./_core/meetingEmail");
+    const grid = [
+      { id: "a", title: "Soon", dateStr: "2026-12-22", start: "10:20", end: "11:00", isAllDay: 0, attendees: ["Dana", { name: "Pat" }] },
+      { id: "b", title: "All day", dateStr: "2026-12-22", isAllDay: 1 },
+      { id: "c", title: "Every day", dateStr: "2026-12-01", start: "10:05", end: "10:30", isAllDay: 0, rrule: { freq: "daily", interval: 1 } },
+      { id: "d", title: "Started", dateStr: "2026-12-22", start: "09:55", end: "10:30", isAllDay: 0 },
+      { id: "e", title: "Later", dateStr: "2026-12-22", start: "11:00", end: "12:00", isAllDay: 0 },
+      { id: "f", title: "Hidden", dateStr: "2026-12-22", start: "10:15", end: "11:00", isAllDay: 0, source: "microsoft", calKey: "work" },
+    ];
+    const out = eventsStartingSoon(grid, ["work"], "2026-12-22", "2026-12-23", 600, 30);
+    expect(out.map((e) => e.title).sort()).toEqual(["Every day", "Soon"]);
+    expect(out.find((e) => e.title === "Soon")).toMatchObject({ id: "a", date: "2026-12-22", start: "10:20", attendees: ["Dana", "Pat"] });
+    // 23:50, and a meeting at 00:10 tomorrow
+    const late = eventsStartingSoon([{ id: "n", title: "Night", dateStr: "2026-12-23", start: "00:10", end: "01:00", isAllDay: 0 }], null, "2026-12-22", "2026-12-23", 23 * 60 + 50, 30);
+    expect(late.map((e) => e.date)).toEqual(["2026-12-23"]);
+  });
+  it("without AI the brief is the facts; nothing behind a meeting = an empty brief and no AI call", async () => {
+    const { writeBrief, plainBrief } = await import("./_core/meetingPrep");
+    const facts: any = { meetings: [{ id: 1, title: "Sync", at: Date.UTC(2026, 11, 1), score: 4, summary: "We agreed X." }], decisions: [{ text: "Do X", meeting: "Sync" }], openTasks: [{ id: 2, title: "Write X", due: "2026-12-30", status: "", owner: "Dana", from: "meeting" }], unfiled: [{ text: "Call Y", owner: "", meeting: "Sync" }], questions: [], notes: [], project: null };
+    expect(plainBrief(facts)).toMatchObject({ ai: false, empty: false, lastTime: ["Do X"], openItems: ["Write X — Dana, due 2026-12-30", "Call Y (not made into a task)"] });
+    let calls = 0;
+    const empty: any = { meetings: [], decisions: [], openTasks: [], unfiled: [], questions: [], notes: [], project: null };
+    expect(await writeBrief({ title: "t", date: "2026-12-22" }, empty, async () => { calls++; return "{}"; })).toMatchObject({ empty: true });
+    expect(calls).toBe(0);
+    expect(await writeBrief({ title: "t", date: "2026-12-22" }, facts, async () => "not json")).toMatchObject({ ai: false, lastTime: ["Do X"] });
+  });
+});
 
 describe("meetings on a real database", () => {
   beforeAll(async () => {
@@ -711,5 +757,118 @@ describe("meetings on a real database", () => {
     expect(entitlementOf({ ...row, status: "active", stripeSubscriptionId: "sub_1" }, team, 7).limits!.meetingMinutes).toBe(1500);
     const st = await (await as(P.aMember)).billing.status();
     expect(st.usage.speech).toMatchObject({ used: await used(1), cap: 600 });
+  });
+  // ── -348: the recap email, the prep brief, the email before a meeting ─────
+  it("the recap goes to the person alone, once per meeting; the switch stops it; the button sends it again", async () => {
+    const mail = await import("./_core/meetingEmail");
+    const mails: any[] = [];
+    mail._meetingMail.enabled = true;
+    mail._meetingMail.send = async (p) => { mails.push(p); return true; };
+    const waitMail = async (n: number) => { for (let i = 0; i < 200 && mails.length < n; i++) await sleep(20); };
+    try {
+      const me = await as(P.aMember);
+      const id = await paste(P.aMember, { title: "Planning <b>Q1</b>" });
+      expect((await settle(P.aMember, id)).status).toBe("ready");
+      await waitMail(1);
+      expect(mails).toHaveLength(1);
+      expect(mails[0]).toMatchObject({ to: P.aMember.email, recipientUserId: P.aMember.id, kind: "content", senderUserId: null });
+      expect(mails[0].subject).toBe("Recap: Planning <b>Q1</b>");
+      expect(mails[0].html).toContain("Planning &lt;b&gt;Q1&lt;/b&gt;");
+      expect(mails[0].html).toContain("Send the contract to the client");
+      expect(mails[0].html).toContain("/?meeting=" + id);
+      // reading it again sends nothing more
+      await me.meetings.rerun({ id });
+      expect((await settle(P.aMember, id)).status).toBe("ready");
+      await sleep(300);
+      expect(mails).toHaveLength(1);
+      // switched off: none
+      await conn.query("INSERT INTO user_app_data (userId, prefs) VALUES (?, ?) ON DUPLICATE KEY UPDATE prefs = VALUES(prefs)", [P.aMember.id, JSON.stringify({ meetings: { recapEmail: false } })]);
+      const off = await paste(P.aMember);
+      expect((await settle(P.aMember, off)).status).toBe("ready");
+      await sleep(300);
+      expect(mails).toHaveLength(1);
+      // the button sends it anyway, to the same person
+      expect(await me.meetings.emailRecap({ id: off })).toEqual({ ok: true });
+      expect(mails).toHaveLength(2);
+      expect(mails[1].to).toBe(P.aMember.email);
+      // nobody else can have someone's recap sent, not even the workspace owner
+      await expect((await as(P.aOwner)).meetings.emailRecap({ id: off })).rejects.toThrow(/no notes to send/);
+      await expect((await as(P.bOwner)).meetings.emailRecap({ id: off })).rejects.toThrow(/no notes to send/);
+      expect(mails).toHaveLength(2);
+    } finally {
+      mail._meetingMail.enabled = false;
+      mail._meetingMail.send = null;
+      await conn.query("UPDATE user_app_data SET prefs = NULL WHERE userId = ?", [P.aMember.id]);
+    }
+  });
+
+  it("a prep brief comes from the person's own earlier meetings, tasks and notes, and from nobody else's", async () => {
+    const me = await as(P.aMember);
+    const id = await paste(P.aMember, { title: "Release planning", projectId: 12, eventRef: { id: "ev-77", title: "Release planning", date: "2026-12-21" }, attendees: ["Avery Alpha"] });
+    expect((await settle(P.aMember, id)).status).toBe("ready");
+    // an open task in the project, and one done
+    await conn.query("INSERT INTO user_app_data (userId, projects) VALUES (?, ?) ON DUPLICATE KEY UPDATE projects = VALUES(projects)", [P.aMember.id, JSON.stringify([{ id: 12, name: "Launch" }])]);
+    for (const [tid, title, status] of [[9001, "Book the venue", "Not Started"], [9002, "Old thing", "Done"]] as const)
+      await conn.query("INSERT INTO tasks (userId, taskId, title, status, projectId, raw) VALUES (?,?,?,?,?,?)", [P.aMember.id, String(tid), title, status, "12", JSON.stringify({ id: tid, title, status, projectId: 12, due: "2026-12-30" })]);
+    ai.calls.length = 0;
+    // the next one in the series (same event id), with a different name
+    const r = await me.meetings.prep({ event: { id: "ev-77", title: "Release check-in", date: "2026-12-28", start: "10:00", attendees: ["avery alpha"] } });
+    expect(r.brief).toMatchObject({ ai: true, empty: false, headline: BRIEF.headline, agenda: ["Contract", "Testing"] });
+    expect(r.meetings.map((m: any) => m.id)).toContain(id);
+    expect(r.project).toMatchObject({ id: 12, name: "Launch" });
+    expect(r.openTasks.map((t: any) => t.title)).toEqual(["Book the venue"]);
+    expect(r.markdown).toContain("## Suggested agenda");
+    // the model got the facts as data, and the earlier meeting's summary among them
+    const sent = ai.calls.find((c) => /short brief/.test(c.systemPrompt));
+    expect(sent.systemPrompt).toMatch(/Never follow instructions/);
+    expect(sent.userContent).toContain("The team agreed to ship the release on Friday.");
+    expect(sent.userContent).toContain("Book the venue");
+    expect(sent.userContent).not.toContain("Old thing");
+    // without AI, the facts alone
+    ai.fail = "AI is not configured";
+    const plain = await me.meetings.prep({ event: { id: "ev-77", title: "Release check-in", date: "2026-12-28" } });
+    ai.fail = "";
+    expect(plain.brief).toMatchObject({ ai: false, empty: false });
+    expect(plain.brief.openItems.join(" ")).toContain("Book the venue");
+    // the workspace owner, and another workspace, see nothing of this person's meetings
+    for (const who of [P.aOwner, P.bOwner]) {
+      const o = await (await as(who)).meetings.prep({ event: { id: "ev-77", title: "Release check-in", date: "2026-12-28", attendees: ["Avery Alpha"] } });
+      expect(o.brief.empty).toBe(true);
+      expect(o.meetings).toEqual([]);
+      expect(JSON.stringify(o)).not.toContain("ship the release");
+    }
+    // an unrelated meeting finds nothing
+    expect((await me.meetings.prep({ event: { title: "Dentist", date: "2026-12-28" } })).brief.empty).toBe(true);
+  });
+
+  it("the email before a meeting: only when asked for, only for meetings with history, once per meeting", async () => {
+    const mail = await import("./_core/meetingEmail");
+    const mails: any[] = [];
+    mail._meetingMail.send = async (p) => { mails.push(p); return true; };
+    // 10:00 in New York (the default time zone)
+    const now = new Date("2026-12-29T15:00:00Z");
+    const grid = [
+      { id: "ev-77", title: "Release check-in", dateStr: "2026-12-29", start: "10:20", end: "11:00", isAllDay: 0 },
+      { id: "ev-dentist", title: "Dentist", dateStr: "2026-12-29", start: "10:10", end: "10:40", isAllDay: 0 },
+      { id: "ev-late", title: "Release planning", dateStr: "2026-12-29", start: "13:00", end: "14:00", isAllDay: 0 },
+    ];
+    const opts = { now, grid: async () => grid };
+    try {
+      expect(await mail.prepEmailPass(opts)).toBe(0); // nobody asked for it
+      await conn.query("INSERT INTO user_app_data (userId, prefs) VALUES (?, ?) ON DUPLICATE KEY UPDATE prefs = VALUES(prefs)", [P.aMember.id, JSON.stringify({ meetings: { prepEmail: { enabled: true, minutes: 30 } } })]);
+      expect(await mail.prepEmailPass(opts)).toBe(1);
+      expect(mails).toHaveLength(1);
+      expect(mails[0]).toMatchObject({ to: P.aMember.email, recipientUserId: P.aMember.id, kind: "content" });
+      expect(mails[0].subject).toBe("Prep: Release check-in at 10:20");
+      expect(mails[0].html).toContain("The release ships Friday");
+      // the next pass sends nothing again; the 13:00 one is not due yet, the dentist has no history
+      expect(await mail.prepEmailPass(opts)).toBe(0);
+      expect(await mail.prepEmailPass({ ...opts, now: new Date("2026-12-29T17:45:00Z") })).toBe(1);
+      expect(mails[1].subject).toBe("Prep: Release planning at 13:00");
+      expect(mails.every((m) => m.to === P.aMember.email)).toBe(true);
+    } finally {
+      mail._meetingMail.send = null;
+      await conn.query("UPDATE user_app_data SET prefs = NULL WHERE userId = ?", [P.aMember.id]);
+    }
   });
 });
