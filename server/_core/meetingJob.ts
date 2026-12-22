@@ -52,6 +52,15 @@ export const realIo: MeetingIo = {
   },
 };
 
+/** What a recorder (Hedy) wrote itself, as plain hints for the analysis (-349). */
+export function hintsOf(x: store.MeetingExtra | null | undefined): string | undefined {
+  if (!x) return undefined;
+  const L: string[] = [];
+  if (x.recap) L.push(`Recap: ${String(x.recap).slice(0, 2500)}`);
+  if (x.todos?.length) L.push("To-dos:", ...x.todos.slice(0, 30).map((t) => `- ${String(t.text).slice(0, 200)}${t.due ? ` (due ${t.due})` : ""}`));
+  if (x.minutes && !x.recap) L.push(`Minutes: ${String(x.minutes).slice(0, 2500)}`);
+  return L.length ? L.join("\n") : undefined;
+}
 const msg = (e: unknown) => String((e as any)?.message || e || "Something went wrong.").replace(/\s+/g, " ").slice(0, 280);
 const ymd = (ms: number) => new Date(ms).toISOString().slice(0, 10);
 
@@ -119,7 +128,7 @@ export async function processMeeting(userId: number, id: number, io: MeetingIo =
     const head = row.head || { title: "" };
     const result = await analyzeMeeting(
       transcriptText(texts.transcript, head.speakers || {}),
-      { title: head.title, date: ymd(row.at), sessionType: row.sessionType, attendees: head.attendees, people: await io.people(userId) },
+      { title: head.title, date: ymd(row.at), sessionType: row.sessionType, attendees: head.attendees, people: await io.people(userId), hints: hintsOf(texts.extra) },
       io.ask,
     );
     await store.saveResult(userId, id, result);

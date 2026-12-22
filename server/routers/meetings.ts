@@ -55,7 +55,7 @@ export const meetingsRouter = router({
   get: protectedProcedure.input(z.object({ id })).query(async ({ ctx, input }) => {
     const row = (await store.getMeeting(ctx.user.id, input.id)) || gone();
     const t = await store.getTexts(ctx.user.id, input.id);
-    return { meeting: rowOut(row as store.MeetingRow), transcript: t.transcript || [], result: t.result };
+    return { meeting: rowOut(row as store.MeetingRow), transcript: t.transcript || [], result: t.result, extra: t.extra };
   }),
 
   /** Only the status, for the page's "still working" check. */

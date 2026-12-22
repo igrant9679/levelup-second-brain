@@ -121,6 +121,7 @@ export const MCP_CALLS = new Set([
   "pm.bootstrap", "pm.recordUpsert", "pm.recordDelete", "pm.recordRestore", "pm.peopleUpsert", "pm.peopleArchive",
   "noteVersions.trash", "noteVersions.get",
   "oauthSync.accounts", "oauthSync.calendarWrite",
+  "aboutMe.get", // -349: read only; About me is changed in the app
   "mail.overview", "mail.sync", "mail.list", "mail.get", "mail.act", "mail.folderAdd", "mail.folderRename", "mail.folderRemove", "mail.drafts", "mail.draft", "mail.claudeDraft", "mail.claudeDraftRemove",
 ]);
 

@@ -5,7 +5,7 @@
  * schema's sealedJson columns.
  *
  *   status   queued → (transcribing →) analyzing → ready, or failed (with a message for the person)
- *   source   paste | file (a transcript file) | audio (a recording)
+ *   source   paste | file (a transcript file) | audio (a recording) | hedy (a Hedy session, -349)
  */
 import { and, asc, desc, eq, inArray, isNotNull, isNull, lt, ne, or, sql } from "drizzle-orm";
 import { getDb } from "../db";
@@ -13,7 +13,7 @@ import { meetingTexts, meetings } from "../../drizzle/schema";
 import type { Segment } from "./speech";
 
 export type MeetingStatus = "queued" | "transcribing" | "analyzing" | "ready" | "failed";
-export type MeetingSource = "paste" | "file" | "audio";
+export type MeetingSource = "paste" | "file" | "audio" | "hedy";
 export const SESSION_TYPES = ["general", "client", "oneonone", "project", "interview", "class", "brainstorm"] as const;
 export type SessionType = (typeof SESSION_TYPES)[number];
 
@@ -48,7 +48,11 @@ export interface MeetingRow {
   id: number; userId: number; status: MeetingStatus; source: MeetingSource; sessionType: string; at: number;
   durationSec: number; minutes: number; keepAudio: number; audioFile: string | null; audioType: string | null;
   tries: number; error: string | null; head: MeetingHead | null; createdAt: number; updatedAt: number; deletedAt: number | null;
+  /** where an imported meeting came from, e.g. "hedy:<sessionId>" (-349) */
+  extRef?: string | null;
 }
+/** What an outside recorder wrote itself (-349): shown beside LevelUp's result, and given to the AI as hints. */
+export interface MeetingExtra { from: string; recap?: string; minutes?: string; highlights?: Array<{ at?: number; title?: string; quote?: string; idea?: string }>; todos?: Array<{ text: string; due?: string; done?: boolean }> }
 
 export const TRASH_DAYS = 30;
 export const MAX_TRIES = 3;
@@ -75,17 +79,28 @@ export async function getMeeting(userId: number, id: number): Promise<MeetingRow
   return row || null;
 }
 
-export async function getTexts(userId: number, id: number): Promise<{ transcript: Segment[] | null; result: MeetingResult | null }> {
+export async function getTexts(userId: number, id: number): Promise<{ transcript: Segment[] | null; result: MeetingResult | null; extra: MeetingExtra | null }> {
   const db = await need();
   const [row] = await db.select().from(meetingTexts).where(and(eq(meetingTexts.userId, userId), eq(meetingTexts.meetingId, id))).limit(1);
-  return { transcript: Array.isArray(row?.transcript) ? row.transcript : null, result: row?.result && typeof row.result === "object" ? row.result : null };
+  return { transcript: Array.isArray(row?.transcript) ? row.transcript : null, result: row?.result && typeof row.result === "object" ? row.result : null, extra: row?.extra && typeof row.extra === "object" ? row.extra : null };
 }
 
-export async function createMeeting(userId: number, m: { head: MeetingHead; source: MeetingSource; sessionType: string; at: number; keepAudio?: boolean; status?: MeetingStatus; durationSec?: number }, now = Date.now()): Promise<number> {
+/** One of the member's meetings by where it came from ("hedy:<sessionId>"), trashed ones included. */
+export async function byExtRef(userId: number, extRef: string): Promise<MeetingRow | null> {
+  const db = await need();
+  const [row] = await db.select().from(meetings).where(and(eq(meetings.userId, userId), eq(meetings.extRef, extRef))).limit(1);
+  return row || null;
+}
+export async function saveExtra(userId: number, id: number, extra: MeetingExtra | null): Promise<void> {
+  const db = await need();
+  await db.insert(meetingTexts).values({ meetingId: id, userId, extra }).onDuplicateKeyUpdate({ set: { extra } });
+}
+
+export async function createMeeting(userId: number, m: { head: MeetingHead; source: MeetingSource; sessionType: string; at: number; keepAudio?: boolean; status?: MeetingStatus; durationSec?: number; extRef?: string | null }, now = Date.now()): Promise<number> {
   const db = await need();
   const r: any = await db.insert(meetings).values({
     userId, status: m.status || "queued", source: m.source, sessionType: m.sessionType, at: m.at, durationSec: Math.max(0, Math.round(m.durationSec || 0)),
-    keepAudio: m.keepAudio ? 1 : 0, head: m.head, createdAt: now, updatedAt: now,
+    keepAudio: m.keepAudio ? 1 : 0, head: m.head, createdAt: now, updatedAt: now, extRef: m.extRef ?? null,
   });
   return Number(r?.[0]?.insertId ?? r?.insertId);
 }

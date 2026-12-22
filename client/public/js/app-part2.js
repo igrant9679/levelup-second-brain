@@ -16,7 +16,7 @@ function renderSettingsHTML(){
   // (showSetTab hydration hooks, deep links from other screens), so inserting
   // a tab must never renumber the existing panels.
   const setNav=[
-    {ic:'user',lb:'Profile',id:'sp-0'},{ic:'settings',lb:'General',id:'sp-1'},
+    {ic:'user',lb:'Profile',id:'sp-0'},{ic:'brain',lb:'About me',id:'sp-16'},{ic:'settings',lb:'General',id:'sp-1'},
     {ic:'palette',lb:'Appearance',id:'sp-2'},{ic:'columns',lb:'Workspace',id:'sp-13'},
     {ic:'bell',lb:'Notifications',id:'sp-3'},{ic:'mail',lb:'Accounts',id:'sp-4'},
     {ic:'link',lb:'Integrations',id:'sp-5'},{ic:'barChart',lb:'Bank Connections',id:'sp-14'},
@@ -28,8 +28,8 @@ function renderSettingsHTML(){
   // Visual section breaks before these indexes (same pattern as the sidebar).
   // NB keys are LIST POSITIONS, not sp-N ids — inserting a row above a break
   // must shift the keys below it (Bank Connections at position 7 did; AI Coach
-  // at position 9 did too).
-  const setSections={1:'Preferences',5:'Connections',10:'Workspace & Data',15:'Admin'};
+  // at position 9 did too; About me (sp-16, -349) at position 1 shifted all four).
+  const setSections={2:'Preferences',6:'Connections',11:'Workspace & Data',16:'Admin'};
   const name=D.creds.userName||'Idris Grant';
   const email=D.creds.email||'idris@levelup.app';
   const initials=name.split(' ').map(w=>w[0]||'').join('').substring(0,2).toUpperCase();
@@ -1090,6 +1090,11 @@ function renderSettingsHTML(){
       <p style="font-size:11px;color:var(--t3);margin-bottom:8px">Last 20 runs of the daily OAuth token expiry check job.</p>
       <div id="admin-task-log" style="font-size:11px;color:var(--t3)"><span class="lu-skel rows" role="status" aria-label="Loading"><i></i><i></i><i></i><i></i></span></div>
     </div>
+  </div>
+  <!-- About me (rendered by app-coach.js _amRender, -349) --><div id="sp-16" class="sp" style="display:none">
+  <h3 style="font-size:14px;font-weight:600;margin-bottom:4px">🪪 About me</h3>
+  <p style="font-size:12px;color:var(--t2);margin-bottom:12px">A profile of you that LevelUp writes from your own workspace and keeps current every night. Private to you.</p>
+  <div id="about-me-body"><div style="font-size:12px;color:var(--t3)"><span class="lu-skel" role="status" aria-label="Loading"><i></i><i></i><i></i></span></div></div>
   </div>
   <!-- AI Coach (rendered by app-coach.js _coachRenderSettings) --><div id="sp-15" class="sp" style="display:none">
   <h3 style="font-size:14px;font-weight:600;margin-bottom:4px">🧭 AI Coach</h3>

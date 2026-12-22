@@ -27,6 +27,7 @@
 
 var COACH_AREAS=[
   {id:'basics',label:'You & your roles',learn:'what they do (every "hat": jobs, companies, side projects, family roles), what a typical week looks like, what they want LevelUp to help with most'},
+  {id:'career',label:'Career & experience',learn:'what they have done: roles held, companies and years, skills, credentials, achievements they are proud of, what they want next in their career'},
   {id:'work',label:'Work & business',learn:'their organisations and responsibilities, the projects/programs in flight, who they work with, what is stuck or keeping them up at night'},
   {id:'goals',label:'Goals & ambitions',learn:'what they want in 90 days, 1 year and 3–5 years — career, business, personal, health, relationships, money — and why each matters'},
   {id:'life',label:'Life & people',learn:'family and key relationships, commitments outside work, what recharges them, what they want more or less of'},
@@ -280,6 +281,8 @@ function _coachProfileText(max){
   var p=_coachPrefs().profile;var out=[];
   var fk=Object.keys(p.fields);if(fk.length)out.push(fk.map(function(k){return k+': '+p.fields[k];}).join(' · '));
   try{var cr=D.creds||{};var me=[];if(cr.jobTitle)me.push('job title: '+cr.jobTitle);if(cr.bio)me.push('bio/focus: '+String(cr.bio).slice(0,240));if(me.length)out.push(me.join(' · '));}catch(_){}
+  // About me (-349): LevelUp's profile of them, written from the whole workspace
+  try{if(typeof AM!=='undefined'&&AM.digest)out.push('ABOUT ME (LevelUp\'s profile of them):\n'+AM.digest);}catch(_){}
   var by={};p.facts.slice().reverse().forEach(function(f){(by[f.area]=by[f.area]||[]).push(f.text);});
   COACH_AREAS.map(function(a){return a.id;}).concat(Object.keys(by).filter(function(k){return !COACH_AREAS.some(function(a){return a.id===k;});})).forEach(function(k){if(by[k])out.push(k+': '+by[k].join(' | '));});
   var s=out.join('\n');
@@ -490,6 +493,179 @@ function _coachRefreshUI(){
   if(document.getElementById('coach-settings-body'))_coachRenderSettings();
 }
 
+// ─── About me (Settings → About me, sp-16, build -349) ─────────────────────
+// A profile of the person that the SERVER writes and keeps current every night from their own
+// workspace (server/_core/aboutMe.ts). Private to them. Their own words always win; every change
+// LevelUp makes is listed under "What changed" and can be undone. The AI coach reads a short
+// digest of it (_coachProfileText), Claude reads it through about_me, the meeting prep brief uses
+// "Who I am" and "Work in progress", and Hedy gets it only when the person switches that on.
+var AM={data:null,loading:null,err:'',busy:'',edit:null,log:null,logOff:0,resume:false,digest:'',sent:''};
+function _amGet(force){
+  if(AM.loading&&!force)return AM.loading;
+  AM.loading=_trpc('aboutMe.get',{}).then(function(r){AM.data=r;AM.err='';AM.digest=_amDigestOf(r);return r;}).catch(function(e){AM.err=(e&&e.message)||'About me could not be loaded.';return null;}).finally(function(){AM.loading=null;});
+  return AM.loading;
+}
+/** a short digest for the coach's prompt: who, goals, work, rhythm, lately, style */
+function _amDigestOf(r){
+  if(!r||!Array.isArray(r.sections))return '';
+  var want={identity:1,goals:1,work:1,workflow:1,recent:1,style:1};
+  return r.sections.filter(function(s){return want[s.id]&&s.text;}).map(function(s){return s.label+': '+String(s.text).replace(/\s+/g,' ').slice(0,420);}).join('\n').slice(0,1800);
+}
+/** name, job title and bio live in the browser (D.creds): hand them to the server when they change */
+function _amBasics(){
+  try{var c=D.creds||{};var b={name:String(c.userName||'').slice(0,120),jobTitle:String(c.jobTitle||'').slice(0,200),bio:String(c.bio||'').slice(0,2000)};var k=JSON.stringify(b);
+    if(k===AM.sent||!c.userId)return;AM.sent=k;_trpc('aboutMe.basics',b,'mutation').catch(function(){AM.sent='';});}catch(_){}
+}
+function _amWhen(ms){if(!ms)return 'never';var d=new Date(ms);return d.toLocaleDateString(undefined,{month:'short',day:'numeric'})+' '+d.toLocaleTimeString(undefined,{hour:'numeric',minute:'2-digit'});}
+function _amCard(title,inner,extra){return '<div class="am-card"'+(extra||'')+'><div class="am-ct">'+title+'</div>'+inner+'</div>';}
+function _amRender(){
+  var body=document.getElementById('about-me-body');if(!body)return;
+  _amCss();
+  var r=AM.data;
+  if(!r){body.innerHTML=AM.err?'<div class="am-err" role="alert">'+esc(AM.err)+' <button class="btn" style="height:26px;font-size:11px"'+_act('amReload',[])+'>Try again</button></div>':'<span class="lu-skel rows" role="status" aria-label="Loading"><i></i><i></i><i></i><i></i></span>';return;}
+  var any=r.sections.some(function(s){return s.text;});
+  var head='<div class="am-top">'+
+    '<label class="am-sw"><input type="checkbox" id="am-enabled" '+(r.enabled?'checked':'')+'> <span><b>Keep my profile up to date</b><br><small>Every night LevelUp reads what changed in your goals, projects, tasks, habits, journal, meetings, notes, Money and copied mail, and updates this. It uses your workspace’s AI allowance.</small></span></label>'+
+    '<div class="am-meta">Last updated: '+esc(_amWhen(r.lastRunAt))+(r.error?'<div class="am-err" role="alert">'+esc(r.error)+'</div>':'')+'</div>'+
+    '<div class="am-btns">'+
+      '<button class="btn btn-p" '+(AM.busy?'disabled':'')+_act('amRun',[false])+'>'+(AM.busy==='run'?'Updating…':'Update now')+'</button>'+
+      '<button class="btn" '+(AM.busy?'disabled':'')+_act('amRun',[true])+' title="Write every section again from the last 30 days">Rebuild</button>'+
+      '<button class="btn" '+_act('amResumeToggle',[])+'>'+(r.hasResume?'Replace résumé / LinkedIn':'Add résumé / LinkedIn')+'</button>'+
+      '<button class="btn" '+_act('amLogOpen',[''])+'>What changed'+(r.logCount?' ('+r.logCount+')':'')+'</button>'+
+    '</div>'+
+    '<div class="am-who">Private to you: not even your workspace owner can see it. Used by your AI coach, your meeting prep briefs, Claude (for the workspace owner’s own profile) and Hedy, only if you switch that on in Meetings → 🔗 Hedy. It never keeps passwords or account numbers, and Money is in round numbers.</div>'+
+  '</div>';
+  var resume=AM.resume?_amCard('📄 Your résumé or LinkedIn',
+    '<p class="am-p">Paste your résumé, or your LinkedIn About and Experience. LevelUp turns it into “Experience” and “Who I am”; the text itself stays private to you. The AI coach also asks about your career in the get-to-know-you interview.</p>'+
+    '<textarea id="am-resume" class="inp am-ta" rows="8" aria-label="Résumé or LinkedIn text" placeholder="Paste here…"></textarea>'+
+    '<div class="am-btns"><button class="btn btn-p" '+(AM.busy?'disabled':'')+_act('amResumeSave',[])+'>'+(AM.busy==='resume'?'Reading…':'Use this text')+'</button>'+
+    '<label class="btn" style="cursor:pointer">Upload a .docx<input type="file" id="am-resume-file" accept=".docx" hidden></label>'+
+    '<button class="btn" '+_act('amResumeToggle',[])+'>Cancel</button></div>'):'';
+  var secs=r.sections.map(function(s){
+    var editing=AM.edit===s.id;
+    var inner=editing
+      ?'<textarea id="am-ed" class="inp am-ta" rows="7" aria-label="'+esc(s.label)+'">'+esc(s.text)+'</textarea><div class="am-hint">Your own words. LevelUp will not change them; at most '+s.budget+' characters.</div>'+
+        '<div class="am-btns"><button class="btn btn-p" '+_act('amEditSave',[s.id])+'>Save</button><button class="btn" '+_act('amEditCancel',[])+'>Cancel</button>'+(s.yours?'<button class="btn" '+_act('amEditBack',[s.id])+' title="Let LevelUp write this section again">Hand back to LevelUp</button>':'')+'</div>'
+      :(s.text?'<div class="am-md">'+renderMd(s.text)+'</div>':'<div class="am-empty">Nothing yet.</div>')+
+        '<div class="am-btns am-sm"><button class="btn" '+_act('amEdit',[s.id])+'>Edit</button><button class="btn" '+_act('amLogOpen',[s.id])+'>What changed</button>'+(s.text?'<button class="btn" '+_act('amForget',[s.id])+'>Forget</button>':'')+'</div>';
+    return _amCard(esc(s.label)+(s.yours?' <span class="am-yours">your words</span>':''),inner,' data-am="'+esc(s.id)+'"');
+  }).join('');
+  var empty=!any?'<div class="am-empty-all">'+(r.enabled?'Your profile is being written. It appears here in a minute or two; press Update now if it doesn’t.':'Switch on “Keep my profile up to date” above and LevelUp writes your profile from your workspace. You can also write any section yourself.')+'</div>':'';
+  var log=AM.log?_amLogHtml():'';
+  body.innerHTML=head+resume+log+empty+'<div class="am-grid">'+secs+'</div>'+
+    '<div class="am-foot"><button class="btn btn-d" '+_act('amForgetAll',[])+'>Forget everything</button> <small>Removes the profile, its history and your résumé text, and switches learning off.</small></div>';
+  var cb=document.getElementById('am-enabled');if(cb)cb.onchange=function(){amToggle(cb.checked);};
+  var f=document.getElementById('am-resume-file');if(f)f.onchange=function(){if(f.files&&f.files[0])amResumeFile(f.files[0]);};
+}
+function _amLogHtml(){
+  var L=AM.log,lab={};(AM.data&&AM.data.sections||[]).forEach(function(s){lab[s.id]=s.label;});
+  var rows=(L.items||[]).map(function(e){
+    var who=e.by==='you'?'You':e.by==='undo'?'Undone':'LevelUp';
+    return '<div class="am-log-row"><div class="am-log-h"><b>'+esc(lab[e.section]||e.section)+'</b> · '+esc(who)+' · '+esc(_amWhen(e.at))+(e.by!=='undo'?' <button class="btn am-undo" '+_act('amUndo',[e.id])+'>Undo</button>':'')+'</div><div class="am-log-why">'+esc(e.why||'')+'</div>'+
+      '<details><summary>Show the change</summary><div class="am-diff"><div><small>Before</small><div>'+(e.before?esc(e.before).replace(/\n/g,'<br>'):'<i>(empty)</i>')+'</div></div><div><small>After</small><div>'+(e.after?esc(e.after).replace(/\n/g,'<br>'):'<i>(empty)</i>')+'</div></div></div></details></div>';
+  }).join('')||'<div class="am-empty">No changes yet.</div>';
+  var more=L.total>AM.logOff+(L.items||[]).length?'<button class="btn" '+_act('amLogMore',[])+'>Older changes</button>':'';
+  return _amCard('🕘 What changed'+(L.section?' — '+esc(lab[L.section]||L.section):'')+' <button class="btn am-x" '+_act('amLogClose',[])+' aria-label="Close">✕</button>',rows+'<div class="am-btns">'+(AM.logOff?'<button class="btn" '+_act('amLogPrev',[])+'>Newer</button>':'')+more+'</div>');
+}
+function amReload(){AM.err='';_amRender();_amGet(true).then(_amRender);}
+function amToggle(on){
+  AM.busy='toggle';
+  _trpc('aboutMe.setEnabled',{enabled:!!on},'mutation').then(function(r){AM.data=r;AM.digest=_amDigestOf(r);toast(on?'About me is on: your first profile is being written':'About me stops updating itself');
+    if(on)setTimeout(function(){_amGet(true).then(_amRender);},45000);}).catch(function(e){toast((e&&e.message)||'Could not change that');}).finally(function(){AM.busy='';_amRender();});
+}
+function amRun(full){
+  if(AM.busy)return;AM.busy='run';_amRender();
+  _trpc('aboutMe.runNow',{full:!!full},'mutation').then(function(r){AM.data=r;AM.digest=_amDigestOf(r);
+    toast(r.changed&&r.changed.length?'Updated: '+r.changed.length+' section'+(r.changed.length===1?'':'s'):r.skipped==='nothing-new'?'Nothing new since the last update':r.error||'Nothing changed');
+  }).catch(function(e){toast((e&&e.message)||'Could not update About me');}).finally(function(){AM.busy='';_amRender();});
+}
+function amResumeToggle(){AM.resume=!AM.resume;_amRender();if(AM.resume){var t=document.getElementById('am-resume');if(t)t.focus();}}
+function _amResumeSend(input){
+  AM.busy='resume';_amRender();
+  return _trpc('aboutMe.importResume',input,'mutation').then(function(r){AM.data=r;AM.digest=_amDigestOf(r);AM.resume=false;toast('Your experience is in About me');})
+    .catch(function(e){toast((e&&e.message)||'Could not read that');}).finally(function(){AM.busy='';_amRender();});
+}
+function amResumeSave(){var t=document.getElementById('am-resume');var v=t?t.value.trim():'';if(v.length<80){toast('Paste the whole résumé or LinkedIn text first');return;}_amResumeSend({text:v});}
+function amResumeFile(file){
+  if(!/\.docx$/i.test(file.name)){toast('Choose a .docx file, or paste the text');return;}
+  if(file.size>10*1024*1024){toast('That file is too large (10 MB at most)');return;}
+  var fr=new FileReader();fr.onload=function(){var s=String(fr.result||'');_amResumeSend({docxBase64:s.slice(s.indexOf(',')+1)});};fr.readAsDataURL(file);
+}
+function amEdit(id){AM.edit=id;_amRender();var t=document.getElementById('am-ed');if(t){t.focus();}}
+function amEditCancel(){AM.edit=null;_amRender();}
+function _amEditSend(id,text){
+  return _trpc('aboutMe.edit',{section:id,text:text},'mutation').then(function(r){AM.data=r;AM.digest=_amDigestOf(r);AM.edit=null;_amRender();}).catch(function(e){toast((e&&e.message)||'Could not save that');});
+}
+function amEditSave(id){var t=document.getElementById('am-ed');_amEditSend(id,t?t.value:'');}
+function amEditBack(id){_amEditSend(id,'').then(function(){toast('LevelUp writes this section again at the next update');});}
+function amForget(id){
+  var s=(AM.data&&AM.data.sections||[]).find(function(x){return x.id===id;});
+  if(!confirm('Forget “'+(s?s.label:id)+'”? Its text and its history are removed. LevelUp may write it again from your workspace at the next update.'))return;
+  _trpc('aboutMe.forgetSection',{section:id},'mutation').then(function(r){AM.data=r;AM.digest=_amDigestOf(r);AM.log=null;_amRender();}).catch(function(e){toast((e&&e.message)||'Could not do that');});
+}
+function amForgetAll(){
+  if(!confirm('Forget everything in About me? The profile, its history and your résumé text are removed and learning is switched off. This cannot be undone.'))return;
+  _trpc('aboutMe.forgetAll',{},'mutation').then(function(r){AM.data=r;AM.digest='';AM.log=null;AM.edit=null;_amRender();toast('About me is empty and switched off');}).catch(function(e){toast((e&&e.message)||'Could not do that');});
+}
+function _amLogLoad(section,off){
+  AM.logOff=off||0;
+  return _trpc('aboutMe.log',{section:section||undefined,offset:AM.logOff}).then(function(r){AM.log={section:section||'',total:r.total,items:r.items};_amRender();
+    var c=document.querySelector('#about-me-body .am-log-row');if(c&&c.scrollIntoView)c.scrollIntoView({block:'nearest'});}).catch(function(e){toast((e&&e.message)||'Could not load the changes');});
+}
+function amLogOpen(section){_amLogLoad(section,0);}
+function amLogMore(){if(AM.log)_amLogLoad(AM.log.section,AM.logOff+30);}
+function amLogPrev(){if(AM.log)_amLogLoad(AM.log.section,Math.max(0,AM.logOff-30));}
+function amLogClose(){AM.log=null;_amRender();}
+function amUndo(logId){
+  _trpc('aboutMe.undo',{logId:logId},'mutation').then(function(r){AM.data=r;AM.digest=_amDigestOf(r);toast('Undone');return _amLogLoad(AM.log&&AM.log.section,AM.logOff);}).catch(function(e){toast((e&&e.message)||'Could not undo that');});
+}
+function aboutMeOpen(){
+  nav('settings');
+  var tries=0;
+  (function pick(){
+    tries++;
+    var panel=document.getElementById('sp-16');
+    var el=[].slice.call(document.querySelectorAll('#settings-main .si')).find(function(x){return /About me/.test(x.textContent);});
+    if(el&&panel&&panel.style.display==='none')showSetTab(el,'sp-16');
+    if(tries<12)setTimeout(pick,150);
+  })();
+}
+function _amCss(){
+  if(document.getElementById('lu-aboutme-css'))return;
+  var st=document.createElement('style');st.id='lu-aboutme-css';
+  st.textContent='#about-me-body .am-top{background:var(--s2);border:1px solid var(--bd1);border-radius:8px;padding:12px 14px;margin-bottom:12px}'+
+    '#about-me-body .am-sw{display:flex;gap:10px;align-items:flex-start;font-size:13px;cursor:pointer}#about-me-body .am-sw input{margin-top:3px}#about-me-body .am-sw small{color:var(--t2);font-size:11.5px;line-height:1.45}'+
+    '#about-me-body .am-meta{font-size:11.5px;color:var(--t2);margin:8px 0 0}#about-me-body .am-err{color:var(--red);font-size:12px;margin-top:4px}'+
+    '#about-me-body .am-btns{display:flex;flex-wrap:wrap;gap:6px;margin-top:10px}#about-me-body .am-btns .btn{height:28px;font-size:11.5px}#about-me-body .am-sm .btn{height:24px;font-size:11px}'+
+    '#about-me-body .am-who{font-size:11.5px;color:var(--t2);margin-top:10px;line-height:1.45}'+
+    '#about-me-body .am-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:12px}'+
+    '#about-me-body .am-card{background:var(--s2);border:1px solid var(--bd1);border-radius:8px;padding:12px 14px;margin-bottom:12px;min-width:0}#about-me-body .am-grid .am-card{margin-bottom:0}'+
+    '#about-me-body .am-ct{font-size:13px;font-weight:650;margin-bottom:8px;display:flex;align-items:center;gap:6px;flex-wrap:wrap}'+
+    '#about-me-body .am-yours{font-size:10.5px;font-weight:600;padding:1px 7px;border-radius:9px;background:color-mix(in srgb,var(--ach) 18%,transparent);color:var(--t1)}'+
+    '#about-me-body .am-md{font-size:12.5px;line-height:1.5;overflow-wrap:anywhere}#about-me-body .am-md ul{padding-left:18px;margin:4px 0}#about-me-body .am-md p{margin:4px 0}'+
+    '#about-me-body .am-empty{font-size:12px;color:var(--t3)}#about-me-body .am-empty-all{font-size:12.5px;color:var(--t2);margin:0 0 12px;padding:10px 12px;border:1px dashed var(--bd1);border-radius:8px}'+
+    '#about-me-body .am-ta{width:100%;box-sizing:border-box;font-size:12.5px;line-height:1.45;resize:vertical;min-height:120px}#about-me-body .am-hint,#about-me-body .am-p{font-size:11.5px;color:var(--t2);margin:6px 0 0}'+
+    '#about-me-body .am-x{margin-left:auto;height:22px;font-size:11px;padding:0 8px}'+
+    '#about-me-body .am-log-row{border-top:1px solid var(--bd1);padding:8px 0;font-size:12px}#about-me-body .am-log-h{display:flex;flex-wrap:wrap;gap:4px;align-items:center}#about-me-body .am-undo{height:22px;font-size:11px;margin-left:auto}'+
+    '#about-me-body .am-log-why{color:var(--t2);margin-top:2px}#about-me-body details{margin-top:4px}#about-me-body summary{cursor:pointer;color:var(--t2);font-size:11.5px}'+
+    '#about-me-body .am-diff{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:6px;font-size:11.5px}#about-me-body .am-diff small{color:var(--t3);text-transform:uppercase;font-size:10px;font-weight:700}'+
+    '#about-me-body .am-foot{margin-top:14px;font-size:11.5px;color:var(--t2)}#about-me-body .am-foot .btn{height:28px;font-size:11.5px}'+
+    '@media (max-width:640px){#about-me-body .am-grid{grid-template-columns:1fr}#about-me-body .am-diff{grid-template-columns:1fr}}';
+  document.head.appendChild(st);
+}
+(function(){
+  if(typeof showSetTab!=='function')return;
+  var orig=showSetTab;
+  window.showSetTab=function(el,id){var r=orig.apply(this,arguments);if(id==='sp-16'){_amBasics();_amRender();_amGet(true).then(_amRender);}return r;};
+})();
+(function(){
+  if(typeof _cmdpActions!=='function')return;
+  var oc=_cmdpActions;
+  window._cmdpActions=function(){var list=oc();try{list.unshift({id:'am-open',group:'Settings',icon:'🪪',title:'About me: what LevelUp knows about you',run:function(){aboutMeOpen();}});}catch(_){}return list;};
+})();
+// the coach's prompt gets the digest: fetched once a session after sign-in
+setTimeout(function(){(function wait(n){if(D&&D.creds&&D.creds.userId){_amBasics();_amGet();return;}if(n<120)setTimeout(function(){wait(n+1);},1000);})(0);},3000);
+
 // ─── Settings → AI Coach (sp-15) ───────────────────────────────────────────
 function coachOpenSettings(){
   nav('settings');
@@ -525,7 +701,7 @@ function _coachRenderSettings(){
     '<div id="coach-checkins-card"></div>'+
     card('🤖 How much the coach does on its own',autoHtml)+
     card('👋 Get-to-know-you interview',intHtml,pr.done+' of '+pr.total+' areas covered. The coach resumes where you left off.')+
-    card('🧠 What the coach knows about you',(fieldsHtml?'<div style="margin-bottom:8px">'+fieldsHtml+'</div>':'')+factsHtml+addHtml+(c.profile.facts.length||fk.length?'<div style="margin-top:10px"><button class="btn btn-d" style="height:26px;font-size:11px" onclick="coachForgetAll()">Forget everything</button></div>':''),'Used in every conversation. Remove anything that is wrong or private.')+
+    card('🧠 What the coach knows about you','<div style="font-size:12px;color:var(--t2);margin-bottom:8px">What you tell the coach in conversation. LevelUp’s fuller profile of you, written from your whole workspace, is in <a href="#" style="color:var(--ach)"'+_act('aboutMeOpen',[])+'>About me →</a></div>'+(fieldsHtml?'<div style="margin-bottom:8px">'+fieldsHtml+'</div>':'')+factsHtml+addHtml+(c.profile.facts.length||fk.length?'<div style="margin-top:10px"><button class="btn btn-d" style="height:26px;font-size:11px" onclick="coachForgetAll()">Forget everything</button></div>':''),'Used in every conversation. Remove anything that is wrong or private.')+
     card('🗑 Deleted by the assistant or Claude',trashHtml,'Up to '+COACH_TRASH_MAX+' items. Restore any of them. When it is full, Claude can’t delete more until you empty it. Deleted notes are in Notes → Trash.');
   _coachRenderCheckins();
 }

@@ -26,6 +26,8 @@ export type PrepFacts = {
   questions: Array<{ text: string; meeting: string }>;
   notes: Array<{ id: number | string; title: string; text: string }>;
   project: { id: number | string; name: string } | null;
+  /** who the person preparing is (About me: who they are, their work), -349; context only, never counts as "something behind it" */
+  about?: string;
 };
 export type PrepBrief = { headline: string; lastTime: string[]; openItems: string[]; questions: string[]; agenda: string[]; ai: boolean; empty: boolean };
 
@@ -34,6 +36,8 @@ export type PrepDeps = {
   meetings(userId: number): Promise<store.MeetingRow[]>;
   result(userId: number, id: number): Promise<store.MeetingResult | null>;
   items(userId: number, kind: "tasks" | "notes" | "projects"): Promise<any[]>;
+  /** About me (-349), for context; optional */
+  about?(userId: number): Promise<string>;
   ask?: AskAI;
 };
 
@@ -47,6 +51,7 @@ export const realPrepDeps: PrepDeps = {
     const { ownerData } = await import("./mcp");
     return (await (await ownerData(user)).data.read(kind)).map((s) => s.item);
   },
+  async about(userId) { return (await import("./aboutMe")).aboutDigest(userId, 1500, ["identity", "work"]); },
 };
 
 // ── matching ─────────────────────────────────────────────────────────────────
@@ -139,6 +144,7 @@ export async function gatherPrep(userId: number, ev: PrepEvent, deps: PrepDeps =
     notes.sort((a: any, b: any) => String(b.updated || b.createdAt || "").localeCompare(String(a.updated || a.createdAt || "")));
     facts.notes = notes.slice(0, 5).map((n: any) => ({ id: n.id, title: clip(n.title || "Untitled note", 140), text: clip(strip(n.bodyHtml || n.body || ""), 600) }));
   }
+  if (deps.about && !factsEmpty(facts)) facts.about = await deps.about(userId).catch(() => "") || undefined;
   return facts;
 }
 
@@ -160,6 +166,7 @@ export function factsText(ev: PrepEvent, f: PrepFacts): string {
   const L: string[] = [`UPCOMING MEETING: ${clip(ev.title, 200)} on ${ev.date}${ev.start ? ` at ${ev.start}` : ""}`];
   if (ev.attendees?.length) L.push(`People invited: ${ev.attendees.slice(0, 20).map((a) => clip(a, 60)).join(", ")}`);
   if (f.project) L.push(`Project: ${f.project.name}`);
+  if (f.about) L.push("", "WHO IS PREPARING (their own profile, for context only)", clip(f.about, 1500));
   L.push("", "FACTS");
   for (const m of f.meetings) L.push(`Earlier meeting ${m.title} on ${dayOfMs(m.at)}: ${m.summary || "(no summary)"}`);
   if (f.decisions.length) L.push("", "Decisions:", ...f.decisions.map((d) => `- ${d.text} [${d.meeting}]`));

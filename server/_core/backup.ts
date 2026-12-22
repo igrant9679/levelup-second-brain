@@ -104,11 +104,12 @@ export function redactRow(table: string, row: Record<string, any>): Record<strin
  */
 // Meetings (build -347) are treated the same way: what was said (meeting_texts) and a meeting's
 // title and people (meetings.head) are never in a backup; the bare rows are, so counts and states survive.
-export const MAIL_TEXT_TABLES = new Set(["mail_bodies", "mail_drafts", "meeting_texts"]);
+// About me (build -349) is rebuilt from the workspace, so none of it is kept in a backup either.
+export const MAIL_TEXT_TABLES = new Set(["mail_bodies", "mail_drafts", "meeting_texts", "about_me"]);
 const BACKUP_COLUMNS: Record<string, string> = {
   mail_messages: "`id`,`userId`,`acct`,`extKey`,`extId`,`threadKey`,`src`,`box`,`prevBox`,`folderId`,`archived`,`at`,`isRead`,`flagged`,`hasAtt`,`goneAt`",
   mail_sync: "`id`,`userId`,`acct`,`email`,`sinceAt`,`createdAt`",
-  meetings: "`id`,`userId`,`status`,`source`,`sessionType`,`at`,`durationSec`,`minutes`,`keepAudio`,`tries`,`createdAt`,`updatedAt`,`deletedAt`",
+  meetings: "`id`,`userId`,`status`,`source`,`sessionType`,`at`,`durationSec`,`minutes`,`keepAudio`,`tries`,`createdAt`,`updatedAt`,`deletedAt`,`extRef`",
 };
 
 export async function dumpAllTables(db?: any): Promise<BackupDump> {

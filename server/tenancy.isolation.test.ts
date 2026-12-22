@@ -30,6 +30,8 @@ import { migrate } from "drizzle-orm/mysql2/migrator";
 vi.setConfig({ testTimeout: 180_000, hookTimeout: 600_000 });
 process.env.JWT_SECRET = process.env.JWT_SECRET || "tenancy-test-secret-0123456789abcdef";
 process.env.SECRETS_KEY = process.env.SECRETS_KEY || "tenancy-test-secrets-key-0123456789";
+// Hedy (-349): the sweep runs every procedure; a seeded Hedy connection must never reach the real Hedy
+process.env.HEDY_API_BASE = "http://127.0.0.1:9";
 const CI_URL = process.env.DATABASE_URL || "";
 const DB_NAME = "levelup_tenancy_" + crypto.randomBytes(4).toString("hex");
 
@@ -133,6 +135,14 @@ async function seedWorkspace(owner: Member, member: Member, tag: string, outside
     const mid = await ms.createMeeting(who.id, { head: { title: `${S} meeting`, summary: `${S} meeting summary`, attendees: [`${S} attendee`] }, source: "paste", sessionType: "general", at: Date.now(), status: "ready" });
     await ms.saveTranscript(who.id, mid, [{ t: 0, end: 4, speaker: `${S} speaker`, text: `${S} said in a meeting` }]);
     await ms.saveResult(who.id, mid, { summary: `${S} meeting result`, keyPoints: [], decisions: [{ text: `${S} decision` }], actions: [{ title: `${S} action` }], risks: [], questions: [], minutes: "", followUp: { subject: `${S} follow-up`, body: `${S} body` } });
+  }
+  // About me, a Hedy connection and a Hedy meeting (-349): private to the person, like meetings
+  const ab = await import("./_core/aboutMe"), srcs = await import("./_core/meetingSources");
+  for (const who of [owner, member]) {
+    await ab.saveAbout(who.id, { enabled: false, sections: { identity: `${S} about me`, goals: `${S} goal in about me` }, edits: { style: `${S} own words` }, resume: `${S} resume text`, log: [{ id: "l1", at: Date.now(), section: "identity", before: "", after: `${S} about me`, why: `${S} why`, by: "levelup" }] } as any);
+    await srcs.saveSource(who.id, { region: "us", apiKey: `hedy-key-${tag}-${who.id}`, accountLabel: `${S} hedy account`, hookToken: srcs.newHookToken(), hookId: null, hookSecret: null });
+    const hid = await ms.createMeeting(who.id, { head: { title: `${S} hedy meeting` }, source: "hedy", sessionType: "general", at: Date.now(), status: "ready", extRef: `hedy:${tag}-${who.id}` });
+    await ms.saveExtra(who.id, hid, { from: "hedy", recap: `${S} hedy recap`, todos: [{ text: `${S} hedy todo` }] });
   }
   // an invite created by the owner
   await o.teamInvites.create({ email: `invitee-${tag.toLowerCase()}@invites.test`, name: `${S} invitee`, role: "user", expiryDays: 7 });

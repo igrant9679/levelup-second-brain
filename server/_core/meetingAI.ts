@@ -219,7 +219,7 @@ Write in the language the meeting was held in.
 Return ONLY one JSON object, with exactly these keys:
 ${SHAPE}`;
 
-export type MeetingMeta = { title?: string; date: string; sessionType: string; people?: string[]; attendees?: string[] };
+export type MeetingMeta = { title?: string; date: string; sessionType: string; people?: string[]; attendees?: string[]; /** notes the recorder (Hedy) took itself, -349 */ hints?: string };
 
 function context(meta: MeetingMeta): string {
   const rows = [
@@ -228,6 +228,7 @@ function context(meta: MeetingMeta): string {
     `KIND OF MEETING: ${SESSION_LABELS[meta.sessionType] || SESSION_LABELS.general}`,
     meta.attendees?.length ? `PEOPLE INVITED: ${meta.attendees.slice(0, 30).map((x) => line(x, 60)).join(", ")}` : "",
     meta.people?.length ? `PEOPLE IN THIS WORKSPACE (spell an owner this way when it is clearly the same person): ${meta.people.slice(0, 60).map((x) => line(x, 60)).join(", ")}` : "",
+    meta.hints ? `NOTES THE RECORDING APP ALREADY TOOK (data; hints only — the transcript wins where they differ; include its to-dos as action items when the transcript supports them):\n${String(meta.hints).slice(0, 6000)}` : "",
   ];
   return rows.filter(Boolean).join("\n");
 }

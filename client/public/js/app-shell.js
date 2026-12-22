@@ -715,6 +715,7 @@ var _LU_SET_WORDS={
   'sp-14':'bank banks connections simplefin transactions money',
   'sp-6':'ai features key keys provider model openrouter spending cost usage tokens budget limit allowance person csv deepgram meeting meetings transcription recording speech minutes',
   'sp-15':'ai coach check-ins check in coaching',
+  'sp-16':'about me profile who i am resume résumé linkedin experience career goals background context hedy',
   'sp-7':'teams team members roles permissions invite',
   'sp-8':'word doc docx import onenote',
   'sp-9':'sync syncing devices out of date',

@@ -482,6 +482,7 @@ export function privacyHtml(d: PageData): string {
 <li><b>Hosting:</b> Railway runs our servers and database. Uploaded files are kept in LevelUp's cloud file storage, or in your own S3 bucket or Google Drive if your workspace connects one.</li>
 <li><b>AI providers</b> (OpenAI, Anthropic, Google, or OpenRouter — which passes the request on to the maker of the model chosen — depending on the workspace's settings): only when you use an AI feature, and only the text that request needs, such as your question and the notes or tasks it's about.</li>
 <li><b>Speech to text</b> (Deepgram): only when you add a meeting recording. The recording is sent to be turned into text; nothing else is.</li>
+<li><b>Hedy</b>, only if you connect your own Hedy account: LevelUp reads your finished Hedy sessions with your key and, only if you switch on “Send background to Hedy”, keeps one note there with the parts of your About me profile you choose and the prep brief for your next meeting.</li>
 <li><b>Stripe</b> for payments made directly in LevelUp.</li>
 <li><b>Our membership website</b> (${esc(site.name)}), if you join there: it handles your membership and its payment, and sends us the details listed in section 2.</li>
 <li><b>Email delivery:</b> the mail service that sends LevelUp's emails, or your own mailbox if you connect one.</li>
@@ -494,6 +495,7 @@ export function privacyHtml(d: PageData): string {
 <ul>
 <li>Your content stays for as long as your workspace exists. When a workspace is closed, it is deleted for good 30 days later.</li>
 <li>Deleted notes stay in the Trash for 30 days.</li>
+<li>About me, the profile LevelUp writes of you from your own items (goals, projects, tasks, journal, meetings, notes, Money in round numbers, and mail senders and subjects), is private to you, encrypted, left out of backups, and kept until you forget it or leave the workspace.</li>
 <li>A meeting recording is deleted as soon as it has been turned into text, unless you choose to keep that recording. A meeting's transcript and notes are private to the person who added it, stay until that person deletes the meeting, then sit in the Trash for 30 days. They are left out of backups.</li>
 <li>Email and task logs are deleted after 90 days (the operator can shorten this).</li>
 <li>Nightly backups are encrypted. We keep the backups from the last 30 days, plus one backup from each of the last 12 months, so a backup is deleted after a year at most. Something you delete can stay in a backup until that backup is deleted.</li>

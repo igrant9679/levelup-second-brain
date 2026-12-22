@@ -43,6 +43,8 @@ import { billingRouter } from "./routers/billing";
 import { fleetRouter } from "./routers/fleet";
 import { mailRouter } from "./routers/mail";
 import { meetingsRouter } from "./routers/meetings";
+import { aboutMeRouter } from "./routers/aboutMe";
+import { meetingSourcesRouter } from "./routers/meetingSources";
 
 export const appRouter = router({
   // if you need to use socket.io, read and register route in server/_core/index.ts,
@@ -166,6 +168,8 @@ export const appRouter = router({
   fleet: fleetRouter,
   mail: mailRouter,
   meetings: meetingsRouter,
+  aboutMe: aboutMeRouter,
+  meetingSources: meetingSourcesRouter,
 });
 
 export type AppRouter = typeof appRouter;

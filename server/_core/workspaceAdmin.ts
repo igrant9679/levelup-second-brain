@@ -67,7 +67,7 @@ export async function dumpWorkspace(wsId: number): Promise<WorkspaceDump> {
   const [ws] = await db.select().from(workspaces).where(eq(workspaces.id, n)).limit(1);
   const tables: WorkspaceDump["tables"] = {};
   for (const t of await workspaceTables(db)) {
-    if (/^(mail_|meeting)/.test(t.name)) continue; // a member's copied mail (-326) and meetings (-347) are theirs alone, not the workspace owner's to export
+    if (/^(mail_|meeting|about_me$)/.test(t.name)) continue; // a member's copied mail (-326), meetings and Hedy connection (-347/-349) and About me (-349) are theirs alone, not the workspace owner's to export
     const where = whereFor(t.by, n, members);
     if (!where) { tables[t.name] = { count: 0, rows: [] }; continue; }
     let rows = rowsOf(await db.execute(sql.raw("SELECT * FROM `" + t.name + "` WHERE " + where))).map((row) => redactRow(t.name, row));

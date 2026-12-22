@@ -71,6 +71,12 @@ function _mtCss(){
   '#mt-modal .modes{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:12px}',
   '#mt-modal .modes .btn[aria-pressed=true]{background:var(--ac);color:#fff;border-color:var(--ac)}',
   '#mt-modal .hint{font-size:12px;color:var(--t2);line-height:1.5;margin-top:4px}',
+  '#mt-modal .mt-steps{margin:0 0 14px 18px;padding:0;font-size:12.5px;line-height:1.6;color:var(--t2)}',
+  '#mt-modal .mt-fs{border:1px solid var(--bd1);border-radius:8px;padding:8px 12px 10px;margin:0 0 12px;display:grid;grid-template-columns:repeat(auto-fill,minmax(180px,1fr));gap:4px 12px}',
+  '#mt-modal .mt-fs legend{font-size:12px;font-weight:600;padding:0 4px;color:var(--t2)}',
+  '#mt-modal .mt-chk.sm{font-size:12px}',
+  '#mt-modal textarea[readonly]{font-size:11.5px;line-height:1.45;width:100%;box-sizing:border-box}',
+  '.mt-hl li{margin-bottom:8px}.mt-hl small{color:var(--t3);margin-right:4px}.mt-q{font-style:italic;color:var(--t2);margin-top:2px}',
   '#mt-modal .mt-chk{display:flex;gap:8px;align-items:flex-start;font-size:13px;color:var(--t1);font-weight:400;line-height:1.5}',
   '#mt-modal .mt-chk input{margin-top:3px;flex:none}',
   '#mt-modal .acts{display:flex;gap:8px;justify-content:flex-end;flex-wrap:wrap;margin-top:14px}',
@@ -242,6 +248,7 @@ function _mtListHtml(){
   var sub=MT.list.length?MT.list.length+' meeting'+(MT.list.length===1?'':'s')+(working?' · '+working+' being worked on':''):'Turn a transcript or a recording into notes, tasks and a follow-up';
   var head='<div class="ph-r" style="margin-bottom:6px;gap:8px;flex-wrap:wrap"><div><h1 style="font-size:22px;font-weight:700;display:inline-flex;align-items:center;gap:8px">'+_icon('users',22,'var(--page-accent)')+'Meetings</h1><div class="mt-sub">'+esc(sub)+'</div></div>'+
     '<div class="mt-acts">'+(MT.list.length?'<input class="inp" type="search" data-mt="q" aria-label="Search meetings" placeholder="Search meetings" value="'+esc(MT.q)+'" style="height:32px;width:200px;font-size:12px">':'')+
+    '<button type="button" class="btn btn-s" style="height:32px;font-size:12px" title="Bring in your Hedy sessions, and keep Hedy briefed"'+_act('mtHedy',[])+'>🔗 Hedy</button>'+
     '<button type="button" class="btn btn-s" style="height:32px;font-size:12px" title="Recap and prep emails"'+_act('mtEmails',[])+'>✉ Emails</button>'+
     '<button type="button" class="btn btn-p" style="height:32px;font-size:12px"'+_act('mtNew',[])+'>＋ Add a meeting</button></div></div>';
   head+=_mtUpcomingHtml();
@@ -259,7 +266,7 @@ function _mtListHtml(){
     var pn=m.projectId!=null?_mtProjectName(m.projectId):'';
     return '<div class="mt-row"'+_act('mtOpen',[m.id])+'><div class="g"><div class="t">'+esc(m.title||'Meeting')+'</div><div class="m">'+esc(meta)+(pn?' · '+esc(pn):'')+'</div>'+
       (m.status==='failed'&&m.error?'<div class="p">'+esc(m.error)+'</div>':(m.summary?'<div class="p">'+esc(m.summary)+'</div>':''))+'</div>'+
-      '<div style="display:flex;gap:6px;align-items:center;flex:none">'+_mtStatusChip(m)+(m.applied&&m.applied.at?'<span class="mt-chip ok">Filed</span>':'')+'</div></div>';
+      '<div style="display:flex;gap:6px;align-items:center;flex:none">'+(m.source==='hedy'?'<span class="mt-chip" title="Brought in from Hedy">Hedy</span>':'')+_mtStatusChip(m)+(m.applied&&m.applied.at?'<span class="mt-chip ok">Filed</span>':'')+'</div></div>';
   }).join('');
   return head+'<div class="mt-list">'+(list||'<div class="mt-card" style="text-align:center;color:var(--t2)">No meeting matches “'+esc(MT.q)+'”.</div>')+'</div>';
 }
@@ -284,13 +291,14 @@ function _mtDetailHtml(){
     '<button type="button" class="btn btn-s" style="height:30px;font-size:12px"'+_act('mtDelete',[m.id])+'>Delete</button></div>';
   var head=back+'<div class="mt-head"><h2>'+esc(m.title||'Meeting')+' <button type="button" class="btn btn-s" style="height:24px;font-size:11px;vertical-align:middle" aria-label="Rename this meeting"'+_act('mtRename',[])+'>Rename</button></h2>'+acts+'</div>'+meta;
   if(m.status==='failed'){
-    return head+'<div class="mt-warn"><b>This meeting didn’t finish.</b><br>'+esc(m.error||'Something went wrong.')+'<div style="margin-top:10px"><button type="button" class="btn btn-p" style="height:30px;font-size:12px"'+_act('mtRerun',[])+'>Try again</button></div></div>'+(d.transcript&&d.transcript.length?_mtTranscriptHtml(d,m):'');
+    return head+'<div class="mt-warn"><b>This meeting didn’t finish.</b><br>'+esc(m.error||'Something went wrong.')+'<div style="margin-top:10px"><button type="button" class="btn btn-p" style="height:30px;font-size:12px"'+_act('mtRerun',[])+'>Try again</button></div></div>'+(d.extra?_mtHedyHtml(d.extra):'')+(d.transcript&&d.transcript.length?_mtTranscriptHtml(d,m):'');
   }
   if(busy||!r){
     var what=m.status==='transcribing'?'Turning the recording into text. A one-hour recording takes about a minute.':m.status==='analyzing'?'Reading the meeting and writing it up…':(m.source==='audio'?'Waiting for the recording to finish uploading…':'Waiting to start…');
     return head+'<div class="mt-wait" role="status"><span class="mt-spin" aria-hidden="true"></span>'+esc(what)+'<div class="mt-sub" style="margin-top:6px">You can leave this page; it carries on.</div></div>';
   }
   var tabs=[['summary','Summary'],['actions','Action items'+(r.actions.length?' ('+r.actions.length+')':'')],['decisions','Decisions'+(r.decisions.length||r.risks.length?' ('+(r.decisions.length+r.risks.length)+')':'')],['transcript','Transcript'],['followup','Follow-up']];
+  if(d.extra)tabs.push(['hedy','Hedy’s notes']);
   var bar='<div class="mt-tabs" role="tablist">'+tabs.map(function(t){return '<button type="button" role="tab" class="mt-tab" aria-selected="'+(MT.tab===t[0])+'"'+_act('mtTab',[t[0]])+'>'+esc(t[1])+'</button>';}).join('')+'</div>';
   var body='';
   var ap=m.applied||{};
@@ -311,6 +319,8 @@ function _mtDetailHtml(){
       '<div class="mt-card"><h3>Risks and worries</h3>'+(r.risks.length?'<ul>'+r.risks.map(function(x){return '<li>'+esc(x.text)+'</li>';}).join('')+'</ul>':'<p style="color:var(--t2)">None were raised.</p>')+'</div>';
   }else if(MT.tab==='transcript'){
     body=_mtTranscriptHtml(d,m);
+  }else if(MT.tab==='hedy'){
+    body=_mtHedyHtml(d.extra);
   }else{
     var f=r.followUp||{subject:'',body:''};
     body=(f.subject||f.body)?'<div class="mt-card"><h3>'+esc(f.subject||'Follow-up')+'</h3><pre class="mt-pre">'+esc(f.body||'')+'</pre></div>'+
@@ -329,6 +339,94 @@ function _mtTranscriptHtml(d,m){
     '<button type="button" class="btn btn-s" style="height:28px;font-size:12px"'+_act('mtCopy',['transcript'])+'>Copy</button></div>'+
     (segs.length?segs.slice(0,1500).map(function(s){return '<div class="mt-turn"><div class="who">'+esc(_mtSpeaker(s.speaker,m.speakers)||'—')+((s.t||s.end)?'<small>'+_mtClock(s.t)+'</small>':'')+'</div><div class="said">'+esc(s.text)+'</div></div>';}).join('')+(segs.length>1500?'<p class="mt-sub">Showing the first 1,500 turns. Search to find a later one.</p>':'')
       :'<p style="color:var(--t2)">'+(q?'Nothing in the transcript matches.':'There is no transcript.')+'</p>')+'</div>';
+}
+
+// ── Hedy (-349): a person's own Hedy account, both ways ────────────────────
+// Finished Hedy sessions arrive on this page (source "hedy"); optionally a background note (About me
+// + the next meeting's prep brief) is kept at Hedy for its live suggestions. The key never comes back
+// from the server. Everything here is the person's own: nobody else in the workspace sees it.
+var MT_HEDY={st:null,busy:'',msg:'',preview:null};
+var MT_HEDY_SECTIONS=[['identity','Who I am'],['experience','Experience'],['goals','Goals'],['work','Work in progress'],['people','People'],['workflow','How I work'],['recent','Lately'],['style','How to help me'],['money','Money (round numbers)'],['mail','Email contacts and subjects']];
+function mtHedy(){
+  _mtCss();MT_HEDY.msg='';MT_HEDY.preview=null;
+  _mtModal('<div id="mt-hedy-body"><h2>Hedy</h2><div class="mt-wait"><span class="lu-skel rows" role="status" aria-label="Loading"><i></i><i></i></span></div></div>',true,'Connect Hedy');
+  _trpc('meetingSources.status',{}).then(function(r){MT_HEDY.st=r;_mtHedyPaint();}).catch(function(e){MT_HEDY.st={connected:false};MT_HEDY.msg=String(e&&e.message||e);_mtHedyPaint();});
+}
+function _mtHedyWhen(ms){return ms?_mtWhen(ms):'not yet';}
+function _mtHedyPaint(){
+  var el=document.getElementById('mt-hedy-body');if(!el)return;
+  var s=MT_HEDY.st||{connected:false},b=MT_HEDY.busy;
+  var close='<button type="button" class="btn btn-s" style="height:26px;font-size:11px"'+_act('mtCloseModal',[])+'>✕ Close</button>';
+  var msg=MT_HEDY.msg?'<div class="mt-warn" role="status" style="margin:0 0 12px">'+esc(MT_HEDY.msg)+'</div>':'';
+  if(!s.connected){
+    el.innerHTML='<h2>Connect Hedy '+close+'</h2>'+msg+
+      '<p class="hint" style="margin:-4px 0 12px">Hedy listens to your meetings live. Connected, every Hedy session you finish appears here, written up by LevelUp like a pasted transcript, ready to file into tasks and notes. If you want, LevelUp also keeps Hedy briefed: who you are (from About me) and, before a meeting that has history, its prep brief.</p>'+
+      '<ol class="mt-steps"><li>In Hedy, turn on <b>Cloud Sync</b> (needs Hedy Pro).</li><li>In Hedy: <b>Settings → Automation &amp; Data → API Access → Generate New API Key</b>, and copy it.</li><li>Paste it here. It is stored encrypted and only used for your own account.</li></ol>'+
+      '<div class="f"><label for="mt-hedy-key">Hedy API key</label><input id="mt-hedy-key" class="inp" type="password" autocomplete="off" spellcheck="false" placeholder="Paste the key"></div>'+
+      '<div class="f" style="max-width:260px"><label for="mt-hedy-region">Where your Hedy account is</label><select id="mt-hedy-region" class="inp"><option value="us">United States (most accounts)</option><option value="eu">Europe</option></select></div>'+
+      '<div class="acts"><button type="button" class="btn btn-s"'+_act('mtCloseModal',[])+'>Cancel</button><button type="button" class="btn btn-p"'+(b?' disabled':'')+_act('mtHedyConnect',[])+'>'+(b==='connect'?'Checking the key…':'Connect')+'</button></div>';
+    return;
+  }
+  var st=s.settings||{},secs=st.sections||[];
+  var amOff=typeof AM!=='undefined'&&AM.data&&!AM.data.enabled;
+  var pv=MT_HEDY.preview?'<div class="f"><label for="mt-hedy-pv">What Hedy gets ('+MT_HEDY.preview.chars.toLocaleString()+' of '+MT_HEDY.preview.max.toLocaleString()+' characters)</label><textarea id="mt-hedy-pv" class="inp" rows="10" readonly>'+esc(MT_HEDY.preview.title+'\n\n'+MT_HEDY.preview.content)+'</textarea></div>':'';
+  el.innerHTML='<h2>Hedy '+close+'</h2>'+msg+
+    '<div class="mt-card" style="margin-bottom:12px"><div><b>Connected</b>'+(s.account?': '+esc(s.account):'')+' · '+(s.region==='eu'?'Europe':'United States')+'</div>'+
+      '<div class="mt-sub">Last looked for new sessions: '+esc(_mtHedyWhen(s.lastSyncAt))+' · '+(s.webhook?'new sessions arrive as soon as Hedy finishes them':'LevelUp looks for new sessions every 15 minutes')+'</div>'+
+      (s.lastError?'<div class="mt-sub" style="color:var(--red)">'+esc(s.lastError)+'</div>':'')+
+      '<div class="acts" style="justify-content:flex-start;margin-top:8px"><button type="button" class="btn btn-s"'+(b?' disabled':'')+_act('mtHedySync',[false])+'>'+(b==='sync'?'Looking…':'Look for new sessions')+'</button><button type="button" class="btn btn-s"'+(b?' disabled':'')+_act('mtHedySync',[true])+'>'+(b==='back'?'Bringing them in…':'Bring in the last 30 days')+'</button></div></div>'+
+    '<div class="f"><label class="mt-chk"><input type="checkbox" id="mt-hedy-import"'+(st.import?' checked':'')+'><span><b>Bring my Hedy sessions into Meetings</b>. Each is written up by LevelUp’s AI (using the workspace’s AI allowance), with Hedy’s own recap and to-dos alongside. Nothing is filed until you press File into LevelUp.</span></label></div>'+
+    '<div class="f"><label class="mt-chk"><input type="checkbox" id="mt-hedy-send"'+(st.sendContext?' checked':'')+'><span><b>Send background to Hedy</b>: one note LevelUp keeps up to date at Hedy, with the parts of About me ticked below and, about an hour before a calendar meeting that has history, its prep brief. Hedy uses it for its live suggestions. It leaves LevelUp for Hedy only while this is on; switching it off removes the note from Hedy.</span></label></div>'+
+    (amOff?'<p class="hint" style="margin:-6px 0 10px">About me is switched off, so Hedy would get only prep briefs. <a href="#"'+_act('aboutMeOpen',[])+'>Open About me</a></p>':'')+
+    '<fieldset class="mt-fs"><legend>Parts of About me that may go to Hedy</legend>'+MT_HEDY_SECTIONS.map(function(x){return '<label class="mt-chk sm"><input type="checkbox" data-hedy-sec="'+x[0]+'"'+(secs.indexOf(x[0])>=0?' checked':'')+'><span>'+esc(x[1])+'</span></label>';}).join('')+'</fieldset>'+
+    '<div class="f"><label class="mt-chk"><input type="checkbox" id="mt-hedy-default"'+(st.isDefault?' checked':'')+'><span>Use it for <b>every</b> Hedy session (Hedy’s default context). Otherwise you pick “LevelUp — …” in Hedy when you start one.</span></label></div>'+
+    (s.brief?'<p class="hint">Right now the note also holds the brief for <b>'+esc(s.brief.title)+'</b>.</p>':'')+pv+
+    '<div class="acts" style="flex-wrap:wrap"><button type="button" class="btn btn-s"'+(b?' disabled':'')+_act('mtHedyDisconnect',[])+'>Disconnect</button><button type="button" class="btn btn-s"'+(b?' disabled':'')+_act('mtHedyPreview',[])+'>'+(b==='preview'?'Loading…':'Preview what Hedy gets')+'</button>'+
+      (st.sendContext?'<button type="button" class="btn btn-s"'+(b?' disabled':'')+_act('mtHedySendNow',[])+'>'+(b==='send'?'Sending…':'Send it now')+'</button>':'')+
+      '<button type="button" class="btn btn-p"'+(b?' disabled':'')+_act('mtHedySave',[])+'>'+(b==='save'?'Saving…':'Save')+'</button></div>';
+}
+function _mtHedyRun(kind,p,ok){
+  MT_HEDY.busy=kind;MT_HEDY.msg='';_mtHedyPaint();
+  return p.then(function(r){if(r&&typeof r==='object'&&'connected' in r)MT_HEDY.st=r;if(ok)ok(r);})
+    .catch(function(e){MT_HEDY.msg=String(e&&e.message||e);})
+    .finally(function(){MT_HEDY.busy='';_mtHedyPaint();});
+}
+function mtHedyConnect(){
+  var k=String(_mtVal('mt-hedy-key')||'').trim();if(k.length<10){MT_HEDY.msg='Paste the API key from Hedy first.';_mtHedyPaint();return;}
+  _mtHedyRun('connect',_trpc('meetingSources.connect',{key:k,region:_mtVal('mt-hedy-region')||'us'},'mutation'),function(r){
+    MT_HEDY.msg=r.note||'';_mtToast('Hedy is connected','New sessions will appear here. Use “Bring in the last 30 days” for earlier ones.','success');});
+}
+function mtHedySync(back){
+  _mtHedyRun(back?'back':'sync',_trpc(back?'meetingSources.backfill':'meetingSources.syncNow',back?{days:30}:{},'mutation'),function(r){
+    if(r.error)MT_HEDY.msg=r.error;else _mtToast(r.added?'Brought in '+r.added+' session'+(r.added===1?'':'s'):'Nothing new from Hedy',r.added?'They are being written up now.':'','success');
+    if(r.added)mtLoad(true);});
+}
+function _mtHedyForm(){
+  var g=function(id){var e=document.getElementById(id);return !!(e&&e.checked);};
+  var secs=[].slice.call(document.querySelectorAll('#mt-hedy-body [data-hedy-sec]')).filter(function(x){return x.checked;}).map(function(x){return x.getAttribute('data-hedy-sec');});
+  return {import:g('mt-hedy-import'),sendContext:g('mt-hedy-send'),isDefault:g('mt-hedy-default'),sections:secs};
+}
+function mtHedySave(){
+  var f=_mtHedyForm();
+  if(f.sendContext&&(f.sections.indexOf('money')>=0||f.sections.indexOf('mail')>=0)&&!confirm('Money and email go to Hedy too? They leave LevelUp for Hedy while “Send background” is on.'))return;
+  _mtHedyRun('save',_trpc('meetingSources.settings',f,'mutation'),function(){MT_HEDY.preview=null;_mtToast('Saved',f.sendContext?'Hedy is kept up to date':'Nothing is sent to Hedy','success');});
+}
+function mtHedyPreview(){_mtHedyRun('preview',_trpc('meetingSources.previewContext',{}),function(r){MT_HEDY.preview=r;});}
+function mtHedySendNow(){_mtHedyRun('send',_trpc('meetingSources.sendContextNow',{},'mutation'),function(){_mtToast('Sent to Hedy','The note “LevelUp — …” is up to date in Hedy','success');});}
+function mtHedyDisconnect(){
+  if(!confirm('Disconnect Hedy? LevelUp removes its webhook and its note from Hedy. Meetings already brought in stay here.'))return;
+  _mtHedyRun('disconnect',_trpc('meetingSources.disconnect',{},'mutation'),function(r){MT_HEDY.msg=r.note||'';_mtToast('Hedy is disconnected','','success');});
+}
+/** Hedy's own notes on a Hedy meeting: recap, highlights, to-dos, minutes. */
+function _mtHedyHtml(x){
+  if(!x)return '';
+  var h=(x.highlights||[]).map(function(i){return '<li>'+(i.at!=null?'<small>'+_mtClock(i.at)+'</small> ':'')+'<b>'+esc(i.title||'')+'</b>'+(i.quote?'<div class="mt-q">“'+esc(i.quote)+'”</div>':'')+(i.idea?'<div class="mt-sub">'+esc(i.idea)+'</div>':'')+'</li>';}).join('');
+  var t=(x.todos||[]).map(function(i){return '<li>'+(i.done?'✓ ':'')+esc(i.text)+(i.due?' <small>(due '+esc(i.due)+')</small>':'')+'</li>';}).join('');
+  return '<p class="mt-sub" style="margin:0 0 10px">What Hedy wrote itself. LevelUp’s own write-up is in the other tabs; only that is filed when you press File into LevelUp.</p>'+
+    (x.recap?'<div class="mt-card"><h3>Hedy’s recap</h3><p class="mt-pre">'+esc(x.recap)+'</p></div>':'')+
+    (t?'<div class="mt-card"><h3>Hedy’s to-dos</h3><ul>'+t+'</ul></div>':'')+
+    (h?'<div class="mt-card"><h3>Highlights</h3><ul class="mt-hl">'+h+'</ul></div>':'')+
+    (x.minutes?'<div class="mt-card"><h3>Hedy’s minutes</h3><pre class="mt-pre">'+esc(x.minutes)+'</pre></div>':'')||'<div class="mt-card"><p style="color:var(--t2)">Hedy sent no notes of its own for this session.</p></div>';
 }
 
 // ── dialogs ─────────────────────────────────────────────────────────────────

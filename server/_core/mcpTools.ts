@@ -88,6 +88,7 @@ export const TOOLS = [
   { name: "goal_checkin", title: "Check in on a goal", description: "Log progress on a goal. It also becomes a journal entry, as in the app.", inputSchema: { type: "object", properties: { goal: str("The goal's id or title"), progress_note: str("What moved"), percent: { type: "number", description: "New progress, 0 to 100 (it then stops following the tasks)" }, blockers: str("What is in the way"), next: str("What comes next") }, required: ["goal", "progress_note"] }, annotations: ADD },
   { name: "track_time", title: "Time tracker", description: "Start or stop the timer on a task, or see what is running. To log past time, create_item type time_entry.", inputSchema: { type: "object", properties: { action: str("start, stop or status"), task: str("For start: the task's id or title"), note: str("For stop: what was done") }, required: ["action"] }, annotations: ADD },
   { name: "pay_bill", title: "Mark a bill paid", description: "Mark a bill as paid on the Money page. It is a record only: no money moves.", inputSchema: { type: "object", properties: { bill: str("The bill's id or name") }, required: ["bill"] }, annotations: ADD },
+  { name: "about_me", title: "About the owner", description: "The owner's About me profile, which LevelUp keeps current from their own workspace: who they are, experience, goals, work in progress, people, how they work, what has happened lately, money in round numbers, email contacts, and how they like to be helped. Read it to understand the owner before planning, writing or advising. Read only: the owner changes it in the app (Settings, About me).", inputSchema: { type: "object", properties: { section: str("Only one section: identity, experience, goals, work, people, workflow, recent, money, mail or style") } }, annotations: READ },
   ...MAIL_TOOLS,
 ];
 export const TOOL_NAMES = new Set<string>(TOOLS.map((t) => t.name));
@@ -232,6 +233,15 @@ export async function runTool(name: string, a: Record<string, any>, env: ToolEnv
   // ── one named type ──
   const rest = (...drop: string[]) => Object.fromEntries(Object.entries(a).filter(([k, v]) => v !== undefined && !drop.includes(k)));
   if (MAIL_TOOLS.some((t) => t.name === name)) return mailTool(name, a, ctx);
+  if (name === "about_me") {
+    const r: any = await ctx.env.data.call("aboutMe.get", undefined);
+    const want = clip(a.section, 20).toLowerCase();
+    const secs = (r?.sections || []).filter((x: any) => x.text && (!want || x.id === want));
+    if (!r?.enabled && !secs.length) return { text: "About me isn't switched on yet: the owner can turn it on in LevelUp (Settings, About me)." };
+    if (!secs.length) return { text: want ? "Nothing in that section yet." : "About me is still empty: it fills in tonight, or when the owner presses Update now." };
+    const when = r.lastRunAt ? ` (updated ${new Date(r.lastRunAt).toISOString().slice(0, 10)})` : "";
+    return { text: [`About me${when}. Sections the owner wrote themselves are marked.`, ...secs.map((x: any) => `## ${x.label}${x.yours ? " (in their own words)" : ""}\n${x.text}`)].join("\n\n") };
+  }
   switch (name) {
     case "free_time": return freeTime(a, ctx);
     case "create_event": return createObject(EVENT, a, ctx);

@@ -1592,7 +1592,8 @@ export const mailDrafts = mysqlTable("mail_drafts", {
 /**
  * Meetings (migration 0072, build -347; server/_core/meetingStore.ts). Each row is one member's own
  * and is never read through the workspace: a meeting is private to the person who added it.
- * status: queued | transcribing | analyzing | ready | failed. source: paste | file | audio.
+ * status: queued | transcribing | analyzing | ready | failed. source: paste | file | audio | hedy (-349).
+ * extRef: where an imported meeting came from ("hedy:<sessionId>"), so it is never brought in twice.
  * `head` (title, people, links, what was filed) and meeting_texts are sealed and left out of backups.
  * `audioFile` is the files.publicId of the recording while it exists; it is never sent to the browser.
  */
@@ -1614,13 +1615,65 @@ export const meetings = mysqlTable("meetings", {
   createdAt: bigint("createdAt", { mode: "number" }).notNull(),
   updatedAt: bigint("updatedAt", { mode: "number" }).notNull(),
   deletedAt: bigint("deletedAt", { mode: "number" }),
+  extRef: varchar("extRef", { length: 80 }),
 }, (t) => ({
   idxUser: index("idx_meetings_user").on(t.userId, t.at),
   idxStatus: index("idx_meetings_status").on(t.status),
+  uqExt: unique("uq_meetings_ext").on(t.userId, t.extRef),
 }));
 export const meetingTexts = mysqlTable("meeting_texts", {
   meetingId: int("meetingId").primaryKey(),
   userId: int("userId").notNull(),
   transcript: sealedJson("transcript"),
   result: sealedJson("result"),
+  /** what the outside recorder wrote itself (Hedy's recap, minutes, highlights, to-dos), -349 */
+  extra: sealedJson("extra"),
 }, (t) => ({ idxUser: index("idx_meeting_texts_user").on(t.userId) }));
+
+/**
+ * A person's own connection to an outside meeting recorder (build -349: Hedy). One per person per source.
+ * The API key and the webhook's signing secret are encrypted and never sent to the browser. hookToken is the
+ * random part of the webhook address that tells LevelUp whose connection a delivery is for. Not in the export.
+ */
+export const meetingSources = mysqlTable("meeting_sources", {
+  id: int("id").autoincrement().primaryKey(),
+  userId: int("userId").notNull(),
+  source: varchar("source", { length: 16 }).notNull(),
+  region: varchar("region", { length: 4 }).notNull().default("us"),
+  apiKey: secretText("apiKey"),
+  hookId: varchar("hookId", { length: 80 }),
+  hookSecret: secretText("hookSecret"),
+  hookToken: varchar("hookToken", { length: 48 }).notNull(),
+  accountLabel: varchar("accountLabel", { length: 200 }),
+  contextId: varchar("contextId", { length: 80 }),
+  contextHash: varchar("contextHash", { length: 40 }),
+  settings: text("settings"),
+  lastSyncAt: bigint("lastSyncAt", { mode: "number" }),
+  lastError: varchar("lastError", { length: 300 }),
+  createdAt: bigint("createdAt", { mode: "number" }).notNull(),
+  updatedAt: bigint("updatedAt", { mode: "number" }).notNull(),
+}, (t) => ({
+  uqUser: unique("uq_meeting_sources_user").on(t.userId, t.source),
+  uqToken: unique("uq_meeting_sources_token").on(t.hookToken),
+}));
+
+/**
+ * About me (build -349): the profile LevelUp writes and keeps current from the person's own workspace.
+ * Private to the person (never the workspace owner), sealed, left out of backups and the export: it is
+ * rebuilt from the workspace. sections / edits = { [section]: markdown }; edits are the person's own words
+ * and the nightly pass never overwrites them. log = the last changes, newest first, each undoable.
+ */
+export const aboutMe = mysqlTable("about_me", {
+  userId: int("userId").primaryKey(),
+  enabled: tinyint("enabled").notNull().default(0),
+  sections: sealedJson("sections"),
+  edits: sealedJson("edits"),
+  log: sealedJson("log"),
+  resume: sealedJson("resume"),
+  cursor: text("cursor"),
+  lastRunAt: bigint("lastRunAt", { mode: "number" }),
+  lastFullAt: bigint("lastFullAt", { mode: "number" }),
+  error: varchar("error", { length: 300 }),
+  createdAt: bigint("createdAt", { mode: "number" }).notNull(),
+  updatedAt: bigint("updatedAt", { mode: "number" }).notNull(),
+});

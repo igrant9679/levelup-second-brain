@@ -254,7 +254,9 @@ async function buildSnapshot(db: any, row: any, coach: CoachPrefs, local: Local,
   const facts = (coach.profile?.facts || []).slice(-40).map((x) => `${x.area || "basics"}: ${clip(x.text, 160)}`);
   const profileText = [Object.entries(fields).map(([k, v]) => `${k}: ${clip(v, 120)}`).join(" · "), ...facts].filter(Boolean).join("\n");
   const firstName = clip(fields.preferredName || "", 30) || "";
-  return { text: lines.join("\n"), taskIds, taskTitles, firstName, facts: profileText.slice(0, 2600) };
+  // About me (-349): the profile LevelUp keeps from the whole workspace, when the person switched it on
+  const about = await (await import("./aboutMe")).aboutDigest(row.userId, 2400, ["identity", "goals", "work", "workflow", "recent", "style"]).catch(() => "");
+  return { text: lines.join("\n"), taskIds, taskTitles, firstName, facts: [profileText.slice(0, 2600), about ? `ABOUT ME (LevelUp's profile of them):\n${about}` : ""].filter(Boolean).join("\n\n") };
 }
 
 // ─── message generation ────────────────────────────────────────────────────

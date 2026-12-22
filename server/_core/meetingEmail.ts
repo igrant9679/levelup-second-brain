@@ -65,7 +65,7 @@ export const _meetingMail = {
   send: null as null | ((p: Parameters<typeof sendEmail>[0]) => Promise<boolean>),
 };
 
-async function prefsOf(db: any, userId: number): Promise<any> {
+export async function prefsOf(db: any, userId: number): Promise<any> {
   const { eq } = await import("drizzle-orm");
   const { userAppData } = await import("../../drizzle/schema");
   // tenancy: the member's own prefs (their email choices and time zone)
@@ -176,7 +176,7 @@ export async function prepEmailPass(opts: { now?: Date; deps?: PrepDeps; grid?: 
   return sent;
 }
 
-async function gridOf(db: any, userId: number): Promise<any[]> {
+export async function gridOf(db: any, userId: number): Promise<any[]> {
   const { eq } = await import("drizzle-orm");
   const { userAppData } = await import("../../drizzle/schema");
   // tenancy: the member's own calendar

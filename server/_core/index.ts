@@ -101,6 +101,8 @@ async function startServer() {
   (await import("./provisionApi")).registerProvisionRoutes(app);
   // A meeting's recording arrives as raw bytes and is streamed on to file storage (-347): before the parsers too.
   (await import("./meetingUpload")).registerMeetingUpload(app, sdk);
+  // Hedy says a session ended (-349): signed over the raw bytes, so before the parsers too.
+  (await import("./hedyWebhook")).registerHedyWebhook(app);
   installBodyParsers(app, (req) => sdk.hasValidSessionCookie(req));
   registerStorageProxy(app);
   // Private uploads, signed-in only (audit F35).
@@ -425,6 +427,8 @@ async function startServer() {
     // -347: meetings waiting to be turned into text and summarized (resumed after a restart), and their 30-day trash.
     void import('./meetingJob').then((m) => m.startMeetingJob()).catch(e => console.error('[startup] meeting job failed:', e));
     void import('./meetingEmail').then((m) => m.startMeetingMailJob()).catch(e => console.error('[startup] meeting email job failed:', e));
+    void import('./hedyJob').then((m) => m.startHedyJob()).catch(e => console.error('[startup] Hedy job failed:', e));
+    void import('./aboutMeJob').then((m) => m.startAboutMeJob()).catch(e => console.error('[startup] About me job failed:', e));
     // File moves between a workspace's storages (-283): a stored job worked through in slices, resumed after a restart.
     try { void import('./workspaceFiles').then((m) => m.startFileMoveJob()).catch(e => console.error('[startup] file-move job failed:', e)); } catch (e) { console.error('[startup] file-move job failed:', e); }
     // Daily (-279): trial / failed-payment reminders to owners, seat counts of per-seat plans, stale sign-up requests.

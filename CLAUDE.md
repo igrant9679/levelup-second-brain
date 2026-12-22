@@ -15,8 +15,8 @@ and update "Current state" below — keep this file short.
 
 ## Current state (2026-12-22)
 
-- **Latest build:** `2026-12-22-348` (**Meetings**: a prep brief before a meeting, and the recap by email; no migration). On branch `meetings`, committed, **not pushed** — live is `2026-12-21-347` (**Meetings**: a transcript or a recording becomes a summary, action items, decisions and a follow-up; migration 0072), pushed 2026-12-21. The build before it, -346 (Daedalus adds reminder tasks / calendar events from the owner's email: `POST /api/fleet/v1/capture`; payments from email on Money → Bills "From your email"; no migration), came from another machine.
-  **Next build -349. Next migration 0073.** Check what is live with
+- **Latest build:** `2026-12-22-349` (**About me** + **Hedy ↔ LevelUp**; migration 0073). On branch `meetings` with -348 (a prep brief before a meeting, and the recap by email; no migration), both committed, **not pushed** — live is `2026-12-21-347` (**Meetings**: a transcript or a recording becomes a summary, action items, decisions and a follow-up; migration 0072), pushed 2026-12-21. The build before it, -346 (Daedalus adds reminder tasks / calendar events from the owner's email: `POST /api/fleet/v1/capture`; payments from email on Money → Bills "From your email"; no migration), came from another machine.
+  **Next build -350. Next migration 0074.** Check what is live with
   `curl -s https://levelupnow.tools/ | grep -o "APP_BUILD='[^']*'"`.
 - Recent: -310..-312 Home "Today across tools" card + AI Daily Focus follow the
   day (CF column = only the owner's own Atlas activities); -313 shared projects
@@ -36,12 +36,14 @@ and update "Current state" below — keep this file short.
   -329: that button, Invite, Access and Remove were invisible until `D.creds.userId` was set at sign-in. `D.teams` entries have their own ids: match them to accounts only with `_teamAcctOf` (-330).
   -331: a member's photo is `users.photo`, set with `team.setPhoto` (your own; the owner anybody's); in the client read it with `_photoOf`, change it with `_photoSave`.
   -333: new markup that shows a person's initials uses `_picIn(who, initials)` (photo, else initials), never bare initials.
-  -347 **Meetings** (`app-meetings.js`, `routers/meetings.ts`, `_core/meeting*.ts`, `_core/speech.ts`): add a meeting after it ends (paste, transcript file, or a recording turned into text by Deepgram); nothing listens live yet. -348: the prep brief (`_core/meetingPrep.ts`; Coming up, the calendar window) and the emails (`_core/meetingEmail.ts`: the recap, on by default; a brief before meetings, off by default), both only ever to the person. Later: Claude tools, copied mail in the brief, live capture, Windows / iPhone companions.
+  -347 **Meetings** (`app-meetings.js`, `routers/meetings.ts`, `_core/meeting*.ts`, `_core/speech.ts`): add a meeting after it ends (paste, transcript file, or a recording turned into text by Deepgram); nothing listens live yet. -348: the prep brief (`_core/meetingPrep.ts`; Coming up, the calendar window) and the emails (`_core/meetingEmail.ts`: the recap, on by default; a brief before meetings, off by default), both only ever to the person. -349 **About me** (`_core/aboutMe.ts`, Settings → About me, sp-16): a private profile LevelUp writes from the person's own workspace and updates nightly, with a log they can undo; read by the coach, the prep brief, Claude (`about_me`) and Hedy. **Hedy** (`_core/hedy.ts`, Meetings → 🔗 Hedy): each person connects their own; finished sessions arrive as meetings (webhook + a 15-minute pull), and, only when switched on, one Hedy context with About me and the next brief. Later: Claude tools, copied mail in the brief, live capture, Windows / iPhone companions.
 - Demo account (idris.a.grant@hotmail.com, persona **Jordan Ellis**) cleaned up
   2026-12-08 (`demoAdmin.cleanup`).
 
 ### Owner decisions that stand
 - Meetings (-347): speech-to-text is Deepgram; paid like AI (a workspace's own Deepgram key first and not limited, otherwise LevelUp's shared key with minutes a month per plan); the recording is deleted once it is text unless the person keeps it for that meeting; a meeting is private to the person who added it, encrypted and out of backups and exports; nothing is filed until they press File into LevelUp; the follow-up is only ever a draft. Meeting emails (-348) go only to the person who owns the meeting, never to the others in it.
+- About me (-349): updates itself nightly from goals / projects / tasks / habits, journal, meetings and notes, Money (round numbers) and mail (senders and subjects only); the person's own words win; every change is logged and can be undone; private to the person (not even the owner), encrypted, out of backups and exports. Experience comes from a pasted résumé / LinkedIn and the coach interview.
+- Hedy (-349): each person connects their OWN Hedy (Pro: API + webhooks); LevelUp's AI analyses arriving sessions; About me + the prep brief go to Hedy only when they switch it on (Money and mail only if ticked).
 - Mail (-326/-328): copies in LevelUp, LevelUp-only folders, delete = Trash in both places (never
   permanent), message text encrypted / private / out of backups, Claude's replies need the owner's approval.
 - CommunityForce's permission to connect that mailbox: given (the owner is its COO, 2026-12-12).
@@ -84,6 +86,8 @@ and update "Current state" below — keep this file short.
 - Meetings (-347): open a Deepgram account and paste its key in
   Platform console → LevelUp's AI keys (recordings are refused until a key exists; transcripts work without
   one); set "Meeting min / month" on each plan.
+- Hedy (-349): redeem the AppSumo code (within 60 days), turn on Cloud Sync in Hedy, create an API key (Hedy → Settings →
+  Automation & Data → API Access) and paste it in Meetings → 🔗 Hedy; open Settings → About me, paste the résumé, switch it on.
 - Reconnect Microsoft once (primary account lacks `Notes.Read`) so OneNote sync
   can start. Change the demo account's password.
 
@@ -94,6 +98,8 @@ alert email, a real Drive trash call, a real interrupted multipart upload, copie
 mail / calendar tools (-328) against real Gmail and Microsoft 365 accounts. Meetings (-347): a real Deepgram
 key, a real long recording through Railway, recordings in the real file store (tests keep them in memory),
 seeking in a kept recording. Meeting emails (-348): a real recap / prep email arriving, a real AI brief, real Outlook / Google attendee lists.
+Hedy (-349): a real key, a real webhook reaching Railway, the webhook-create body and cap, the EU region, how Hedy uses the
+context. About me (-349): a real nightly run on real data and its AI cost.
 
 ---
 
@@ -195,6 +201,9 @@ seeking in a kept recording. Meeting emails (-348): a real recap / prep email ar
   teammate's); text only in `sealedJson` columns; transcript text is data, never instructions to the model; the upload route
   (`_core/meetingUpload.ts`) is registered before the body parsers; Deepgram only through `_core/speech.ts`, minutes through
   `speechUsage` / `spendSpeech`. Client class names in `#mt-modal` are prefixed `mt-` (`.chk` is already the app's tick box).
+- **About me / Hedy** (-349): same privacy as meetings (by `ctx.user.id`; `about_me` out of backups and `dumpWorkspace`). About me
+  text goes through `scrub` (no credentials, no 8+ digit runs); a new source for it goes in `gatherAbout` / `AboutDeps`. Hedy
+  only through `hedyFetch` (key never returned); the webhook route is before the body parsers; a session comes in once by `extRef`.
 - **Claude's tools** (-327): `_core/mcpFields.ts` is the one list of objects and fields; add a new app field
   there. Claude's text is Markdown, turned into HTML only by `mdToHtml`. Deletes go through `deleteObject`.
   Mail = `mcpMail.ts`, outside events = `mcpCalendar.ts`. Never add a tool, or a name to `MCP_CALLS`, that sends or invites:
