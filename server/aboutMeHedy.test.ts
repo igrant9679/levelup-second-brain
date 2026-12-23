@@ -16,6 +16,7 @@ import { migrate } from "drizzle-orm/mysql2/migrator";
 import { hedyToSegments, hedySessionType, verifyHedySignature, hedyContextText, msOf, hedyBase, hedyExtra, HEDY_CONTEXT_MAX, BRIEF_MAX } from "./_core/hedy";
 import { scrub, parseAnswer, effective, aboutText, gatherAbout, type AboutDeps } from "./_core/aboutMe";
 import { hintsOf } from "./_core/meetingJob";
+import { isUnnamed, splitInlineSpeakers } from "./_core/meetingAI";
 
 vi.hoisted(() => {
   process.env.JWT_SECRET ||= "hedy-test-secret-0123456789abcdef";
@@ -47,6 +48,27 @@ describe("Hedy and About me (pure)", () => {
     expect(s[1].text).toBe("I think Friday works if the contract is signed by then.");
     expect(hedyToSegments([{ speaker: "Ada", text: "Hello there" }])[0]).toMatchObject({ speaker: "Ada", text: "Hello there" });
     expect(hedyToSegments(null)).toEqual([]);
+  });
+
+  it("speakers marked in the middle of one block become turns, and nothing said is lost (-351)", () => {
+    const s = hedyToSegments("Speaker 1: The plan is ready, right? Yeah, I mean Speaker 2: yeah, the idea is to ship. Speaker 1: Good. Speaker 3: One question: who signs?");
+    expect(s.map((x) => [x.speaker, x.text])).toEqual([
+      ["Speaker 1", "The plan is ready, right? Yeah, I mean"], ["Speaker 2", "yeah, the idea is to ship."],
+      ["Speaker 1", "Good."], ["Speaker 3", "One question: who signs?"],
+    ]);
+    // text before the first mark has no speaker; a name counts once it leads a turn
+    expect(hedyToSegments("So we start. Speaker 2: Yes.").map((x) => x.speaker)).toEqual(["", "Speaker 2"]);
+    expect(hedyToSegments("Ada Lee: Hello.\nBen: Hi. Ada Lee: Shall we start? Ben: Yes.").map((x) => x.speaker)).toEqual(["Ada Lee", "Ben", "Ada Lee", "Ben"]);
+    // a colon alone is not a speaker, and a transcript without marks comes back untouched
+    const plain = [{ t: 0, end: 0, speaker: "Speaker 1", text: "Two things: the date, and Note: the budget. The Speaker 2 role is open." }];
+    expect(splitInlineSpeakers(plain)).toBe(plain);
+    const once = hedyToSegments("Speaker 1: a b. Speaker 2: c d.");
+    expect(splitInlineSpeakers(once)).toBe(once);
+  });
+
+  it("knows a session nobody named from a real title (-351)", () => {
+    for (const t of ["", null, "Untitled Session", "untitled", "Untitled meeting 2", "Unnamed session", "New Session (3)", "Hedy session", "Session 4"]) expect(isUnnamed(t), String(t)).toBe(true);
+    for (const t of ["Release planning", "Session planning", "New hire meeting", "Untitled Goose review", "Meeting with Ada", "Hedy session review"]) expect(isUnnamed(t), t).toBe(false);
   });
 
   it("Hedy's session types map to LevelUp's, and its times may be text, seconds or milliseconds", () => {
@@ -481,6 +503,33 @@ describe("About me and Hedy on a real database", () => {
     await me.meetings.remove({ id: call.id });
     expect((await me.meetingSources.syncNow()).added).toBe(0);
     expect((await meetingsOf(P.aOwner.id)).filter((x: any) => x.extRef === "hedy:s-101").length).toBe(1);
+  });
+
+  it("an unnamed session gets its title from the write-up, also one that came in before -351 when it is read again", async () => {
+    const me = await as(P.aOwner);
+    const block = TALK.replace(/Avery Alpha:/g, "Speaker 1:").replace(/Ari Alpha:/g, "Speaker 2:").replace(/\n/g, " ");
+    hedy.sessions.avery.push(session("s-110", Date.now() - 2 * 3_600_000, { title: "Untitled Session", transcript: block }));
+    await me.meetingSources.syncNow();
+    const id = (await meetingsOf(P.aOwner.id)).find((x: any) => x.extRef === "hedy:s-110").id;
+    ai.calls.length = 0;
+    await settle(P.aOwner, id);
+    let d = await me.meetings.get({ id });
+    expect(d.meeting.title).toBe(ANSWER.title);
+    expect(d.transcript.map((x: any) => x.speaker)).toEqual(["Speaker 1", "Speaker 2", "Speaker 1"]);
+    expect(JSON.stringify(ai.calls)).not.toMatch(/Untitled|MEETING TITLE/); // the AI is not told a name that is none
+    // as -350 stored it: Hedy's placeholder, and one block under Speaker 1
+    await store.patchHead(P.aOwner.id, id, (h: any) => { h.title = "Untitled Session"; });
+    await store.saveTranscript(P.aOwner.id, id, [{ t: 0, end: 0, speaker: "Speaker 1", text: block.replace(/^Speaker 1: /, "") }]);
+    await me.meetings.rerun({ id });
+    await settle(P.aOwner, id);
+    d = await me.meetings.get({ id });
+    expect(d.meeting.title).toBe(ANSWER.title);
+    expect(d.transcript.length).toBe(3);
+    // a name the person gave stays
+    await store.patchHead(P.aOwner.id, id, (h: any) => { h.title = "My own name"; });
+    await me.meetings.rerun({ id });
+    await settle(P.aOwner, id);
+    expect((await me.meetings.get({ id })).meeting.title).toBe("My own name");
   });
 
   it("background goes to Hedy only when switched on, fits, leaves Money out unless ticked, and is removed when switched off", async () => {

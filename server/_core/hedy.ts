@@ -19,7 +19,7 @@
 import { createHash, createHmac, timingSafeEqual } from "crypto";
 import * as store from "./meetingStore";
 import * as src from "./meetingSources";
-import { parsePlain } from "./meetingAI";
+import { isUnnamed, parsePlain, splitInlineSpeakers } from "./meetingAI";
 import type { Segment } from "./speech";
 
 export const HEDY_CONTEXT_MAX = 20_000;
@@ -83,10 +83,10 @@ export function msOf(v: unknown): number {
   return Number.isFinite(t) ? t : 0;
 }
 
-/** Hedy's transcript ("Ada: Let's review…" lines) → LevelUp's segments. */
+/** Hedy's transcript ("Ada: Let's review…" lines, or one block with "Speaker 2:" inside) → LevelUp's segments. */
 export function hedyToSegments(transcript: unknown): Segment[] {
   const t = typeof transcript === "string" ? transcript : Array.isArray(transcript) ? transcript.map((x: any) => (x?.speaker || x?.speakerLabel ? `${x.speaker || x.speakerLabel}: ${x.text || ""}` : String(x?.text || x || ""))).join("\n") : "";
-  return parsePlain(t);
+  return splitInlineSpeakers(parsePlain(t));
 }
 
 /** Hedy's session type (camelCase) → LevelUp's. */
@@ -233,7 +233,9 @@ export async function importHedySession(userId: number, conn: src.SourceRow, ses
   const at = msOf(s.startTime ?? s.createdAt) || Date.now();
   const end = msOf(s.endTime);
   const durationSec = Number(s.duration) > 0 ? Math.round(Number(s.duration) * 60) : end > at ? Math.round((end - at) / 1000) : 0;
-  const title = plainText(s.title, 200) || "Hedy session";
+  // "Untitled Session" is Hedy's word for no name: the write-up then names it (meetingJob.ts, -351)
+  const given = plainText(s.title, 200);
+  const title = isUnnamed(given) ? "Hedy session" : given;
   const extra = hedyExtra(s, todos);
   let id: number;
   try {

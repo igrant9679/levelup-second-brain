@@ -15,8 +15,8 @@ and update "Current state" below — keep this file short.
 
 ## Current state (2026-12-23)
 
-- **Latest build:** `2026-12-23-350` (an alert when a meeting is ready, and meetings in the main search; no migration), on branch `meetings`, committed, **not pushed** — live is `2026-12-22-349` (**About me** + **Hedy ↔ LevelUp**; migration 0073; pushed 2026-12-22 with -348, a prep brief before a meeting and the recap by email). Before those, -347 (**Meetings**: a transcript or a recording becomes a summary, action items, decisions and a follow-up; migration 0072), pushed 2026-12-21. The build before it, -346 (Daedalus adds reminder tasks / calendar events from the owner's email: `POST /api/fleet/v1/capture`; payments from email on Money → Bills "From your email"; no migration), came from another machine.
-  **Next build -351. Next migration 0074.** Check what is live with
+- **Latest build:** `2026-12-23-351` (an unnamed Hedy session gets a title from the write-up, speakers marked mid-text are split; no migration), on branch `meetings`, committed, **not pushed** — live is `2026-12-23-350` (an alert when a meeting is ready, and meetings in the main search; pushed 2026-12-23). Before it, -349 (**About me** + **Hedy ↔ LevelUp**; migration 0073; pushed 2026-12-22 with -348, a prep brief before a meeting and the recap by email). Before those, -347 (**Meetings**: a transcript or a recording becomes a summary, action items, decisions and a follow-up; migration 0072), pushed 2026-12-21. The build before it, -346 (Daedalus adds reminder tasks / calendar events from the owner's email: `POST /api/fleet/v1/capture`; payments from email on Money → Bills "From your email"; no migration), came from another machine.
+  **Next build -352. Next migration 0074.** Check what is live with
   `curl -s https://levelupnow.tools/ | grep -o "APP_BUILD='[^']*'"`.
 - Recent: -310..-312 Home "Today across tools" card + AI Daily Focus follow the
   day (CF column = only the owner's own Atlas activities); -313 shared projects
@@ -97,7 +97,7 @@ mail / calendar tools (-328) against real Gmail and Microsoft 365 accounts. Meet
 key, a real long recording through Railway, recordings in the real file store (tests keep them in memory),
 seeking in a kept recording. Meeting emails (-348): a real recap / prep email arriving, a real AI brief, real Outlook / Google attendee lists.
 Hedy (-349; a real key, the webhook, one short session and the note to Hedy worked live on 2026-12-22/23): the webhook cap, the EU region, a real
-meeting with several speakers (the test session came as one block, "Speaker 1"), how Hedy uses the context. About me (-349): a real nightly run on real data and its AI cost.
+meeting with several speakers after -351 (they come as one block with "Speaker 2:" inside, or with no names at all), how Hedy uses the context. About me (-349): a real nightly run on real data and its AI cost.
 
 ---
 

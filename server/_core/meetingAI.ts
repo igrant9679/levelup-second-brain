@@ -86,6 +86,37 @@ export function parsePlain(text: string): Segment[] {
   return joinTurns(out);
 }
 
+/** How a recorder marks a voice it has no name for, inside running text. */
+const VOICE = "Speaker \\d{1,2}|Speaker [A-Z]|Unknown [Ss]peaker";
+/**
+ * Hedy may send a whole conversation as one block, with who speaks marked in the middle of the text:
+ * "…yeah, I mean Speaker 2: yeah, the idea is…" (-351). Each mark starts a new turn. Only marks that
+ * are certain count: "Speaker 2:", and a name that already leads a turn of this same transcript.
+ * Nothing said is lost; a transcript with no such marks comes back as it was.
+ */
+export function splitInlineSpeakers(segs: Segment[]): Segment[] {
+  const named = speakersOf(segs).filter((n) => n.split(/\s+/).length <= 3 && n.split(/\s+/).every((w) => /^[A-ZÀ-Þ0-9]/.test(w)));
+  const names = named.sort((a, b) => b.length - a.length).map((n) => n.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
+  const re = new RegExp(`(^|[\\s.,;!?…"”)\\]–—-])(${[...names, VOICE].join("|")}):\\s+(?=\\S)`, "g");
+  const out: Segment[] = [];
+  let split = false;
+  for (const s of segs) {
+    let speaker = s.speaker, from = 0;
+    for (const m of Array.from(s.text.matchAll(re))) {
+      const said = s.text.slice(from, m.index! + m[1].length).trim();
+      if (said) out.push({ ...s, speaker, text: said });
+      speaker = m[2]; from = m.index! + m[0].length; split = true;
+    }
+    out.push({ ...s, speaker, text: s.text.slice(from).trim() });
+  }
+  return split ? joinTurns(out) : segs;
+}
+
+/** A name a recorder gives a session nobody named ("Untitled Session", "New meeting 2"): not a title. */
+export function isUnnamed(title: unknown): boolean {
+  return /^(?:(?:untitled|unnamed)(?:\s+(?:session|meeting|recording|conversation))?|new\s+(?:session|meeting|recording|conversation)|(?:hedy\s+)?session)?(?:\s*[#(]?\d{1,4}\)?)?$/i.test(String(title ?? "").trim());
+}
+
 /** Any transcript the person gave us → turns. Cue files by their look, everything else as plain text. */
 export function parseTranscript(text: string): Segment[] {
   const s = String(text || "");

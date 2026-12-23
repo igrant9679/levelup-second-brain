@@ -11,7 +11,7 @@
 import { Readable } from "node:stream";
 import { isShuttingDown, job } from "./lifecycle";
 import * as store from "./meetingStore";
-import { analyzeMeeting, transcriptText, type AskAI } from "./meetingAI";
+import { analyzeMeeting, isUnnamed, splitInlineSpeakers, transcriptText, type AskAI } from "./meetingAI";
 import type { SpeechKey, Transcribed } from "./speech";
 import type { StoredFile } from "../storage";
 
@@ -126,15 +126,21 @@ export async function processMeeting(userId: number, id: number, io: MeetingIo =
     if (!texts.transcript?.length) throw new Error("There is no transcript to read. Add the meeting again.");
     await store.setMeeting(userId, id, { status: "analyzing", error: null });
     const head = row.head || { title: "" };
+    // a Hedy session that came in before -351: "Read it again" splits its speakers too
+    const hedy = row.source === "hedy";
+    if (hedy) {
+      const turns = splitInlineSpeakers(texts.transcript);
+      if (turns !== texts.transcript) { await store.saveTranscript(userId, id, turns); texts.transcript = turns; }
+    }
+    const noName = (t: unknown) => !String(t || "").trim() || (hedy && isUnnamed(t));
     const result = await analyzeMeeting(
       transcriptText(texts.transcript, head.speakers || {}),
-      { title: head.title, date: ymd(row.at), sessionType: row.sessionType, attendees: head.attendees, people: await io.people(userId), hints: hintsOf(texts.extra) },
+      { title: noName(head.title) ? "" : head.title, date: ymd(row.at), sessionType: row.sessionType, attendees: head.attendees, people: await io.people(userId), hints: hintsOf(texts.extra) },
       io.ask,
     );
     await store.saveResult(userId, id, result);
     await store.patchHead(userId, id, (h) => {
-      if (!String(h.title || "").trim() && result.title) h.title = result.title;
-      if (!String(h.title || "").trim()) h.title = "Meeting";
+      if (noName(h.title)) h.title = result.title && !noName(result.title) ? result.title : hedy ? "Hedy session" : "Meeting";
       h.summary = String(result.summary || "").replace(/\s+/g, " ").slice(0, 240);
     });
     await store.setMeeting(userId, id, { status: "ready", error: null, tries: 0 });
