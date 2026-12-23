@@ -76,14 +76,14 @@ export const meetingSourcesRouter = router({
   syncNow: protectedProcedure.mutation(async ({ ctx }) => {
     if (!(await limited(`hedy-sync:${ctx.user.id}`, 30, 3_600_000))) bad("That is a lot of syncing. Try again in a little while.");
     const r = await hedy.syncHedy(ctx.user.id);
-    return { ...out(await src.getSource(ctx.user.id)), added: r.added, error: r.error };
+    return { ...out(await src.getSource(ctx.user.id)), added: r.added, updated: r.updated, waiting: r.waiting, error: r.error };
   }),
 
   /** The sessions of the last few days or weeks, on request (never automatic). */
   backfill: protectedProcedure.input(z.object({ days: z.number().int().min(1).max(30).default(30) })).mutation(async ({ ctx, input }) => {
     if (!(await limited(`hedy-backfill:${ctx.user.id}`, 3))) bad("Earlier sessions were brought in a few times today already. Try again tomorrow.");
     const r = await hedy.syncHedy(ctx.user.id, { since: Date.now() - input.days * 86_400_000 });
-    return { ...out(await src.getSource(ctx.user.id)), added: r.added, error: r.error };
+    return { ...out(await src.getSource(ctx.user.id)), added: r.added, updated: r.updated, waiting: r.waiting, error: r.error };
   }),
 
   /** Exactly what Hedy gets (or would get). */

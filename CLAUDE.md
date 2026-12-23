@@ -15,8 +15,8 @@ and update "Current state" below — keep this file short.
 
 ## Current state (2026-12-23)
 
-- **Latest build:** `2026-12-23-351` (an unnamed Hedy session gets a title from the write-up, speakers marked mid-text are split; no migration), on branch `meetings`, committed, **not pushed** — live is `2026-12-23-350` (an alert when a meeting is ready, and meetings in the main search; pushed 2026-12-23). Before it, -349 (**About me** + **Hedy ↔ LevelUp**; migration 0073; pushed 2026-12-22 with -348, a prep brief before a meeting and the recap by email). Before those, -347 (**Meetings**: a transcript or a recording becomes a summary, action items, decisions and a follow-up; migration 0072), pushed 2026-12-21. The build before it, -346 (Daedalus adds reminder tasks / calendar events from the owner's email: `POST /api/fleet/v1/capture`; payments from email on Money → Bills "From your email"; no migration), came from another machine.
-  **Next build -352. Next migration 0074.** Check what is live with
+- **Latest build:** `2026-12-23-352` (a Hedy session still running is no longer taken in; one that came in too early gets the whole meeting; no migration), on branch `meetings`, committed, **not pushed** — live is `2026-12-23-351` (an unnamed Hedy session gets a title from the write-up, speakers marked mid-text are split; pushed 2026-12-23). Before it, -350 (an alert when a meeting is ready, and meetings in the main search), -349 (**About me** + **Hedy ↔ LevelUp**; migration 0073; pushed 2026-12-22 with -348, a prep brief before a meeting and the recap by email). Before those, -347 (**Meetings**: a transcript or a recording becomes a summary, action items, decisions and a follow-up; migration 0072), pushed 2026-12-21. The build before it, -346 (Daedalus adds reminder tasks / calendar events from the owner's email: `POST /api/fleet/v1/capture`; payments from email on Money → Bills "From your email"; no migration), came from another machine.
+  **Next build -353. Next migration 0074.** Check what is live with
   `curl -s https://levelupnow.tools/ | grep -o "APP_BUILD='[^']*'"`.
 - Recent: -310..-312 Home "Today across tools" card + AI Daily Focus follow the
   day (CF column = only the owner's own Atlas activities); -313 shared projects
@@ -203,7 +203,8 @@ meeting with several speakers after -351 (they come as one block with "Speaker 2
   moved; what a browser has told is `lu_mt_seen:<id>`; search rows are oldest first so rows on screen keep their numbers.
 - **About me / Hedy** (-349): same privacy as meetings (by `ctx.user.id`; `about_me` out of backups and `dumpWorkspace`). About me
   text goes through `scrub` (no credentials, no 8+ digit runs); a new source for it goes in `gatherAbout` / `AboutDeps`. Hedy
-  only through `hedyFetch` (key never returned); the webhook route is before the body parsers; a session comes in once by `extRef`.
+  only through `hedyFetch` (key never returned); the webhook route is before the body parsers; a session comes in once by `extRef`,
+  and is read again when Hedy has more of it (-352). Hedy's list holds sessions that are STILL RUNNING, unmarked: a pull takes only what `looksOver`.
 - **Claude's tools** (-327): `_core/mcpFields.ts` is the one list of objects and fields; add a new app field
   there. Claude's text is Markdown, turned into HTML only by `mdToHtml`. Deletes go through `deleteObject`.
   Mail = `mcpMail.ts`, outside events = `mcpCalendar.ts`. Never add a tool, or a name to `MCP_CALLS`, that sends or invites:

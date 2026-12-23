@@ -492,8 +492,11 @@ function mtHedyConnect(){
 }
 function mtHedySync(back){
   _mtHedyRun(back?'back':'sync',_trpc(back?'meetingSources.backfill':'meetingSources.syncNow',back?{days:30}:{},'mutation'),function(r){
-    if(r.error)MT_HEDY.msg=r.error;else _mtToast(r.added?'Brought in '+r.added+' session'+(r.added===1?'':'s'):'Nothing new from Hedy',r.added?'They are being written up now.':'','success');
-    if(r.added)mtLoad(true);});
+    var n=r.added||0,u=r.updated||0,w=r.waiting||0;
+    if(r.error)MT_HEDY.msg=r.error;
+    else _mtToast(n?'Brought in '+n+' session'+(n===1?'':'s'):u?'Brought '+u+' session'+(u===1?'':'s')+' up to date':'Nothing new from Hedy',
+      (n||u?'Being written up now. ':'')+(w?(w===1?'One session looks':w+' sessions look')+' unfinished. LevelUp takes in a session once it’s over.':''),'success');
+    if(n||u)mtLoad(true);});
 }
 function _mtHedyForm(){
   var g=function(id){var e=document.getElementById(id);return !!(e&&e.checked);};

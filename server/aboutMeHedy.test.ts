@@ -13,7 +13,7 @@ import http from "node:http";
 import mysql from "mysql2/promise";
 import { drizzle } from "drizzle-orm/mysql2";
 import { migrate } from "drizzle-orm/mysql2/migrator";
-import { hedyToSegments, hedySessionType, verifyHedySignature, hedyContextText, msOf, hedyBase, hedyExtra, HEDY_CONTEXT_MAX, BRIEF_MAX } from "./_core/hedy";
+import { hedyToSegments, hedySessionType, verifyHedySignature, hedyContextText, msOf, hedyBase, hedyExtra, HEDY_CONTEXT_MAX, BRIEF_MAX, looksOver, SETTLE } from "./_core/hedy";
 import { scrub, parseAnswer, effective, aboutText, gatherAbout, type AboutDeps } from "./_core/aboutMe";
 import { hintsOf } from "./_core/meetingJob";
 import { isUnnamed, splitInlineSpeakers } from "./_core/meetingAI";
@@ -64,6 +64,15 @@ describe("Hedy and About me (pure)", () => {
     expect(splitInlineSpeakers(plain)).toBe(plain);
     const once = hedyToSegments("Speaker 1: a b. Speaker 2: c d.");
     expect(splitInlineSpeakers(once)).toBe(once);
+  });
+
+  it("a session whose length keeps up with the clock is still running (-352)", () => {
+    const now = Date.UTC(2026, 11, 23, 21, 23, 45), min = 60_000;
+    expect(looksOver({ at: now - min, minutes: 1 }, now)).toBe(false);        // a minute in
+    expect(looksOver({ at: now - 45 * min, minutes: 45 }, now)).toBe(false);
+    expect(looksOver({ at: now - 45 * min - SETTLE - 1, minutes: 45 }, now)).toBe(true);
+    expect(looksOver({ at: now - 10 * min, minutes: 0 }, now)).toBe(false);   // Hedy gave no length
+    expect(looksOver({ at: now - 200 * min, minutes: 0 }, now)).toBe(true);
   });
 
   it("knows a session nobody named from a real title (-351)", () => {
@@ -270,7 +279,7 @@ describe("About me and Hedy on a real database", () => {
         const body = raw ? JSON.parse(raw) : null;
         const pth = u.pathname;
         if (req.method === "GET" && pth === "/me") return out(200, { success: true, data: { name: acct === "avery" ? "Avery Alpha" : "Blake Beta", email: `${acct}@hedy.test` } });
-        if (req.method === "GET" && pth === "/sessions") return out(200, { success: true, data: hedy.sessions[acct].map((s) => ({ sessionId: s.sessionId, startTime: s.startTime, title: s.title })), pagination: { hasMore: false, next: null } });
+        if (req.method === "GET" && pth === "/sessions") return out(200, { success: true, data: hedy.sessions[acct].map((s) => ({ sessionId: s.sessionId, startTime: s.startTime, title: s.title, duration: s.duration })), pagination: { hasMore: false, next: null } });
         let mm = pth.match(/^\/sessions\/([^/]+)(\/todos)?$/);
         if (req.method === "GET" && mm) {
           const s = hedy.sessions[acct].find((x) => x.sessionId === decodeURIComponent(mm![1]));
@@ -530,6 +539,95 @@ describe("About me and Hedy on a real database", () => {
     await me.meetings.rerun({ id });
     await settle(P.aOwner, id);
     expect((await me.meetings.get({ id })).meeting.title).toBe("My own name");
+  });
+
+  it("a session still running is left alone; one that came in too early gets the whole meeting when it ends (-352)", async () => {
+    const me = await as(P.aOwner), min = 60_000;
+    const first = "Speaker 1: Hello everyone, shall we start with the first point of the day?";
+    const whole = first + " Speaker 2: Yes. " + TALK.replace(/\n/g, " ") + " Speaker 1: Then we are done, and the next meeting is in January.";
+    const find = async (ref: string) => (await meetingsOf(P.aOwner.id)).find((x: any) => x.extRef === "hedy:" + ref);
+    const len = async (id: number) => Number((await q("SELECT durationSec FROM meetings WHERE id = ?", [id]))[0].durationSec);
+    const live: any = session("s-120", Date.now() - min, { title: "Untitled Session", duration: 1, transcript: first });
+    hedy.sessions.avery.push(live);
+    const r = await me.meetingSources.syncNow();
+    expect(r).toMatchObject({ added: 0, waiting: 1 });
+    expect(await find("s-120")).toBeUndefined();
+
+    // as -351 did it: the first minute was brought in, written up and mailed
+    const conn2 = (await (await import("./_core/meetingSources")).getSource(P.aOwner.id))!;
+    const { importHedySession } = await import("./_core/hedy");
+    const id = (await importHedySession(P.aOwner.id, conn2, "s-120"))!.id;
+    await settle(P.aOwner, id);
+    expect(await len(id)).toBe(60);
+    await store.patchHead(P.aOwner.id, id, (h: any) => { h.applied = { noteId: 5, actions: [0], at: Date.now() }; });
+    await conn.query("UPDATE meetings SET createdAt = createdAt - 60000 WHERE id = ?", [id]);
+
+    // it ends after 45 minutes and Hedy says so
+    Object.assign(live, { startTime: new Date(Date.now() - 45 * min).toISOString(), duration: 45, transcript: whole });
+    const h = hookOf("avery"), token = h.url.split("/").pop()!;
+    const evt = signed(h.secret, { event: "session.ended", sessionId: "s-120" });
+    ai.calls.length = 0;
+    expect(await post(`/api/hooks/hedy/${token}`, evt.b, { "x-hedy-signature": evt.sig })).toBe(200);
+    for (let i = 0; i < 100 && (await len(id)) !== 2700; i++) await sleep(50);
+    await settle(P.aOwner, id);
+    const d = await me.meetings.get({ id });
+    expect(await len(id)).toBe(2700);
+    expect(d.transcript.map((x: any) => x.text).join(" ")).toContain("next meeting is in January");
+    expect(d.meeting.title).toBe(ANSWER.title);
+    expect(d.meeting.applied).toMatchObject({ noteId: 5, actions: [] }); // filed things are kept; the new list is offered whole
+    expect(ai.calls.length).toBe(1);
+
+    // the same message again: nothing more in it, no AI
+    expect(await post(`/api/hooks/hedy/${token}`, evt.b, { "x-hedy-signature": evt.sig })).toBe(200);
+    await sleep(300);
+    expect(ai.calls.length).toBe(1);
+    expect((await meetingsOf(P.aOwner.id)).filter((x: any) => x.extRef === "hedy:s-120").length).toBe(1);
+  });
+
+  it("the pull also brings an early one up to date; a name the person gave stays, and a deleted one is left alone", async () => {
+    const me = await as(P.aOwner), min = 60_000;
+    const { importHedySession } = await import("./_core/hedy");
+    const c = (await (await import("./_core/meetingSources")).getSource(P.aOwner.id))!;
+    const mk = async (ref: string) => {
+      const s: any = session(ref, Date.now() - 200 * min, { duration: 1, transcript: "Speaker 1: Hello everyone, shall we start with the first point of the day?" });
+      hedy.sessions.avery.push(s);
+      const id = (await importHedySession(P.aOwner.id, c, ref))!.id;
+      await settle(P.aOwner, id);
+      await conn.query("UPDATE meetings SET createdAt = createdAt - 60000 WHERE id = ?", [id]);
+      Object.assign(s, { duration: 45, transcript: TALK });
+      return id;
+    };
+    const a = await mk("s-130"), b = await mk("s-131");
+    await me.meetings.update({ id: a, title: "My own name" });
+    await me.meetings.remove({ id: b });
+    const r = await me.meetingSources.syncNow();
+    expect(r).toMatchObject({ added: 0, updated: 1 });
+    await settle(P.aOwner, a);
+    const d = await me.meetings.get({ id: a });
+    expect(d.meeting).toMatchObject({ title: "My own name", durationSec: 2700 });
+    expect(d.transcript.length).toBe(3);
+    expect(Number((await q("SELECT durationSec FROM meetings WHERE id = ?", [b]))[0].durationSec)).toBe(60);
+    ai.calls.length = 0;
+    expect(await me.meetingSources.syncNow()).toMatchObject({ added: 0, updated: 0 });
+    expect(ai.calls.length).toBe(0);
+  });
+
+  it("more that arrives while the first part is being written up is not lost", async () => {
+    const { importHedySession } = await import("./_core/hedy");
+    const c = (await (await import("./_core/meetingSources")).getSource(P.aOwner.id))!;
+    hedy.sessions.avery.push(session("s-140", Date.now() - 4 * 3_600_000, { transcript: "Speaker 1: Hello everyone, shall we start with the first point of the day?" }));
+    let id = 0, grown = false;
+    jobs._setMeetingIo({ ...jobs.realIo, ask: async (o: any) => {
+      if (!grown) { grown = true; for (let i = 0; i < 100 && !id; i++) await sleep(20); await store.saveTranscript(P.aOwner.id, id, hedyToSegments(TALK)); }
+      return ask(o);
+    } });
+    try {
+      id = (await importHedySession(P.aOwner.id, c, "s-140"))!.id;
+      ai.calls.length = 0;
+      await settle(P.aOwner, id);
+      expect(JSON.stringify(ai.calls[ai.calls.length - 1])).toContain(MARK); // the write-up kept is of the whole text
+      expect(ai.calls.length).toBe(2);
+    } finally { jobs._setMeetingIo({ ...jobs.realIo, ask }); }
   });
 
   it("background goes to Hedy only when switched on, fits, leaves Money out unless ticked, and is removed when switched off", async () => {

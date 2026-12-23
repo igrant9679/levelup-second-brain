@@ -5,7 +5,8 @@
  * The token in the address names one member's connection; the signature (X-Hedy-Signature, hex
  * HMAC-SHA256 of the raw body with that connection's secret) proves Hedy sent it. Hedy wants an
  * answer within 5 seconds, so the answer is immediate and the import runs afterwards. The body is
- * only a signal: the session itself is read again from Hedy's API with the member's own key.
+ * only a signal: the session itself is read again from Hedy's API with the member's own key. A session
+ * that is here already is brought up to date (-352), in case it came in while it was still running.
  */
 import express, { type Express, type Request, type Response } from "express";
 import { byHookToken } from "./meetingSources";

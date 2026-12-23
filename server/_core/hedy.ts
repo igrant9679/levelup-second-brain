@@ -170,9 +170,10 @@ export async function getSession(c: Conn, id: string): Promise<any> {
 export async function getTodos(c: Conn, id: string): Promise<any[]> {
   try { return listOf(await hedyFetch(c, "GET", `/sessions/${encodeURIComponent(id)}/todos`), "todos"); } catch (e) { if ((e as HedyError).status === 404) return []; throw e; }
 }
+export interface Listed { id: string; at: number; /** whole minutes, rounded up; 0 = Hedy didn't say */ minutes: number }
 /** Sessions that started after `since`, newest first, at most 5 pages. */
-export async function sessionsSince(c: Conn, since: number): Promise<Array<{ id: string; at: number }>> {
-  const out: Array<{ id: string; at: number }> = [];
+export async function sessionsSince(c: Conn, since: number): Promise<Listed[]> {
+  const out: Listed[] = [];
   let after = "";
   for (let page = 0; page < 5; page++) {
     const j = await hedyFetch(c, "GET", `/sessions?limit=100${after ? `&after=${encodeURIComponent(after)}` : ""}`);
@@ -183,7 +184,7 @@ export async function sessionsSince(c: Conn, since: number): Promise<Array<{ id:
       const at = msOf(s?.startTime ?? s?.createdAt ?? s?.endTime);
       if (!id) continue;
       if (at && at < since) { older = true; continue; }
-      out.push({ id, at });
+      out.push({ id, at, minutes: Math.max(0, Number(s?.duration) || 0) });
     }
     const next = j?.pagination?.next ?? j?.next ?? null;
     if (older || !next || !(j?.pagination?.hasMore ?? true) || !list.length) break;
@@ -217,22 +218,73 @@ export async function deleteContext(c: Conn, id: string): Promise<void> {
 // ── bringing sessions in ─────────────────────────────────────────────────────
 const isDup = (e: unknown) => /ER_DUP_ENTRY|Duplicate entry/i.test(String((e as any)?.code || "") + String((e as any)?.message || "") + String((e as any)?.cause?.code || ""));
 
+/** How long after its last known minute a session must have been quiet before a pull takes it. */
+export const SETTLE = 5 * 60_000;
+/** A session that ended this recently is looked at again: its last minutes may reach Hedy's cloud late. */
+export const RECHECK = 60 * 60_000;
+/**
+ * Hedy's list also holds sessions that are STILL RUNNING, and nothing in it says so (-352: a
+ * 45-minute meeting came in as its first minute). A running one's length keeps up with the clock, so
+ * one whose length reaches (almost) to now is left for later. Pure.
+ */
+export function looksOver(s: Pick<Listed, "at" | "minutes">, now: number): boolean {
+  if (!s.at) return true;
+  return s.minutes > 0 ? s.at + s.minutes * 60_000 < now - SETTLE : s.at < now - 3 * 3_600_000;
+}
+const textLen = (segs: Segment[] | null | undefined) => (segs || []).reduce((a, x) => a + x.text.length, 0);
+const lengthOf = (s: any, at: number) => { const end = msOf(s.endTime); return Number(s.duration) > 0 ? Math.round(Number(s.duration) * 60) : end > at ? Math.round((end - at) / 1000) : 0; };
+const segsOf = (s: any) => hedyToSegments(s.transcript ?? s.cleaned_transcript ?? s.cleanedTranscript ?? s.conversations);
+
+/**
+ * A session that is here already, read again from Hedy. When Hedy has more of it now (it came in
+ * while it was running, or was carried on later) the meeting gets the whole transcript and length
+ * and is written up again. True when something changed. Nothing new = no AI.
+ */
+export async function refreshHedySession(userId: number, conn: src.SourceRow, known: store.MeetingRow, sessionId: string): Promise<boolean> {
+  if (known.deletedAt || Date.now() - known.createdAt < 15_000) return false; // in the trash, or still being stored
+  const s = await getSession(conn, sessionId);
+  if (!s || typeof s !== "object") return false;
+  const old = await store.getTexts(userId, known.id);
+  const segs = segsOf(s), had = textLen(old.transcript), has = textLen(segs);
+  const durationSec = Math.max(known.durationSec || 0, lengthOf(s, msOf(s.startTime ?? s.createdAt) || known.at));
+  const more = has >= 40 && has > had + 20;
+  if (!more && durationSec <= (known.durationSec || 0)) return false;
+  await store.saveExtra(userId, known.id, hedyExtra(s, await getTodos(conn, sessionId).catch(() => [] as any[])));
+  if (!more) { await store.setMeeting(userId, known.id, { durationSec }); return true; }
+  await store.saveTranscript(userId, known.id, segs);
+  await store.patchHead(userId, known.id, (h) => {
+    // a title the write-up gave the first part gives way; one the person gave stays
+    const given = plainText(s.title, 200);
+    if (isUnnamed(h.title) || (old.result?.title && h.title === old.result.title)) h.title = isUnnamed(given) ? "Hedy session" : given;
+    // what was filed is remembered by its place in the old lists, which are written anew
+    if (h.applied) h.applied = { ...h.applied, actions: [], decisions: [], risks: [] };
+  });
+  // the recap that went out was about a part of the meeting: the whole one may go out
+  if (has > had * 1.5) {
+    const db: any = await (await import("../db")).getDb();
+    if (db) await (await import("./sendLedger")).releaseSend(db, userId, "meeting-recap", String(known.id));
+  }
+  await store.setMeeting(userId, known.id, { durationSec, status: "analyzing", error: null, tries: 0 });
+  (await import("./meetingJob")).kickMeetings();
+  return true;
+}
+
 /**
  * One Hedy session → one meeting of this person. Returns the meeting id (an existing one when the
  * session came in before, also from the trash), or null when there was nothing to bring in.
+ * One that is here already is brought up to date (refreshHedySession).
  */
-export async function importHedySession(userId: number, conn: src.SourceRow, sessionId: string): Promise<{ id: number; created: boolean } | null> {
+export async function importHedySession(userId: number, conn: src.SourceRow, sessionId: string): Promise<{ id: number; created: boolean; updated?: boolean } | null> {
   const ref = `hedy:${String(sessionId).slice(0, 70)}`;
   const known = await store.byExtRef(userId, ref);
-  if (known) return { id: known.id, created: false };
+  if (known) return { id: known.id, created: false, updated: await refreshHedySession(userId, conn, known, sessionId) };
   const s = await getSession(conn, sessionId);
   if (!s || typeof s !== "object") return null;
   const todos = await getTodos(conn, sessionId).catch(() => [] as any[]);
-  const segs = hedyToSegments(s.transcript ?? s.cleaned_transcript ?? s.cleanedTranscript ?? s.conversations);
-  const words = segs.reduce((a, x) => a + x.text.length, 0);
+  const segs = segsOf(s);
+  const words = textLen(segs);
   const at = msOf(s.startTime ?? s.createdAt) || Date.now();
-  const end = msOf(s.endTime);
-  const durationSec = Number(s.duration) > 0 ? Math.round(Number(s.duration) * 60) : end > at ? Math.round((end - at) / 1000) : 0;
+  const durationSec = lengthOf(s, at);
   // "Untitled Session" is Hedy's word for no name: the write-up then names it (meetingJob.ts, -351)
   const given = plainText(s.title, 200);
   const title = isUnnamed(given) ? "Hedy session" : given;
@@ -255,26 +307,34 @@ export async function importHedySession(userId: number, conn: src.SourceRow, ses
   return { id, created: true };
 }
 
-/** Bring in what started since `since` (default: the last sync, an hour back). */
-export async function syncHedy(userId: number, opts: { since?: number; now?: number } = {}): Promise<{ added: number; error: string | null }> {
+/**
+ * Bring in what started since `since` (default: 12 hours before the last sync), and bring up to date
+ * what grew since it came in. `waiting` = sessions that look like they are still running.
+ */
+export async function syncHedy(userId: number, opts: { since?: number; now?: number } = {}): Promise<{ added: number; updated: number; waiting: number; error: string | null }> {
   const now = opts.now ?? Date.now();
   const conn = await src.getSource(userId);
-  if (!conn) return { added: 0, error: "Hedy isn't connected." };
+  if (!conn) return { added: 0, updated: 0, waiting: 0, error: "Hedy isn't connected." };
   // Hedy lists sessions by when they STARTED: look back 12 hours before the last look, so a long
   // meeting that started before it and ended after it is still found (ones already here are skipped)
   const since = opts.since ?? Math.max((conn.lastSyncAt || conn.createdAt) - 12 * 3_600_000, now - 30 * DAY);
-  let added = 0;
+  let added = 0, updated = 0, waiting = 0;
   try {
     for (const s of await sessionsSince(conn, since)) {
+      const known = await store.byExtRef(userId, `hedy:${s.id.slice(0, 70)}`);
+      if (known?.deletedAt) continue;
+      if (!looksOver(s, now)) { waiting++; continue; }
+      if (known && s.minutes * 60 < (known.durationSec || 0) + 60 && now - (s.at + s.minutes * 60_000) > RECHECK) continue;
       const r = await importHedySession(userId, conn, s.id);
       if (r?.created) added++;
+      else if (r?.updated) updated++;
     }
     await src.patchSource(userId, { lastSyncAt: now, lastError: null });
-    return { added, error: null };
+    return { added, updated, waiting, error: null };
   } catch (e) {
     const m = String((e as any)?.message || e).slice(0, 280);
     await src.patchSource(userId, { lastError: m }).catch(() => undefined);
-    return { added, error: m };
+    return { added, updated, waiting, error: m };
   }
 }
 

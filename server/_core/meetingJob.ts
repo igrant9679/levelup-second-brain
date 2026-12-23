@@ -138,6 +138,11 @@ export async function processMeeting(userId: number, id: number, io: MeetingIo =
       { title: noName(head.title) ? "" : head.title, date: ymd(row.at), sessionType: row.sessionType, attendees: head.attendees, people: await io.people(userId), hints: hintsOf(texts.extra) },
       io.ask,
     );
+    // more of a Hedy session arrived while this was being written up: write up the whole instead (-352)
+    if (hedy && transcriptText((await store.getTexts(userId, id)).transcript || []).length !== transcriptText(texts.transcript).length) {
+      await store.setMeeting(userId, id, { status: "analyzing", tries: 0 });
+      return "analyzing";
+    }
     await store.saveResult(userId, id, result);
     await store.patchHead(userId, id, (h) => {
       if (noName(h.title)) h.title = result.title && !noName(result.title) ? result.title : hedy ? "Hedy session" : "Meeting";
