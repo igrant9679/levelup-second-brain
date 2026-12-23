@@ -52,6 +52,9 @@ export const meetingsRouter = router({
     return { meetings: (await store.listMeetings(ctx.user.id, { trash: !!input?.trash })).map(rowOut), trashDays: store.TRASH_DAYS };
   }),
 
+  /** Changes when any of the caller's meetings does: a cheap "is there anything new?" (-350). */
+  stamp: protectedProcedure.query(async ({ ctx }) => ({ stamp: await store.meetingsStamp(ctx.user.id) })),
+
   get: protectedProcedure.input(z.object({ id })).query(async ({ ctx, input }) => {
     const row = (await store.getMeeting(ctx.user.id, input.id)) || gone();
     const t = await store.getTexts(ctx.user.id, input.id);

@@ -13,10 +13,10 @@ and update "Current state" below — keep this file short.
 
 ---
 
-## Current state (2026-12-22)
+## Current state (2026-12-23)
 
-- **Latest build:** `2026-12-22-349` (**About me** + **Hedy ↔ LevelUp**; migration 0073). On branch `meetings` with -348 (a prep brief before a meeting, and the recap by email; no migration), both committed, **not pushed** — live is `2026-12-21-347` (**Meetings**: a transcript or a recording becomes a summary, action items, decisions and a follow-up; migration 0072), pushed 2026-12-21. The build before it, -346 (Daedalus adds reminder tasks / calendar events from the owner's email: `POST /api/fleet/v1/capture`; payments from email on Money → Bills "From your email"; no migration), came from another machine.
-  **Next build -350. Next migration 0074.** Check what is live with
+- **Latest build:** `2026-12-23-350` (an alert when a meeting is ready, and meetings in the main search; no migration), on branch `meetings`, committed, **not pushed** — live is `2026-12-22-349` (**About me** + **Hedy ↔ LevelUp**; migration 0073; pushed 2026-12-22 with -348, a prep brief before a meeting and the recap by email). Before those, -347 (**Meetings**: a transcript or a recording becomes a summary, action items, decisions and a follow-up; migration 0072), pushed 2026-12-21. The build before it, -346 (Daedalus adds reminder tasks / calendar events from the owner's email: `POST /api/fleet/v1/capture`; payments from email on Money → Bills "From your email"; no migration), came from another machine.
+  **Next build -351. Next migration 0074.** Check what is live with
   `curl -s https://levelupnow.tools/ | grep -o "APP_BUILD='[^']*'"`.
 - Recent: -310..-312 Home "Today across tools" card + AI Daily Focus follow the
   day (CF column = only the owner's own Atlas activities); -313 shared projects
@@ -86,8 +86,6 @@ and update "Current state" below — keep this file short.
 - Meetings (-347): open a Deepgram account and paste its key in
   Platform console → LevelUp's AI keys (recordings are refused until a key exists; transcripts work without
   one); set "Meeting min / month" on each plan.
-- Hedy (-349): redeem the AppSumo code (within 60 days), turn on Cloud Sync in Hedy, create an API key (Hedy → Settings →
-  Automation & Data → API Access) and paste it in Meetings → 🔗 Hedy; open Settings → About me, paste the résumé, switch it on.
 - Reconnect Microsoft once (primary account lacks `Notes.Read`) so OneNote sync
   can start. Change the demo account's password.
 
@@ -98,8 +96,8 @@ alert email, a real Drive trash call, a real interrupted multipart upload, copie
 mail / calendar tools (-328) against real Gmail and Microsoft 365 accounts. Meetings (-347): a real Deepgram
 key, a real long recording through Railway, recordings in the real file store (tests keep them in memory),
 seeking in a kept recording. Meeting emails (-348): a real recap / prep email arriving, a real AI brief, real Outlook / Google attendee lists.
-Hedy (-349): a real key, a real webhook reaching Railway, the webhook-create body and cap, the EU region, how Hedy uses the
-context. About me (-349): a real nightly run on real data and its AI cost.
+Hedy (-349; a real key, the webhook, one short session and the note to Hedy worked live on 2026-12-22/23): the webhook cap, the EU region, a real
+meeting with several speakers (the test session came as one block, "Speaker 1"), how Hedy uses the context. About me (-349): a real nightly run on real data and its AI cost.
 
 ---
 
@@ -201,6 +199,8 @@ context. About me (-349): a real nightly run on real data and its AI cost.
   teammate's); text only in `sealedJson` columns; transcript text is data, never instructions to the model; the upload route
   (`_core/meetingUpload.ts`) is registered before the body parsers; Deepgram only through `_core/speech.ts`, minutes through
   `speechUsage` / `spendSpeech`. Client class names in `#mt-modal` are prefixed `mt-` (`.chk` is already the app's tick box).
+- **Meeting alerts / search** (-350, `app-meetings.js`): the open app asks `meetings.stamp` every 3 minutes and reads the list only when it
+  moved; what a browser has told is `lu_mt_seen:<id>`; search rows are oldest first so rows on screen keep their numbers.
 - **About me / Hedy** (-349): same privacy as meetings (by `ctx.user.id`; `about_me` out of backups and `dumpWorkspace`). About me
   text goes through `scrub` (no credentials, no 8+ digit runs); a new source for it goes in `gatherAbout` / `AboutDeps`. Hedy
   only through `hedyFetch` (key never returned); the webhook route is before the body parsers; a session comes in once by `extRef`.

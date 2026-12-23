@@ -381,6 +381,17 @@ describe("meetings on a real database", () => {
     const list = (await me.meetings.list()).meetings;
     expect(list.map((x: any) => x.id)).toEqual([firstId]);
     expect(list[0].summary).toBe(ANSWER.summary);
+    // -350: the open app asks for this mark every few minutes; it only moves when a meeting does
+    const s1 = (await me.meetings.stamp()).stamp;
+    expect(s1).toMatch(/^1:[1-9]\d+$/);
+    expect((await me.meetings.stamp()).stamp).toBe(s1);
+    await new Promise((r) => setTimeout(r, 5));
+    await me.meetings.remove({ id: firstId });
+    expect((await me.meetings.stamp()).stamp).toBe("0:0");
+    await me.meetings.restore({ id: firstId });
+    const s2 = (await me.meetings.stamp()).stamp;
+    expect(s2).toMatch(/^1:/);
+    expect(s2).not.toBe(s1);
     // the AI got the transcript as data, the day, and the workspace's people (so owners come back as accounts are spelled)
     expect(ai.calls).toHaveLength(1);
     expect(ai.calls[0].userContent).toContain(`${MARK} release ships`);
@@ -422,6 +433,7 @@ describe("meetings on a real database", () => {
       const c = await as(other);
       expect((await c.meetings.list()).meetings).toEqual([]);
       expect((await c.meetings.list({ trash: true })).meetings).toEqual([]);
+      expect((await c.meetings.stamp()).stamp).toBe("0:0");
       expect((await c.meetings.status({ ids: [firstId] })).meetings).toEqual([]);
       expect((await c.meetings.speakers({ id: firstId })).speakers).toEqual([]);
       await expect(c.meetings.get({ id: firstId })).rejects.toMatchObject({ code: "NOT_FOUND" });

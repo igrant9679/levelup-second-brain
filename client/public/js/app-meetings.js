@@ -15,7 +15,7 @@
 // entries (the pattern app-pm.js uses). Markup uses _act() only; inputs are
 // wired by one delegated listener at the end of this file.
 // ═══════════════════════════════════════════════════════════════════════════
-var MT={list:[],loaded:false,loading:null,err:'',q:'',open:null,detail:null,tab:'summary',speech:null,timer:null,tq:'',form:null};
+var MT={list:[],loaded:false,loading:null,err:'',q:'',open:null,detail:null,tab:'summary',speech:null,timer:null,tq:'',form:null,hold:[],holdAt:0,stamp:'',polledAt:0,watchedAt:0};
 var MT_TYPES=[['general','General meeting'],['client','Client or sales call'],['oneonone','One-on-one'],['project','Project review'],['interview','Interview'],['class','Class or talk'],['brainstorm','Brainstorm']];
 var MT_WORKING={queued:1,transcribing:1,analyzing:1};
 var MT_EXT_TYPE={mp3:'audio/mpeg',m4a:'audio/mp4',mp4:'video/mp4',mov:'video/quicktime',wav:'audio/wav',webm:'video/webm',ogg:'audio/ogg',oga:'audio/ogg',opus:'audio/ogg',aac:'audio/aac',flac:'audio/flac',mkv:'video/x-matroska',wma:'audio/x-ms-wma'};
@@ -202,6 +202,8 @@ function mtLoad(force){
   if(MT.loaded&&!force)return Promise.resolve(MT.list);
   MT.loading=_trpc('meetings.list',{}).then(function(r){
     MT.list=(r&&Array.isArray(r.meetings))?r.meetings:[];MT.loaded=true;MT.err='';
+    try{if(typeof invalidateSearchIndex==='function')invalidateSearchIndex();}catch(_){}
+    _mtNoticeCheck();
   }).catch(function(e){MT.err=String(e&&e.message||e);}).then(function(){MT.loading=null;_mtArm();if(_mtOnPage())mtRender();return MT.list;});
   return MT.loading;
 }
@@ -215,6 +217,9 @@ function _mtArm(){
 function _mtPoll(){
   if(document.visibilityState!=='visible')return;
   var ids=_mtWorkingIds();if(!ids.length){_mtArm();return;}
+  // on another page there is no progress to show, only the alert at the end: ask less often
+  if(!_mtOnPage()&&Date.now()-(MT.polledAt||0)<15000)return;
+  MT.polledAt=Date.now();
   _trpc('meetings.status',{ids:ids}).then(function(r){
     var changed=false;
     ((r&&r.meetings)||[]).forEach(function(s){var m=MT.list.find(function(x){return x.id===s.id;});if(m&&m.status!==s.status)changed=true;});
@@ -232,6 +237,95 @@ function _mtLoadDetail(id){
 }
 function _mtSpeech(){
   return _trpc('meetings.speech',{}).then(function(r){MT.speech=r||null;return MT.speech;}).catch(function(){MT.speech=null;return null;});
+}
+
+// ── "a meeting is ready" (-350) ─────────────────────────────────────────────
+// A meeting that finished (or could not be written up) since this browser last looked gets a toast
+// and stays in the bell for 7 days. lu_mt_seen:<my id> = {"12":{s:'r'|'f',at:ms}}; the first look on
+// a browser records what is already there with at 0 (old news). Same idea as lu_share_seen (-345).
+var MT_BELL_MS=7*864e5;
+function _mtMe(){var n=Number(typeof D!=='undefined'&&D.creds&&D.creds.userId);return n>0?n:0;}
+function _mtSeen(){try{var v=JSON.parse(localStorage.getItem('lu_mt_seen:'+_mtMe())||'null');return v&&typeof v==='object'&&!Array.isArray(v)?v:null;}catch(_){return null;}}
+/** What is new in the list, and the map to keep. A meeting still being worked on is not recorded, so
+ *  it is new when it finishes; one that left the list stays recorded, so undoing a delete is not
+ *  news; one already filed was opened somewhere else. Pure. */
+function _mtNewIn(list,old,now){
+  var next={},fresh=[];
+  Object.keys(old||{}).sort(function(a,b){return b-a;}).slice(0,1000).forEach(function(k){next[k]=old[k];});
+  (list||[]).forEach(function(m){
+    if(m.status!=='ready'&&m.status!=='failed')return;
+    var s=m.status==='ready'?'r':'f',was=next[m.id];
+    if(was&&(was.s==='r'||was.s===s))return;
+    var isOld=!old||!!(m.applied&&m.applied.at);
+    next[m.id]={s:s,at:isOld?0:now};
+    if(!isOld)fresh.push(m);
+  });
+  return {next:next,fresh:fresh};
+}
+function _mtNoticeOn(){return !(D.prefs&&D.prefs.notifications&&D.prefs.notifications.meetingAlerts===false);}
+function _mtNoticeId(m){return 'mt-'+m.id+(m.status==='failed'?'-f':'');}
+function _mtNoticeTitle(m){return m.status==='failed'?'A meeting could not be written up':m.source==='hedy'?'New meeting from Hedy':'Your meeting is ready';}
+function _mtNoticeText(m){return '“'+String(m.title||'Meeting').slice(0,80)+'”'+(m.status==='failed'&&m.error?': '+m.error:'');}
+function _mtNoticeCheck(){
+  try{
+    if(!_mtMe())return;
+    var r=_mtNewIn(MT.list,_mtSeen(),Date.now());
+    try{localStorage.setItem('lu_mt_seen:'+_mtMe(),JSON.stringify(r.next));}catch(_){}
+    r.fresh.forEach(function(m){
+      if(_mtOnPage()&&MT.open===m.id)_mtNoticeRead(m.id);
+      else{if(!MT.hold.length)MT.holdAt=Date.now();MT.hold.push(m.id);}
+    });
+    _mtNoticeFlush();
+    if(r.fresh.length)_mtBell();
+  }catch(e){console.warn('[meetings] notice',e);}
+}
+/** The toast. Several arriving together (the last 30 days from Hedy) are told once, when the last one
+ *  is done or after three minutes. On the Meetings page the list itself shows them. */
+function _mtNoticeFlush(){
+  if(!MT.hold.length)return;
+  if(_mtWorkingIds().length&&Date.now()-MT.holdAt<180000)return;
+  var ms=MT.hold.map(function(id){return MT.list.find(function(m){return m.id===id;});}).filter(Boolean);
+  MT.hold=[];
+  if(!ms.length||_mtOnPage()||!_mtNoticeOn()||typeof toast!=='function')return;
+  if(typeof isInQuietHours==='function'&&isInQuietHours())return;
+  if(ms.length===1){var m=ms[0];toast({type:m.status==='failed'?'warning':'info',title:'🎙 '+_mtNoticeTitle(m),msg:_mtNoticeText(m),duration:12000,actions:[{label:'Open',primary:true,onClick:function(){mtGo(m.id);}}]});}
+  else toast({type:'info',title:'🎙 '+ms.length+' meetings are ready',msg:ms.slice(0,3).map(_mtNoticeText).join(' · '),duration:12000,actions:[{label:'Show',primary:true,onClick:function(){nav('meetings');}}]});
+}
+function _mtNoticeItems(now){
+  if(!_mtNoticeOn())return [];
+  var seen=_mtSeen()||{};
+  return MT.list.filter(function(m){var s=seen[m.id];return (m.status==='ready'||m.status==='failed')&&s&&s.at&&now-s.at<MT_BELL_MS;}).map(function(m){
+    return {id:_mtNoticeId(m),type:m.status==='failed'?'warning':'info',icon:'🎙',title:_mtNoticeTitle(m),body:_mtNoticeText(m),time:typeof _shareAgo==='function'?_shareAgo(seen[m.id].at):'',read:false,action:function(){toggleNotifPanel();mtGo(m.id);}};
+  });
+}
+function _mtNoticeRead(id){try{if(typeof markNotifsReadInStorage==='function')markNotifsReadInStorage(['mt-'+id,'mt-'+id+'-f']);}catch(_){}}
+function _mtBell(){try{if(typeof updateSidebarBadges==='function')updateSidebarBadges();}catch(_){}}
+/** Every few minutes while the app is open: has anything changed? Only then is the list read again. */
+function _mtWatch(){
+  if(document.visibilityState!=='visible'||!_mtMe())return Promise.resolve();
+  MT.watchedAt=Date.now();
+  _mtNoticeFlush();
+  if(!MT.loaded)return mtLoad();
+  return _trpc('meetings.stamp',{}).then(function(r){
+    var s=r&&r.stamp;if(!s||s===MT.stamp)return;
+    return mtLoad(true).then(function(){if(!MT.err)MT.stamp=s;});
+  }).catch(function(){});
+}
+/** Open one meeting from anywhere in the app. */
+function mtGo(id){
+  var here=_mtOnPage();
+  if(!here&&typeof nav==='function')nav('meetings');
+  setTimeout(function(){mtOpen(Number(id));},here?0:250);
+}
+/** The meetings as rows of the main search (top bar and Ctrl+K): title, summary, people, project, kind.
+ *  Oldest first, so a meeting that arrives while results are on screen goes at the end and the
+ *  row numbers those results hold stay right. */
+function _mtSearchItems(){
+  return MT.list.slice().sort(function(a,b){return a.id-b.id;}).map(function(m){
+    var pn=m.projectId!=null?_mtProjectName(m.projectId):'';
+    return {type:'Meeting',icon:'🎙',label:m.title||'Meeting',meta:[_mtWhen(m.at),_mtLen(m.durationSec),pn].filter(Boolean).join(' · '),
+      tags:(m.attendees||[]).join(' ')+' '+_mtTypeLabel(m.sessionType)+(m.source==='hedy'?' Hedy':''),body:m.summary||'',action:function(){mtGo(m.id);}};
+  });
 }
 
 // ── the page ────────────────────────────────────────────────────────────────
@@ -271,7 +365,7 @@ function _mtListHtml(){
   return head+'<div class="mt-list">'+(list||'<div class="mt-card" style="text-align:center;color:var(--t2)">No meeting matches “'+esc(MT.q)+'”.</div>')+'</div>';
 }
 function mtReload(){MT.loaded=false;MT.err='';mtRender();mtLoad(true);}
-function mtOpen(id){MT.open=id;MT.detail=null;MT.tab='summary';MT.tq='';mtRender();_mtLoadDetail(id);}
+function mtOpen(id){MT.open=id;MT.detail=null;MT.tab='summary';MT.tq='';_mtNoticeRead(id);_mtBell();mtRender();_mtLoadDetail(id);}
 function mtBack(){MT.open=null;MT.detail=null;mtRender();mtLoad(true);}
 function mtTab(t){MT.tab=t;mtRender();}
 
@@ -846,8 +940,7 @@ function _mtPrepHtml(){
 }
 function mtPrepOpen(id){
   mtCloseModal();
-  if(typeof curScreen!=='undefined'&&curScreen!=='meetings'&&typeof nav==='function')nav('meetings');
-  setTimeout(function(){mtOpen(Number(id));},typeof curScreen!=='undefined'&&curScreen==='meetings'?0:250);
+  mtGo(id);
 }
 function mtPrepCopy(){
   var md=MT_PREP.res&&MT_PREP.res.markdown;if(!md)return;
@@ -999,6 +1092,23 @@ function mtSpeechTest(){
       list.unshift({id:'mt-new',group:'Create',icon:'🎙',title:'Add a meeting (transcript or recording)',run:function(){mtNew();}});
     }catch(_){}return list;};
   }
+  // The bell and the main search know about meetings (-350).
+  if(typeof buildNotifs==='function'){
+    var on=buildNotifs;
+    window.buildNotifs=function(){var list=on.apply(this,arguments)||[];try{
+      var snoozed=getSnoozedNotifs(),mine=_mtNoticeItems(Date.now()).filter(function(n){return !snoozed[n.id];});
+      list.unshift.apply(list,mine);
+    }catch(_){}return list;};
+  }
+  if(typeof buildSearchIndex==='function'){
+    var os=buildSearchIndex;
+    window.buildSearchIndex=function(){var items=os.apply(this,arguments);try{
+      if(!MT.loaded&&_mtMe())mtLoad(); // the first search before the list is here: it is there for the next letter
+      items.push.apply(items,_mtSearchItems());
+    }catch(_){}return items;};
+  }
+  setInterval(_mtWatch,3*60*1000);
+  (function start(n){if(_mtMe()){_mtWatch();return;}if(n<240)setTimeout(function(){start(n+1);},5000);})(0);
   // The calendar event window gains "Add transcript or recording".
   if(typeof openCalEvent==='function'){
     var oe=openCalEvent;
@@ -1054,7 +1164,11 @@ function mtSpeechTest(){
     var ov=document.getElementById('mt-modal');
     if(ov&&!ov._busy){e.stopPropagation();mtCloseModal();}
   },true);
-  document.addEventListener('visibilitychange',function(){if(document.visibilityState==='visible'&&_mtOnPage()&&MT.loaded)mtLoad(true);});
+  document.addEventListener('visibilitychange',function(){
+    if(document.visibilityState!=='visible')return;
+    if(_mtOnPage()&&MT.loaded)mtLoad(true);
+    else if(Date.now()-MT.watchedAt>60000)_mtWatch();
+  });
   // Settings → AI Features: fill the speech-to-text card each time Settings is drawn.
   try{
     var sm=document.getElementById('settings-main');

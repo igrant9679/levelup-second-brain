@@ -73,6 +73,15 @@ export async function listMeetings(userId: number, opts: { trash?: boolean } = {
     .orderBy(desc(meetings.at), desc(meetings.id)).limit(500);
 }
 
+/** A short mark that changes when any of the member's meetings does (-350): the open app asks for it
+ *  every few minutes and reads the list again only when it is different. */
+export async function meetingsStamp(userId: number): Promise<string> {
+  const db = await need();
+  const [r] = await db.select({ n: sql<number>`count(*)`, u: sql<number>`max(${meetings.updatedAt})` }).from(meetings)
+    .where(and(eq(meetings.userId, userId), isNull(meetings.deletedAt)));
+  return `${Number(r?.n) || 0}:${Number(r?.u) || 0}`;
+}
+
 export async function getMeeting(userId: number, id: number): Promise<MeetingRow | null> {
   const db = await need();
   const [row] = await db.select().from(meetings).where(and(eq(meetings.userId, userId), eq(meetings.id, id))).limit(1);

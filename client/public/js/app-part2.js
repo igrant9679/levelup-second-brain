@@ -377,6 +377,10 @@ function renderSettingsHTML(){
       <div class="tog ${!(D.prefs&&D.prefs.notifications&&D.prefs.notifications.shareAlerts===false)?'on':''}" id="tog-notif-share" role="switch" aria-label="Shared with you alerts" onclick="_shareNotifPref('shareAlerts',this)"></div>
     </div>
     <div class="lr" style="padding:6px 0">
+      <div style="flex:1"><div style="font-size:12px;font-weight:500">Meeting Alerts</div><div style="font-size:11px;color:var(--t3)">Tell me when a meeting (from Hedy, a recording or a transcript) is written up</div></div>
+      <div class="tog ${!(D.prefs&&D.prefs.notifications&&D.prefs.notifications.meetingAlerts===false)?'on':''}" id="tog-notif-meetings" role="switch" aria-label="Meeting alerts" onclick="_shareNotifPref('meetingAlerts',this)"></div>
+    </div>
+    <div class="lr" style="padding:6px 0">
       <div style="flex:1"><div style="font-size:12px;font-weight:500">AI Insight Alerts</div><div style="font-size:11px;color:var(--t3)">Show AI-generated tips and nudges in the notification panel</div></div>
       <div class="tog ${!(D.prefs&&D.prefs.notifications&&D.prefs.notifications.aiInsights===false)?'on':''}" id="tog-notif-ai" onclick="D.prefs=D.prefs||{};D.prefs.notifications=D.prefs.notifications||{};D.prefs.notifications.aiInsights=!this.classList.contains('on');this.classList.toggle('on');saveAll();if(this.classList.contains('on')){if(typeof startAIAssistant==='function')startAIAssistant()}else{if(typeof aiTimer!=='undefined'&&aiTimer){clearInterval(aiTimer);aiTimer=null;}const b=document.getElementById('ai-bubble');if(b)b.innerHTML=''}toast(this.classList.contains('on')?'✨ AI insight alerts on':'✨ AI insight alerts off')"></div>
     </div>
@@ -3367,6 +3371,7 @@ function _shareNotifPref(field,el){
   D.prefs=D.prefs||{};D.prefs.notifications=D.prefs.notifications||{};
   const on=!el.classList.contains('on');
   D.prefs.notifications[field]=on;el.classList.toggle('on',on);saveAll();
+  if(field==='meetingAlerts'){toast(on?'🎙 Meeting alerts on':'🎙 Meeting alerts off');updateSidebarBadges();return;}
   toast(field==='shareEmails'?(on?'✉️ Share emails on':'✉️ Share emails off'):(on?'👥 Share alerts on':'👥 Share alerts off'));
 }
 function buildNotifs(){
