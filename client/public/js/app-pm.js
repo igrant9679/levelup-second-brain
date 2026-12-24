@@ -494,10 +494,21 @@ function pmGo(proj,tab){
   if(tab)_pmState.tab=tab;
   if(!tabs.some(function(t){return t.id===_pmState.tab;}))_pmState.tab=tabs[0].id;
   _pmSaveState();
-  if(typeof curScreen!=='undefined'&&curScreen!=='pm'&&typeof nav==='function'){nav('pm');return;}
+  if(typeof curScreen!=='undefined'&&curScreen!=='pm'&&typeof nav==='function'){_pmNav();return;}
   pmRender();
 }
-function openPM(projKey,tab){pmGo(projKey||'all',tab||null);if(typeof curScreen==='undefined'||curScreen!=='pm')nav('pm');}
+function openPM(projKey,tab){pmGo(projKey||'all',tab||null);if(typeof curScreen==='undefined'||curScreen!=='pm')_pmNav();}
+// -353: a project's workspace and the Portfolio are the same screen ('pm'), and the last project is
+// remembered. So nav('pm') from anywhere else (sidebar, tab bar, palette, assistant) means the
+// Portfolio, not that project: before, clicking Portfolio with a project open changed nothing.
+// Only pmGo / openPM, which have just picked the project themselves, go there through _pmNav.
+var _pmNavKeep=false;
+function _pmNav(){_pmNavKeep=true;try{nav('pm');}finally{_pmNavKeep=false;}}
+function _pmToPortfolio(){
+  // coming back from another page keeps the Portfolio tab you were on; a click while already here goes to the first
+  if(_pmState.proj==='all'&&typeof curScreen!=='undefined'&&curScreen!=='pm')return;
+  _pmState.proj='all';_pmState.tab='portfolio';_pmSaveState();
+}
 function _pmTabRows(proj,tabs){
   var groups=proj==='all'?PM_ALL_TAB_GROUPS:PM_TAB_GROUPS;
   var gt=_luGroupTabs(groups,_pmState.tab,PM_TAB_ADVANCED,_luAdvTabsOn());
@@ -3247,6 +3258,11 @@ async function pmExportAll(key){
   if(typeof renderScreen==='function'){
     var orig=renderScreen;
     window.renderScreen=function(s){var r=orig.apply(this,arguments);if(s==='pm'){try{pmRender();}catch(e){console.error('[pm] render failed',e);}}return r;};
+  }
+  if(typeof window.nav==='function'){
+    var origNav=window.nav;
+    window.nav=function(s){if(s==='pm'&&!_pmNavKeep)_pmToPortfolio();return origNav.apply(this,arguments);};
+    Object.assign(window.nav,origNav); // flags other bundles leave on nav (_luSheet, _aiFollow)
   }
   try{if(typeof curScreen!=='undefined'&&curScreen&&typeof initSidebars==='function')initSidebars(curScreen);}catch(_){}
   // command palette

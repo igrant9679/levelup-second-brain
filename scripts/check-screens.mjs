@@ -24,6 +24,8 @@
  *   - clipped pages: the page scrolls sideways, or an element on the screen
  *     runs past the right edge with no scrolling container to reach it;
  *   - uncaught errors raised while the screen rendered.
+ * And once per width: Portfolio in the menu opens the Portfolio, also when a
+ * project's workspace (the same screen) is open or was the last one (-353).
  * Exits non-zero if any are found.
  */
 import { resolve, dirname, join } from 'node:path';
@@ -115,6 +117,27 @@ const SWEEP = String.raw`async (route)=>{
   return out;
 }`;
 
+// Runs in the page: every way into the Portfolio, starting from an open project.
+const PORTFOLIO = String.raw`async ()=>{
+  const bad=[],wait=ms=>new Promise(r=>setTimeout(r,ms));
+  PM.loaded=true;
+  const p=pmProjects()[0];if(!p)return ['no sample project to open'];
+  const name=()=>((document.querySelector('#pm-main h1')||{}).textContent||'').trim();
+  const at=(what,ok)=>{if(!ok)bad.push(what+' (heading "'+name()+'", tab '+_pmState.tab+')');};
+  const click=n=>document.querySelector('.scr.on .si[data-n="'+n+'"]').click();
+  const isAll=()=>curScreen==='pm'&&_pmState.proj==='all'&&name()==='Portfolio';
+  const isProj=()=>curScreen==='pm'&&_pmState.proj===p.key&&name()===p.name;
+  nav('projects');openPM(p.key,'overview');await wait(60);at('opening a project from another page shows it',isProj());
+  click('pm');await wait(60);at('Portfolio in the menu, with a project open',isAll()&&_pmState.tab==='portfolio');
+  pmGo(p.key,'schedule');await wait(60);at('a project picked inside the Portfolio shows it',isProj()&&_pmState.tab==='schedule');
+  click('tasks');await wait(60);click('pm');await wait(60);at('Portfolio in the menu, after a project and another page',isAll());
+  pmGo(p.key,'overview');luTabGo('pm');await wait(60);at('Portfolio in the phone tab bar',isAll());
+  pmGo('all','raid');click('tasks');await wait(60);click('pm');await wait(60);at('coming back keeps the Portfolio tab',isAll()&&_pmState.tab==='raid');
+  nav('programs');await wait(60);at('an old Programs link',isAll()&&_pmState.tab==='programs');
+  pmGo('all','portfolio');nav('home');
+  return bad;
+}`;
+
 let failed = 0, totalScreens = 0;
 const summary = [];
 let srv = null, br = null;
@@ -152,6 +175,8 @@ try {
       for (const c of r.clipped) console.log(`        clipped  ${c}`);
       for (const e of r.errors.slice(0, 3)) console.log(`        error    ${e}`);
     }
+    const pf = await evaluate(`(${PORTFOLIO})()`);
+    if (pf.length) { failed++; wFail++; console.log('  FAIL  portfolio menu'); for (const b of pf) console.log(`        nav      ${b}`); }
     summary.push(`${width}px: ${routes.length - wFail}/${routes.length} screens clean`);
     if (!wFail) console.log(`  all ${routes.length} screens clean`);
   }
