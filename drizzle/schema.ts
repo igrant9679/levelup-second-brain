@@ -1677,3 +1677,57 @@ export const aboutMe = mysqlTable("about_me", {
   createdAt: bigint("createdAt", { mode: "number" }).notNull(),
   updatedAt: bigint("updatedAt", { mode: "number" }).notNull(),
 });
+
+// ─── Team updates and messages (build -354, migration 0074) ─────────────────
+/**
+ * A conversation. kind "task": about one task, `ref` = "task:<ownerId>:<taskId>"; who can read it is
+ * whoever can see the task, checked live. kind "direct" / "group": the people in chat_members and
+ * nobody else, the workspace owner included. See server/_core/chatStore.ts.
+ */
+export const chatThreads = mysqlTable("chat_threads", {
+  id: int("id").autoincrement().primaryKey(),
+  workspaceId: int("workspaceId").notNull(),
+  kind: varchar("kind", { length: 8 }).notNull(),
+  ref: varchar("ref", { length: 120 }).notNull(),
+  taskOwnerId: int("taskOwnerId"),
+  taskId: varchar("taskId", { length: 40 }),
+  title: secretText("title"),
+  createdBy: int("createdBy").notNull(),
+  everyDays: int("everyDays").notNull().default(0),
+  dueDay: varchar("dueDay", { length: 10 }),
+  askedDay: varchar("askedDay", { length: 10 }),
+  lastAt: bigint("lastAt", { mode: "number" }).notNull(),
+  changedAt: bigint("changedAt", { mode: "number" }).notNull(),
+  createdAt: bigint("createdAt", { mode: "number" }).notNull(),
+}, (t) => ({
+  uqRef: unique("uq_chat_threads_ref").on(t.ref),
+  idxWs: index("idx_chat_threads_ws").on(t.workspaceId),
+  idxEvery: index("idx_chat_threads_every").on(t.everyDays),
+}));
+export const chatMembers = mysqlTable("chat_members", {
+  id: int("id").autoincrement().primaryKey(),
+  workspaceId: int("workspaceId").notNull(),
+  threadId: int("threadId").notNull(),
+  userId: int("userId").notNull(),
+  lastReadId: int("lastReadId").notNull().default(0),
+  emailedId: int("emailedId").notNull().default(0),
+  muted: tinyint("muted").notNull().default(0),
+  leftAt: bigint("leftAt", { mode: "number" }),
+}, (t) => ({
+  uq: unique("uq_chat_members").on(t.threadId, t.userId),
+  idxUser: index("idx_chat_members_user").on(t.userId),
+}));
+export const chatMessages = mysqlTable("chat_messages", {
+  id: int("id").autoincrement().primaryKey(),
+  workspaceId: int("workspaceId").notNull(),
+  threadId: int("threadId").notNull(),
+  userId: int("userId").notNull(),
+  kind: varchar("kind", { length: 10 }).notNull(),
+  body: secretText("body"),
+  data: text("data"),
+  createdAt: bigint("createdAt", { mode: "number" }).notNull(),
+  editedAt: bigint("editedAt", { mode: "number" }),
+  deletedAt: bigint("deletedAt", { mode: "number" }),
+}, (t) => ({
+  idxThread: index("idx_chat_messages_thread").on(t.threadId, t.id),
+}));

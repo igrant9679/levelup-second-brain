@@ -5,7 +5,8 @@ import { getDb } from "../db";
 import { userAppData, tasksTable, notesTable, ideasTable, externalTasks, users, systemSettings } from "../../drizzle/schema";
 import { protectedProcedure, adminProcedure, router } from "../_core/trpc";
 import { recordNoteVersion, versionFromRaw, type VersionInput } from "../_core/noteVersions";
-import { SHARE_KINDS, isShareKind, newShare, diffShareLists, noticeNewShares, type NewShare } from "../_core/shareNotice";
+import { SHARE_KINDS, isShareKind, newShare, diffShareLists, noticeNewShares, addedShareIds, type NewShare } from "../_core/shareNotice";
+import { noteTaskChange, noteNewAssignees, moveTaskThread } from "../_core/chatEvents";
 
 /**
  * Full visibility ("see every member's items") in the shared-workspace read
@@ -301,9 +302,9 @@ function _rowsVia(rows: any[], pick: (ownerId: number, item: any) => string | nu
   return via;
 }
 /** -339: is this task/note row in a project shared with `user`? (for the shared writes) */
-async function _rowInSharedProject(db: any, user: { id: number }, row: any, table: any): Promise<boolean> {
-  const shared = await _sharedProjectIds(db, user);
-  const clusters = await _sharedClusters(db, user); // -344: and a task filed in a shared cluster
+async function _rowInSharedProject(db: any, user: { id: number }, row: any, table: any, maps?: { shared: Map<number, Set<string>>; clusters: Map<number, Map<string, any>> }): Promise<boolean> {
+  const shared = maps ? maps.shared : await _sharedProjectIds(db, user);
+  const clusters = maps ? maps.clusters : await _sharedClusters(db, user); // -344: and a task filed in a shared cluster
   if (!shared.has(Number(row.userId)) && !clusters.has(Number(row.userId))) return false;
   const inShare = (r: any) => _rowsViaSharedProjects([r], shared).has(r) || _rowsViaSharedClusters([r], clusters).has(r);
   if (inShare(row)) return true;
@@ -316,6 +317,29 @@ async function _rowInSharedProject(db: any, user: { id: number }, row: any, tabl
     cur = parent;
   }
   return false;
+}
+/**
+ * -354: which of these task rows can `user` see? The same rule as sharedTasksForMe and the shared
+ * writes: their own, assigned to them by account id, in a project / program / cluster shared with
+ * them, or, for the workspace owner, any member's. Another workspace's row never.
+ */
+export async function visibleTaskRows(db: any, user: any, rows: any[]): Promise<Set<any>> {
+  const out = new Set<any>();
+  if (!rows.length) return out;
+  const { sameWorkspace } = await import("../_core/workspace");
+  const owner = await isOwnerCtxUser(user);
+  const same = new Map<number, boolean>();
+  let maps: { shared: Map<number, Set<string>>; clusters: Map<number, Map<string, any>> } | null = null;
+  for (const r of rows) {
+    const o = Number(r.userId);
+    if (o === Number(user.id)) { out.add(r); continue; }
+    if (!same.has(o)) same.set(o, await sameWorkspace(user, o));
+    if (!same.get(o)) continue;
+    if (owner || _taskAssignedTo(r, user.id)) { out.add(r); continue; }
+    if (!maps) maps = { shared: await _sharedProjectIds(db, user), clusters: await _sharedClusters(db, user) };
+    if (await _rowInSharedProject(db, user, r, tasksTable, maps)) out.add(r);
+  }
+  return out;
 }
 /** Does the item carry any id-based assignment at all? */
 function _hasIdAssignment(p: any): boolean {
@@ -559,7 +583,10 @@ export async function applyEntityChanges(db: any, userId: number, kind: EntityKi
   deletes: Array<{ id: string; baseHash?: string | null }>;
   order?: string[] | null;
   strict?: boolean;
+  /** -354: no alert to newly assigned teammates (Claude's tools and server jobs never tell anybody). */
+  quiet?: boolean;
 }) {
+  const newlyAssigned: Array<{ taskId: string; added: number[] }> = [];
   const table = ENTITY_TABLE[kind];
   const idCol = ENTITY_ID_COL[kind];
   const build = await _rowBuilder(kind, userId);
@@ -584,10 +611,12 @@ export async function applyEntityChanges(db: any, userId: number, kind: EntityKi
         if (kind === 'notes') { const v = versionFromRaw(row[idCol], cur.raw, 'edit'); if (v && _noteTextChanged(cur.raw, row.raw)) history.push({ ...v, prevWrittenAt: cur.syncedAt ? new Date(cur.syncedAt) : null }); }
         const { userId: _u, ...set } = row;
         await tx.update(table).set(set).where(eq(table.id, cur.id));
+        if (kind === 'tasks') { try { const added = addedShareIds(JSON.parse(cur.raw || '{}'), item, userId); if (added.length) newlyAssigned.push({ taskId: String(row.taskId), added }); } catch { /* unreadable */ } }
       } else if (input.strict && u.baseHash) {
         conflicts.push({ id: u.id, raw: null }); continue; // deleted on a device meanwhile
       } else {
         await tx.insert(table).values(row);
+        if (kind === 'tasks') { const added = addedShareIds(null, item, userId); if (added.length) newlyAssigned.push({ taskId: String(row.taskId), added }); }
       }
       applied.push({ id: u.id, hash: _itemHash(row.raw) });
     }
@@ -608,6 +637,7 @@ export async function applyEntityChanges(db: any, userId: number, kind: EntityKi
   if (input.order) await _setEntityOrder(db, userId, kind, input.order);
   // Bump updatedAt: the client's offline-merge logic dates server writes by it.
   await db.insert(userAppData).values({ userId }).onDuplicateKeyUpdate({ set: { updatedAt: new Date() } });
+  if (newlyAssigned.length && !input.quiet) void noteNewAssignees(userId, newlyAssigned);
   return { applied, deleted, conflicts };
 }
 
@@ -763,7 +793,7 @@ export async function writeEntityArray(db: any, userId: number, kind: 'tasks' | 
   const deletes = Array.from(stored.keys()).filter((id) => want.has(id) && !keep.has(id)).map((id) => ({ id }));
   // Order: the job's list first, then anything it didn't know about.
   const order = Array.from(keep).concat(Array.from(stored.keys()).filter((id) => !keep.has(id) && !want.has(id)));
-  await applyEntityChanges(db, userId, kind, { upserts, deletes, order });
+  await applyEntityChanges(db, userId, kind, { upserts, deletes, order, quiet: true });
   return json;
 }
 
@@ -1340,6 +1370,9 @@ export const appDataRouter = router({
         if (isExternalOrigin(t)) return null;
         t._sharedFromUserId = r.userId;
         t._readOnly = true;
+        // -354: comments typed on a task before it had updates were only ever shown to its owner.
+        // They stay that way: nobody else is sent them. What people say to each other is in chat_messages.
+        if (r.userId !== ctx.user.id) delete t.comments;
         if (!delegated && via.has(r) && !isMineAssigned(r)) t._viaProject = via.get(r);
         else if (!delegated && viaCl.has(r) && !isMineAssigned(r)) t._viaCluster = viaCl.get(r);
         if (delegated) { t._delegated = true; t._assigneeName = r.assignedTo || ''; }
@@ -2372,10 +2405,11 @@ export const appDataRouter = router({
     .mutation(async ({ ctx, input }) => {
       const db = await getDb();
       if (!db) return { ok: false as const, error: 'db unavailable' };
+      let was = '';
       try {
         // Audit F61: the row is read with SELECT … FOR UPDATE inside a
         // transaction, so a concurrent edit can't be lost between read and write.
-        return await _inTx(db, async (tx: any) => {
+        const r: any = await _inTx(db, async (tx: any) => {
           const [row] = await _forUpdate(tx.select().from(tasksTable)
             .where(and(eq(tasksTable.userId, input.ownerUserId), eq(tasksTable.taskId, input.taskId)))
             .limit(1));
@@ -2399,9 +2433,13 @@ export const appDataRouter = router({
           await tx.update(tasksTable)
             .set({ status: input.status.slice(0, 32), completedAt: completedAt ? completedAt.slice(0, 40) : null, raw: newRaw })
             .where(eq(tasksTable.id, row.id));
+          was = String(row.status ?? '');
 
           return { ok: true as const, status: input.status };
         });
+        // -354: the task's owner hears about it (not when a status update already says so)
+        if (r.ok && !(ctx as any).quietStatus) void noteTaskChange(ctx.user, input.ownerUserId, input.taskId, { status: { from: was, to: input.status } });
+        return r as { ok: true; status: string } | { ok: false; error: string };
       } catch (e: any) {
         return { ok: false as const, error: String(e?.message || e) };
       }
@@ -2434,10 +2472,11 @@ export const appDataRouter = router({
     .mutation(async ({ ctx, input }) => {
       const db = await getDb();
       if (!db) return { ok: false as const, error: 'db unavailable' };
+      const change: { status?: { from: string; to: string }; added?: number[] } = {};
       try {
         // Audit F61: the row is read with SELECT … FOR UPDATE inside a
         // transaction, so a concurrent edit can't be lost between read and write.
-        return await _inTx(db, async (tx: any) => {
+        const r: any = await _inTx(db, async (tx: any) => {
           const [row] = await _forUpdate(tx.select().from(tasksTable)
             .where(and(eq(tasksTable.userId, input.ownerUserId), eq(tasksTable.taskId, input.taskId))).limit(1));
           if (!row) return { ok: false as const, error: 'task not found' };
@@ -2502,9 +2541,13 @@ export const appDataRouter = router({
           else if (p.assignedTo != null) set.assignedTo = p.assignedTo.slice(0, 255);
           if (primaryId !== undefined) set.assigneeId = primaryId ?? null;
           await tx.update(tasksTable).set(set).where(eq(tasksTable.id, row.id));
+          if (p.status != null) change.status = { from: String(row.status ?? ''), to: p.status };
+          try { change.added = addedShareIds(JSON.parse(row.raw || '{}'), JSON.parse(String(newRaw || '{}')), ctx.user.id); } catch { /* unreadable */ }
 
           return { ok: true as const };
         });
+        if (r.ok) void noteTaskChange(ctx.user, input.ownerUserId, input.taskId, change); // -354
+        return r as { ok: true } | { ok: false; error: string };
       } catch (e: any) {
         return { ok: false as const, error: String(e?.message || e) };
       }
@@ -2687,6 +2730,7 @@ export const appDataRouter = router({
         // failure in between leaves a copy rather than losing the item.
         await writeArr(ctx.user.id, adminArr);
         await writeArr(input.ownerUserId, ownerArr, [input.itemId]);
+        if (input.kind === 'tasks') await moveTaskThread(input.ownerUserId, input.itemId, ctx.user.id, String(item.id)); // -354: its updates come along
         return { ok: true as const, newOwnerUserId: ctx.user.id };
       } catch (e: any) {
         return { ok: false as const, error: String(e?.message || e) };

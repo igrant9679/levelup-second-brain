@@ -429,6 +429,8 @@ async function startServer() {
     void import('./meetingEmail').then((m) => m.startMeetingMailJob()).catch(e => console.error('[startup] meeting email job failed:', e));
     void import('./hedyJob').then((m) => m.startHedyJob()).catch(e => console.error('[startup] Hedy job failed:', e));
     void import('./aboutMeJob').then((m) => m.startAboutMeJob()).catch(e => console.error('[startup] About me job failed:', e));
+    // -354: emails about unread team messages, and asking for the regular updates a task's owner set.
+    void import('./chatJob').then((m) => m.startChatJob()).catch(e => console.error('[startup] messages job failed:', e));
     // File moves between a workspace's storages (-283): a stored job worked through in slices, resumed after a restart.
     try { void import('./workspaceFiles').then((m) => m.startFileMoveJob()).catch(e => console.error('[startup] file-move job failed:', e)); } catch (e) { console.error('[startup] file-move job failed:', e); }
     // Daily (-279): trial / failed-payment reminders to owners, seat counts of per-seat plans, stale sign-up requests.

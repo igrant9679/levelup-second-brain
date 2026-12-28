@@ -29,6 +29,7 @@ self.addEventListener('notificationclick', function (e) {
       if (c.url.indexOf(self.location.origin) === 0) {
         // An open LevelUp: bring it forward and let the page open the message.
         if (data.id) c.postMessage({ type: 'coach-open', id: data.id });
+        else if (url !== '/') c.postMessage({ type: 'lu-open', url: url }); // a conversation (-354)
         return c.focus();
       }
     }

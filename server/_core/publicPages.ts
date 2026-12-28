@@ -29,7 +29,7 @@
 import type { Express, Request, Response, NextFunction } from "express";
 import type { BillingConfig } from "./plans";
 
-export const LEGAL_UPDATED = "21 December 2026";
+export const LEGAL_UPDATED = "28 December 2026";
 
 export type PublicPrice = { amount: number; currency: string; interval: string } | null;
 export type PublicPlan = {
@@ -456,7 +456,7 @@ export function privacyHtml(d: PageData): string {
 <h2>2. What we collect</h2>
 <ul>
 <li><b>Your account:</b> your name, email address, workspace name and role. Your password is stored only as a one-way hash, so we can't read it.</li>
-<li><b>What you put in:</b> tasks, notes, projects, calendar entries, journal entries, goals, habits, budget and money records, comments, files you upload, and meetings you add: a transcript, or a recording that is turned into text.</li>
+<li><b>What you put in:</b> tasks, notes, projects, calendar entries, journal entries, goals, habits, budget and money records, comments, status updates and messages to your teammates, files you upload, and meetings you add: a transcript, or a recording that is turned into text.</li>
 <li><b>Connected accounts:</b> when you connect Microsoft 365, Google, a mailbox, bank data through SimpleFIN, or your own file storage, we store the access tokens or passwords needed (encrypted) and the data those services send back, such as calendar events, mail or transactions, as far as the features you use need it.</li>
 <li><b>Membership:</b> if you join through our membership website (${esc(site.name)}), it tells us your name, email address, the workspace name you chose, your membership plan, its status and how many people your workspace can have — nothing about your payment.</li>
 <li><b>Billing:</b> your plan, its status, invoices, and the customer and subscription identifiers Stripe gives us. Stripe handles your card details. We never see or store your full card number.</li>
@@ -495,6 +495,7 @@ export function privacyHtml(d: PageData): string {
 <ul>
 <li>Your content stays for as long as your workspace exists. When a workspace is closed, it is deleted for good 30 days later.</li>
 <li>Deleted notes stay in the Trash for 30 days.</li>
+<li>Status updates, questions and comments on a task can be read by everyone who can see that task, the workspace's owner included, and are part of the owner's download. Direct and group messages can be read only by the people in them, not by the workspace's owner or admins. All of them are stored encrypted, kept as long as the workspace exists, and included in the encrypted backups.</li>
 <li>About me, the profile LevelUp writes of you from your own items (goals, projects, tasks, journal, meetings, notes, Money in round numbers, and mail senders and subjects), is private to you, encrypted, left out of backups, and kept until you forget it or leave the workspace.</li>
 <li>A meeting recording is deleted as soon as it has been turned into text, unless you choose to keep that recording. A meeting's transcript and notes are private to the person who added it, stay until that person deletes the meeting, then sit in the Trash for 30 days. They are left out of backups.</li>
 <li>Email and task logs are deleted after 90 days (the operator can shorten this).</li>

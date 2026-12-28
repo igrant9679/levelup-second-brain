@@ -3873,6 +3873,7 @@ function _sharedTaskCard(t){
       <div style="flex:1;min-width:0">
         <div style="font-size:13px;font-weight:600;${done?'text-decoration:line-through;color:var(--t3)':'color:var(--t1)'};overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(t.title||'Untitled')}</div>
         <div style="font-size:11px;color:var(--t3);margin-top:2px">${esc(pri)}${t.status?' · '+esc(t.status):''}${t.due?' · due '+esc(t.due):''} · ${sub}${(()=>{const c=_taskCreated(t);return c.iso?` · <span class="lu-created" title="${esc(_taskCreatedTip(c))}">created ${c.est?'~':''}${fmtDate(_dayOf(c.iso))}</span>`:'';})()}</div>
+        ${(c=>c?`<div style="display:flex;gap:5px;flex-wrap:wrap;margin-top:5px">${c}</div>`:'')(_msCardChips(t))}
       </div>
     </div>
   </div>`;

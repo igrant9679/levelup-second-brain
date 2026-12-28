@@ -307,6 +307,8 @@ export async function processDelegateReply(o: { ref: { id: number; token: string
     if (c.status === "on_track" || c.status === "at_risk" || c.status === "blocked") { cd.confidence = c.status; return { status: c.status }; }
   });
   if (!m) return { ok: false, skip: `no delegation #${o.ref.id}` };
+  // -354: a teammate's emailed reply is in the task's own conversation too
+  if (!cancelled) await (await import("./chatEvents")).delegateReplied(db, rec, String(d.personKey || ""), o.text.slice(0, 2000), { status: c.status, eta: c.eta });
   // Tell the owner. A "done" on a native task proposes completing it — the
   // owner's client applies it (claimApply) per their autonomy setting.
   const actions = !cancelled && c.status === "done" && rec.refType === "task" && rec.refId ? [{ tool: "complete_task", args: { id: String(rec.refId) }, why: `${person.name.split(" ")[0]} says it's done` }] : [];

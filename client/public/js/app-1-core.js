@@ -4793,7 +4793,7 @@ document.addEventListener('input',_drMarkDirty,true);document.addEventListener('
 function _drMarkDirty(e){
   const box=document.getElementById('drawer-content'),t=e.target;
   if(!box||!t||!t.closest||!box.contains(t))return;
-  if(t.matches&&t.matches('[onchange*="_setCustomFieldValue"],[onblur*="_setCustomFieldValue"],input[type=search],input[type=file]'))return;
+  if(t.matches&&t.matches('[onchange*="_setCustomFieldValue"],[onblur*="_setCustomFieldValue"],input[type=search],input[type=file],[data-ms]'))return;
   box._luDirtyFor=box.firstElementChild;
 }
 function _drIsDirty(){const box=document.getElementById('drawer-content');return !!(box&&box._luDirtyFor&&box._luDirtyFor===box.firstElementChild&&box.contains(box._luDirtyFor));}

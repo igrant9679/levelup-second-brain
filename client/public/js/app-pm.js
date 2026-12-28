@@ -723,7 +723,7 @@ async function _pmDelegateSave(o,rec){
   var now=new Date().toISOString();
   var autoSel=v('pmd-auto');
   var sendNow=!!v('pmd-send'); // read before the dialog closes
-  var isNew=!rec;
+  var isNew=!rec,emailed=false;
   if(!rec){
     var refType='text',refId=null;
     if(o.ref){var p=o.ref.split(':');refType=p[0]==='task'?'task':p[0]==='atlas'?'atlas':p[0]==='ext'?'ext':'text';refId=o.ref.slice(p[0].length+1);}
@@ -752,8 +752,10 @@ async function _pmDelegateSave(o,rec){
   _pmToast('🤝 Handed off to '+(person?person.name:'them'));
   if(isNew&&sendNow){
     if(!person||!person.email)_pmToast('No email address for '+(person?person.name:'them')+' — add one in People to send follow-ups','warn');
-    else{try{await _trpc('pm.nudge',{recordId:rec.id,note:d.note||'',intro:true},'mutation');_pmToast('✉️ Sent the details to '+person.name);await pmRefreshChanged();}catch(e){_pmToast('Email not sent: '+(e&&e.message||e),'error');}}
+    else{try{await _trpc('pm.nudge',{recordId:rec.id,note:d.note||'',intro:true},'mutation');emailed=true;_pmToast('✉️ Sent the details to '+person.name);await pmRefreshChanged();}catch(e){_pmToast('Email not sent: '+(e&&e.message||e),'error');}}
   }
+  // -354: somebody with an account finds the instructions in the task's own conversation, and answers there
+  if(t&&/^u:\d+$/.test(personKey)&&(isNew||prevPerson!==personKey)&&typeof msHandedOff==='function')msHandedOff(t,Number(personKey.slice(2)),d.note||'',emailed);
   pmRender();try{if(typeof renderCurrentTaskView==='function'&&curScreen==='tasks')renderCurrentTaskView();}catch(_){}
 }
 async function pmDelegationCancel(id){

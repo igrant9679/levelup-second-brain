@@ -144,6 +144,10 @@ async function seedWorkspace(owner: Member, member: Member, tag: string, outside
     const hid = await ms.createMeeting(who.id, { head: { title: `${S} hedy meeting` }, source: "hedy", sessionType: "general", at: Date.now(), status: "ready", extRef: `hedy:${tag}-${who.id}` });
     await ms.saveExtra(who.id, hid, { from: "hedy", recap: `${S} hedy recap`, todos: [{ text: `${S} hedy todo` }] });
   }
+  // team updates and messages (-354): one on a task, one between the two of them
+  await o.messages.post({ target: { ownerUserId: owner.id, taskId: "101" }, kind: "question", text: `${S} question on a task` });
+  const dm = await o.messages.start({ to: [member.id] });
+  await o.messages.post({ target: { threadId: dm.threadId }, text: `${S} direct message` });
   // an invite created by the owner
   await o.teamInvites.create({ email: `invitee-${tag.toLowerCase()}@invites.test`, name: `${S} invitee`, role: "user", expiryDays: 7 });
 }
@@ -187,6 +191,7 @@ async function sweep(actor: Member, victim: { owner: Member; member: Member; ws:
   const victimCoach = Number((await q("SELECT id FROM coach_messages WHERE userId = ? LIMIT 1", [victim.owner.id]))[0]?.id || 1);
   const victimBookmark = Number((await q("SELECT id FROM bookmarks WHERE userId = ? LIMIT 1", [victim.owner.id]))[0]?.id || 1);
   const victimMeetings = (await q("SELECT id FROM meetings WHERE userId IN (?, ?) ORDER BY id", [victim.owner.id, victim.member.id])).map((r) => Number(r.id));
+  const victimSaid = (await q("SELECT MAX(id) id, threadId FROM chat_messages WHERE workspaceId = ? GROUP BY threadId", [victim.ws])).map((r) => ({ messageId: Number(r.id), threadId: Number(r.threadId) }));
   // "kitchen sink" inputs: zod keeps the fields a procedure declares and drops the rest
   const base: Record<string, any> = {
     taskId: "101", noteId: "201", itemId: "101", ideaId: "301", kind: "tasks", projectId: 1, programId: 2, sheetId: 3, deckId: 4, mindMapId: 5, mapId: 5, reportId: "r1",
@@ -207,6 +212,9 @@ async function sweep(actor: Member, victim: { owner: Member; member: Member; ws:
     { ...base, id: victimCoach },
     { ...base, id: victimBookmark },
     ...victimMeetings.map((id) => ({ ...base, id, ids: victimMeetings, source: "paste" })),   // the victim's meetings (-347)
+    // the victim's conversations (-354), by their number and by the task they hang on
+    ...victimSaid.map((s) => ({ ...base, ...s, kind: "comment", target: { threadId: s.threadId }, to: [victim.member.id], lastId: s.messageId, replyTo: s.messageId, muted: true, everyDays: 1 })),
+    { ...base, kind: "comment", target: { ownerUserId: victim.owner.id, taskId: "101" }, ownerUserId: victim.owner.id, to: [victim.owner.id, victim.member.id], everyDays: 1 },
     { ...base, id: victimRisk, ownerUserId: victim.owner.id, userId: victim.owner.id, memberUserId: victim.owner.id, linkedUserId: victim.owner.id }, // naming the victim outright
     { ...base, id: victimRisk, patch: { ...base.patch, assignees: [victim.member.id], primaryAssigneeId: victim.member.id } },
   ];

@@ -45,6 +45,7 @@ import { mailRouter } from "./routers/mail";
 import { meetingsRouter } from "./routers/meetings";
 import { aboutMeRouter } from "./routers/aboutMe";
 import { meetingSourcesRouter } from "./routers/meetingSources";
+import { messagesRouter } from "./routers/messages";
 
 export const appRouter = router({
   // if you need to use socket.io, read and register route in server/_core/index.ts,
@@ -168,6 +169,7 @@ export const appRouter = router({
   fleet: fleetRouter,
   mail: mailRouter,
   meetings: meetingsRouter,
+  messages: messagesRouter,
   aboutMe: aboutMeRouter,
   meetingSources: meetingSourcesRouter,
 });

@@ -112,6 +112,7 @@ export const AUDITED: Record<string, Spec> = {
   "meetingSources.connect": { action: "hedy.connect", target: (i) => ({ targetType: "hedy", detail: { region: i?.region ?? null } }) },
   "meetingSources.disconnect": { action: "hedy.disconnect", target: () => ({ targetType: "hedy" }) },
   "meetingSources.settings": { action: "hedy.settings", target: (i) => ({ targetType: "hedy", detail: { import: i?.import ?? null, sendContext: i?.sendContext ?? null, isDefault: i?.isDefault ?? null, sections: i?.sections ?? null } }) },
+  "messages.rhythm": { action: "task.update_rhythm", target: (i) => ({ targetType: "tasks", targetId: i?.taskId ?? null, detail: { everyDays: i?.everyDays ?? null } }) },
   "aboutMe.forgetAll": { action: "about_me.forget_all" },
   "aboutMe.importResume": { action: "about_me.import_resume" },
   "aboutMe.setEnabled": { action: "about_me.learning", target: (i) => ({ detail: { enabled: !!i?.enabled } }) },

@@ -22,6 +22,7 @@ export const BUNDLES = [
   'app-coach.js',
   'app-pm.js',
   'app-meetings.js',
+  'app-messages.js',
   'app-workspace.js',
   'app-shell.js',
   'app-fleet.js',

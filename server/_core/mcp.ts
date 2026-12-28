@@ -75,7 +75,7 @@ export interface McpDeps {
   wsOf(user: any): Promise<number | null>;
   /** the workspace's "mcpEpoch": Sign Claude out raises it */
   epoch(user: any): Promise<string>;
-  data(user: any): Promise<{ data: McpData; today: string; tz?: string; userName: string }>;
+  data(user: any): Promise<{ data: McpData; today: string; tz?: string; userName: string; userId?: number }>;
   audit(user: any, req: any, action: string, target: { targetType: string; targetId: string }): Promise<void>;
 }
 
@@ -121,12 +121,13 @@ export const MCP_CALLS = new Set([
   "pm.bootstrap", "pm.recordUpsert", "pm.recordDelete", "pm.recordRestore", "pm.peopleUpsert", "pm.peopleArchive",
   "noteVersions.trash", "noteVersions.get",
   "oauthSync.accounts", "oauthSync.calendarWrite",
+  "messages.open", // -354: what teammates said on a task, read only; there is no tool that writes to anybody
   "aboutMe.get", // -349: read only; About me is changed in the app
   "mail.overview", "mail.sync", "mail.list", "mail.get", "mail.act", "mail.folderAdd", "mail.folderRename", "mail.folderRemove", "mail.drafts", "mail.draft", "mail.claudeDraft", "mail.claudeDraftRemove",
 ]);
 
 /** The owner's own data, read and written the way the app's per-item sync does. */
-export async function ownerData(user: any): Promise<{ data: McpData; today: string; tz: string; userName: string }> {
+export async function ownerData(user: any): Promise<{ data: McpData; today: string; tz: string; userName: string; userId: number }> {
   const { getDb, listWorkspaceUsers } = await import("../db");
   const { eq } = await import("drizzle-orm");
   const { tasksTable, notesTable, ideasTable, userAppData } = await import("../../drizzle/schema");
@@ -199,7 +200,7 @@ export async function ownerData(user: any): Promise<{ data: McpData; today: stri
         strict: true,
         ...(kind === "coachTrash" && items.length ? { order: items.map((i) => String(i.item.id)) } : {}), // newest first, as the app keeps it
       };
-      const r: any = tables[kind] ? await applyEntityChanges(db, uid, kind as any, change) : await applyBlobChanges(db, uid, kind as any, { ...change, quiet: true });
+      const r: any = tables[kind] ? await applyEntityChanges(db, uid, kind as any, { ...change, quiet: true }) : await applyBlobChanges(db, uid, kind as any, { ...change, quiet: true });
       return { conflicts: r.conflicts.map((c: any) => String(c.id)) };
     },
     async members() { return (await listWorkspaceUsers(user)).map((m) => ({ id: m.id, name: String(m.name || m.email || `member ${m.id}`) })); },
@@ -210,7 +211,7 @@ export async function ownerData(user: any): Promise<{ data: McpData; today: stri
       return path.split(".").reduce((o: any, k) => o[k], caller)(input);
     },
   };
-  return { data, today: userNow(userTz(prefs)).ymd, tz: userTz(prefs), userName: String(user.name || user.email || "Owner") };
+  return { data, today: userNow(userTz(prefs)).ymd, tz: userTz(prefs), userName: String(user.name || user.email || "Owner"), userId: uid };
 }
 
 export function newIdAbove(taken: Iterable<unknown>, now = Date.now()): number {

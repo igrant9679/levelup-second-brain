@@ -709,7 +709,7 @@ var _LU_SET_WORDS={
   'sp-1':'general workspace name home screen start page first day of week monday sunday date format time format 24 hour clock keyboard shortcuts',
   'sp-2':'appearance theme themes dark light mode colour color accent font size text bigger smaller compact',
   'sp-13':'workspace pages hide show sidebar side panel detail level essentials setup preset layout',
-  'sp-3':'notifications daily digest weekly review email reminders deadline habit streaks goal milestones quiet hours sound',
+  'sp-3':'notifications daily digest weekly review email reminders deadline habit streaks goal milestones quiet hours sound messages team updates unread',
   'sp-4':'accounts outlook microsoft google gmail calendar mail connect sender email delivery log',
   'sp-5':'integrations nifty niftypm atlas automations rules',
   'sp-14':'bank banks connections simplefin transactions money',

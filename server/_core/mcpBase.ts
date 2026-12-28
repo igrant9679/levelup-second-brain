@@ -31,6 +31,8 @@ export interface ToolEnv {
   tz?: string; // owner's time zone (created dates are stored as UTC moments)
   nowIso: string;
   userName: string;
+  /** the owner's account id (-354: to read what teammates said on a task) */
+  userId?: number;
   data: McpData;
   /** a new numeric id, larger than every id given */
   newId(taken: Iterable<unknown>): number;

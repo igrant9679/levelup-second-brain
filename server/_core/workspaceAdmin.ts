@@ -68,6 +68,7 @@ export async function dumpWorkspace(wsId: number): Promise<WorkspaceDump> {
   const tables: WorkspaceDump["tables"] = {};
   for (const t of await workspaceTables(db)) {
     if (/^(mail_|meeting|about_me$)/.test(t.name)) continue; // a member's copied mail (-326), meetings and Hedy connection (-347/-349) and About me (-349) are theirs alone, not the workspace owner's to export
+    if (/^chat_/.test(t.name)) continue; // -354: what was said on tasks is added below, readable; members' direct and group messages are theirs
     const where = whereFor(t.by, n, members);
     if (!where) { tables[t.name] = { count: 0, rows: [] }; continue; }
     let rows = rowsOf(await db.execute(sql.raw("SELECT * FROM `" + t.name + "` WHERE " + where))).map((row) => redactRow(t.name, row));
@@ -79,9 +80,11 @@ export async function dumpWorkspace(wsId: number): Promise<WorkspaceDump> {
     if (t.name === "push_subscriptions") rows = rows.map((r) => ({ ...r, endpoint: "[redacted]", p256dh: "[redacted]", auth: "[redacted]" }));
     if (rows.length) tables[t.name] = { count: rows.length, rows };
   }
+  const updates = await (await import("./chatStore")).exportTaskUpdates(n);
+  if (updates.length) tables.task_updates = { count: updates.length, rows: updates };
   return {
     version: 1, workspaceId: n, name: String(ws?.name || ""), createdAt: new Date().toISOString(),
-    note: "Everything stored for this workspace. Secret values (passwords, tokens, API keys) are redacted. Copies of members' email are left out: they are private, and the originals are in their mailboxes. Members' meeting transcripts and notes are left out too: each is private to the person who added it. Uploaded files are listed in the files table; download them with the links there.",
+    note: "Everything stored for this workspace. Secret values (passwords, tokens, API keys) are redacted. Copies of members' email are left out: they are private, and the originals are in their mailboxes. Members' meeting transcripts and notes are left out too: each is private to the person who added it. The updates and questions on tasks are in task_updates; direct and group messages between members are left out, because only the people in them can read them. Uploaded files are listed in the files table; download them with the links there.",
     tables,
   };
 }
