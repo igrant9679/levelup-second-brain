@@ -3010,6 +3010,42 @@ function _isAssignedElsewhere(t){
   const a=String(t.assignedTo||'').trim().toLowerCase();
   return !!a&&!_myNames().has(a);
 }
+// ── -355: who has a task of mine ──────────────────────────────────────────
+// One rule for the Tasks page, Process and a project's "Waiting on". The page used to go by the
+// first account on a task and by top-level tasks only, so most delegated tasks were missing:
+// subtasks, and tasks where the owner is the first name and the teammate the second.
+function _isDelegated(t){return !!t&&(t.status==='Delegated'||!!t.delegatedTo||_isAssignedElsewhere(t));}
+/** Everybody else on a task: [{key,id|null,name,dlg}]. dlg = it was delegated to them (otherwise it is only shared with them). */
+function _taskHands(t){
+  const me=Number(D.creds&&D.creds.userId)||0,out=[],low=s=>String(s||'').trim().toLowerCase();
+  const members=typeof _workspaceMembers!=='undefined'&&Array.isArray(_workspaceMembers)?_workspaceMembers:[];
+  const put=(id,name)=>{const key=id?'u:'+id:'n:'+low(name);let h=out.find(x=>x.key===key);if(!h){h={key,id:id||null,name:name||'a teammate',dlg:false};out.push(h);}return h;};
+  const putId=(id,name)=>{id=Number(id);if(!me||!(id>0)||id===me)return null; // not signed in yet: an account can't be told from my own
+    const m=members.find(x=>Number(x.id)===id);return put(id,(m&&(m.name||m.email))||name);};
+  const names=Array.isArray(t.assigneeNames)?t.assigneeNames:[];
+  (Array.isArray(t.assignees)?t.assignees:[]).forEach((id,i)=>putId(id,names[i]));
+  if(t.primaryAssigneeId!=null)putId(t.primaryAssigneeId,t.assignedTo);
+  // the "delegated to" text: one name, or several with commas when at least one of them is somebody we know
+  const known=n=>{const h=out.find(x=>low(x.name)===low(n));if(h)return h;const m=members.filter(x=>low(x.name)===low(n)||(x.email&&low(x.email)===low(n)));return m.length===1&&Number(m[0].id)!==me?putId(m[0].id):null;};
+  const mine=_myNames(),said=String(t.delegatedTo||'').trim();
+  if(said){
+    let parts=[said];
+    if(!known(said)&&said.includes(',')){const p=said.split(',').map(s=>s.trim()).filter(Boolean);if(p.some(n=>known(n)||mine.has(low(n))))parts=p;}
+    parts.forEach(n=>{if(mine.has(low(n)))return;(known(n)||put(null,n)).dlg=true;});
+  }else if(_isAssignedElsewhere(t)){
+    const first=t.primaryAssigneeId!=null?out.filter(h=>h.id===Number(t.primaryAssigneeId)):out;
+    if(first.length)first.forEach(h=>{h.dlg=true;});else put(null,String(t.assignedTo||'').trim()||'Somebody').dlg=true;
+  }else if(t.status==='Delegated'){
+    if(out.length)out.forEach(h=>{h.dlg=true;});else put(null,'Somebody').dlg=true;
+  }
+  return out;
+}
+/** "in “Parent”" for a subtask, else ''. `pool` = the list it lives in. */
+function _parentText(t,pool){
+  if(!_isSubtaskRow(t))return '';
+  const p=(pool||D.tasks||[]).find(x=>String(x.id)===String(t.parentTaskId)&&(x._sharedFromUserId==null||x._sharedFromUserId===t._sharedFromUserId));
+  return p?'in “'+(p.title||'Untitled')+'”':'subtask';
+}
 try{setTimeout(()=>{try{_rememberMyName();}catch(_){}},4000);}catch(_){}
 
 // ── Team-visibility (shared-workspace): tasks ASSIGNED to me by other members
@@ -3362,23 +3398,94 @@ async function _deleteSharedItem(idx,kind){
 function _renderSharedTasksSection(){
   const el=document.getElementById('shared-tasks-section');
   if(!el)return;
-  const shared=Array.isArray(D._sharedTasks)?D._sharedTasks:[];
-  if(!shared.length){ el.innerHTML=''; return; }
-  let items=shared.filter(t=>!_isSubtaskRow(t));
   // Respect the active search/priority filters for consistency with the list.
-  try{ if(typeof _taskFilter==='function')items=items.filter(_taskFilter); }catch(_){}
-  try{ if(typeof _applyPriorityFilter==='function')items=_applyPriorityFilter(items); }catch(_){}
+  const filtered=list=>{
+    try{ if(typeof _taskFilter==='function')list=list.filter(_taskFilter); }catch(_){}
+    try{ if(typeof _applyPriorityFilter==='function')list=_applyPriorityFilter(list); }catch(_){}
+    return list;
+  };
+  const from=_sharedToMe(),mine=(Array.isArray(D.tasks)?D.tasks:[]).filter(t=>t&&_taskHands(t).length);
+  if(!from.length&&!mine.length){ el.innerHTML=''; return; }
+  const items=filtered(from),out=filtered(mine),dlg=out.filter(t=>_taskHands(t).some(h=>h.dlg)).length;
+  const n=items.length+out.length,say=[dlg&&dlg+' delegated',out.length-dlg&&(out.length-dlg)+' shared by you',items.length&&items.length+' from teammates'].filter(Boolean).join(' · ');
+  _handedCss();
   const open=!(D.prefs&&D.prefs.sharedSectionCollapsed);
   el.innerHTML=`<div class="cd" style="border-left:3px solid var(--purp)">
-    <div onclick="_toggleSharedSection()" style="display:flex;align-items:center;gap:8px;cursor:pointer;padding:2px 0;${open&&items.length?'margin-bottom:8px':''}">
+    <div onclick="_toggleSharedSection()" style="display:flex;align-items:center;gap:8px;cursor:pointer;padding:2px 0;${open&&n?'margin-bottom:8px':''}">
       <span style="display:inline-block;transition:transform .2s;font-size:11px;${open?'':'transform:rotate(-90deg)'}">▾</span>
       <span style="font-size:12px;font-weight:600;color:var(--purp)">Shared &amp; delegated</span>
-      <span style="font-size:11px;font-weight:600;color:var(--purp);background:color-mix(in srgb,var(--purp) 14%,transparent);padding:1px 7px;border-radius:8px">${items.length}</span>
+      <span style="font-size:11px;font-weight:600;color:var(--purp);background:color-mix(in srgb,var(--purp) 14%,transparent);padding:1px 7px;border-radius:8px">${n}</span>
       <span style="flex:1"></span>
-      <span style="font-size:11px;color:var(--t3)">click to edit · assigned to/by you</span>
+      <span class="hand-say">${esc(say)}</span>
     </div>
-    ${open?(items.length?_sharedTaskCards(items):'<div style="font-size:11px;color:var(--t3);padding:4px 0">Nothing matches the current filter.</div>'):''}
+    ${open?(n?(items.length?(out.length?'<div class="hand-h">From teammates</div>':'')+_sharedTaskCards(items):'')+(out.length?(items.length?'<div class="hand-h">With teammates</div>':'')+_handedGroups(out):''):'<div style="font-size:11px;color:var(--t3);padding:4px 0">Nothing matches the current filter.</div>'):''}
   </div>`;
+}
+// -355: other people's tasks I can see. A subtask is left out only when its own task is in the list
+// too and the subtask isn't mine to do: one handed to me by itself was in no list at all.
+function _sharedToMe(){
+  const all=(Array.isArray(D._sharedTasks)?D._sharedTasks:[]).filter(t=>t&&!t._delegated),me=Number(D.creds&&D.creds.userId)||0;
+  const have=new Set(all.map(t=>t._sharedFromUserId+':'+t.id));
+  const forMe=t=>me>0&&(Number(t.primaryAssigneeId)===me||(Array.isArray(t.assignees)&&t.assignees.map(Number).includes(me)));
+  return all.filter(t=>!_isSubtaskRow(t)||forMe(t)||!have.has(t._sharedFromUserId+':'+t.parentTaskId));
+}
+// My own tasks that somebody else has, person by person, folded until opened. A task with two people
+// is listed under both; the number in the header counts it once.
+let _handedOpen=new Set();
+function _handedCss(){
+  if(document.getElementById('lu-handed'))return;
+  const s=document.createElement('style');s.id='lu-handed';
+  s.textContent=`.hand-say{font-size:11px;color:var(--t2);text-align:right}
+.hand-h{font-size:11px;font-weight:600;color:var(--t2);margin:10px 0 6px}
+.hand-g{display:flex;align-items:center;gap:8px;width:100%;min-height:36px;padding:6px 10px;margin:0 0 6px;background:var(--s2);border:1px solid var(--bd1);border-radius:10px;color:var(--t1);font:inherit;font-size:13px;font-weight:600;text-align:left;cursor:pointer}
+.hand-g .ar{display:inline-block;font-size:11px;color:var(--t2)}
+.hand-g[aria-expanded="false"] .ar{transform:rotate(-90deg)}
+.hand-g .nm{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.hand-g .ct{font-size:11px;font-weight:400;color:var(--t2);white-space:nowrap}
+.hand-l{margin:0 0 10px 12px}
+.hand-c{display:block;width:100%;padding:9px 12px;margin:0 0 6px;background:var(--s2);border:1px solid var(--bd1);border-left:3px solid var(--purp);border-radius:10px;color:var(--t1);font:inherit;text-align:left;cursor:pointer}
+.hand-c .tt{display:flex;align-items:center;gap:8px;font-size:13px;font-weight:600}
+.hand-c .tt span:last-child{min-width:0;overflow-wrap:anywhere}
+.hand-c .tt.done span:last-child{text-decoration:line-through;color:var(--t2)}
+.hand-c .b{flex-shrink:0;font-size:9px;font-weight:700;letter-spacing:.04em;color:var(--purp);background:color-mix(in srgb,var(--purp) 14%,transparent);padding:2px 6px;border-radius:6px}
+.hand-c .mt{font-size:11px;color:var(--t2);margin-top:2px;overflow-wrap:anywhere}
+.hand-c .late{color:var(--red)}
+.hand-c .cs{display:flex;gap:5px;flex-wrap:wrap;margin-top:5px}
+.hand-g:focus-visible,.hand-c:focus-visible{outline:2px solid var(--ac);outline-offset:1px}`;
+  document.head.appendChild(s);
+}
+function _handedByPerson(list){
+  const by=new Map();
+  list.forEach(t=>_taskHands(t).forEach(h=>{
+    if(!by.has(h.key))by.set(h.key,{key:h.key,name:h.name,rows:[],dlg:0});
+    const g=by.get(h.key);g.rows.push({t,dlg:h.dlg});if(h.dlg)g.dlg++;
+  }));
+  const due=t=>_dayOf(t.due||'')||'9999';
+  const out=[...by.values()].sort((a,b)=>b.dlg-a.dlg||b.rows.length-a.rows.length||a.name.localeCompare(b.name));
+  out.forEach(g=>g.rows.sort((a,b)=>(b.dlg-a.dlg)||due(a.t).localeCompare(due(b.t))||String(a.t.title||'').localeCompare(String(b.t.title||''),undefined,{numeric:true})));
+  return out;
+}
+function _handedGroups(list){
+  return _handedByPerson(list).map(g=>{
+    const on=_handedOpen.has(g.key),sh=g.rows.length-g.dlg;
+    return `<button type="button" class="hand-g" aria-expanded="${on}"${_act('_handedToggle',[g.key])}><span class="ar" aria-hidden="true">▾</span><span class="nm">${esc(g.name)}</span><span class="ct">${[g.dlg&&g.dlg+' delegated',sh&&sh+' shared'].filter(Boolean).join(' · ')}</span></button>`
+      +(on?`<div class="hand-l">${g.rows.map(r=>_handedCard(r.t,r.dlg)).join('')}</div>`:'');
+  }).join('');
+}
+function _handedCard(t,dlg){
+  const done=t.status==='Done',due=_dayOf(t.due||''),late=!done&&due&&due<_todayStr,par=_parentText(t);
+  const chips=typeof _msCardChips==='function'?_msCardChips({id:t.id,_sharedFromUserId:D.creds&&D.creds.userId}):'';
+  const meta=[esc(t.priority||'Medium'),t.status?esc(t.status):'',due?`<span class="${late?'late':''}">${late?'was due ':'due '}${esc(fmtDate(due))}</span>`:'no due date',par?esc(par):''].filter(Boolean).join(' · ');
+  return `<button type="button" class="hand-c"${_act('_handedTask',[String(t.id)])}><span class="tt${done?' done':''}"><span class="b">${dlg?'DELEGATED':'SHARED'}</span><span>${esc(t.title||'Untitled')}</span></span><span class="mt" style="display:block">${meta}</span>${chips?`<span class="cs">${chips}</span>`:''}</button>`;
+}
+function _handedToggle(key){
+  if(_handedOpen.has(key))_handedOpen.delete(key);else _handedOpen.add(key);
+  _renderSharedTasksSection();
+  const b=[...document.querySelectorAll('#shared-tasks-section .hand-g')].find(x=>x.getAttribute('data-a')===JSON.stringify([key]));if(b)b.focus();
+}
+function _handedTask(id){
+  const t=(D.tasks||[]).find(x=>String(x.id)===String(id));
+  if(t)openDrawer('task',t);else toast('That task isn’t in your list any more.');
 }
 // -339: the tasks shared with me directly first, then those of each shared project under its name.
 function _sharedTaskCards(items){
@@ -3865,7 +3972,8 @@ function _sharedTaskCard(t){
   const delegated=!!t._delegated;
   const who=delegated?(t._assigneeName||'someone'):_userNameById(t._sharedFromUserId);
   const badge=delegated?'DELEGATED':'SHARED';
-  const sub=(delegated?('assigned to '+esc(who)):('from '+esc(who)))+_sharedProjTag(t);
+  const par=_parentText(t,D._sharedTasks);
+  const sub=(delegated?('assigned to '+esc(who)):('from '+esc(who)))+(par?' · '+esc(par):'')+_sharedProjTag(t);
   const tip=delegated?('Task you delegated — assigned to '+esc(who)+' (click to edit)'):('Shared task — owned by '+esc(who)+' (click to edit)');
   return `<div onclick="_openSharedTaskView(${Number(t._idx)||0})" style="background:var(--s2);border:1px solid var(--bd1);border-left:3px solid var(--purp);border-radius:10px;padding:10px 12px;margin-bottom:6px;opacity:.95;cursor:pointer" title="${tip}">
     <div style="display:flex;align-items:center;gap:8px">

@@ -15,8 +15,8 @@ and update "Current state" below — keep this file short.
 
 ## Current state (2026-12-28)
 
-- **Latest build:** `2026-12-28-354` (**team updates, questions and messages**; migration 0074), on branch `meetings`, committed, **not pushed** — live is `2026-12-23-353` (Portfolio in the menu opens the Portfolio even with a project open). Before it, -352 (a Hedy session still running is no longer taken in; one that came in too early gets the whole meeting), -351 (an unnamed Hedy session gets a title from the write-up, speakers marked mid-text are split). Before it, -350 (an alert when a meeting is ready, and meetings in the main search), -349 (**About me** + **Hedy ↔ LevelUp**; migration 0073; pushed 2026-12-22 with -348, a prep brief before a meeting and the recap by email). Before those, -347 (**Meetings**: a transcript or a recording becomes a summary, action items, decisions and a follow-up; migration 0072), pushed 2026-12-21. The build before it, -346 (Daedalus adds reminder tasks / calendar events from the owner's email: `POST /api/fleet/v1/capture`; payments from email on Money → Bills "From your email"; no migration), came from another machine.
-  **Next build -355. Next migration 0075.** Check what is live with
+- **Latest build:** `2026-12-28-355` (**every delegated or shared task shows**: Tasks page, Process, a project's Waiting on; no migration), on branch `meetings`, committed, **not pushed** — live is `2026-12-28-354` (team updates, questions and messages; migration 0074). Before it, -353 (Portfolio in the menu opens the Portfolio even with a project open), -352 (a Hedy session still running is no longer taken in; one that came in too early gets the whole meeting), -351 (an unnamed Hedy session gets a title from the write-up, speakers marked mid-text are split). Before it, -350 (an alert when a meeting is ready, and meetings in the main search), -349 (**About me** + **Hedy ↔ LevelUp**; migration 0073; pushed 2026-12-22 with -348, a prep brief before a meeting and the recap by email). Before those, -347 (**Meetings**: a transcript or a recording becomes a summary, action items, decisions and a follow-up; migration 0072), pushed 2026-12-21. The build before it, -346 (Daedalus adds reminder tasks / calendar events from the owner's email: `POST /api/fleet/v1/capture`; payments from email on Money → Bills "From your email"; no migration), came from another machine.
+  **Next build -356. Next migration 0075.** Check what is live with
   `curl -s https://levelupnow.tools/ | grep -o "APP_BUILD='[^']*'"`.
 - Recent: -310..-312 Home "Today across tools" card + AI Daily Focus follow the
   day (CF column = only the owner's own Atlas activities); -313 shared projects
@@ -98,7 +98,7 @@ alert email, a real Drive trash call, a real interrupted multipart upload, copie
 mail / calendar tools (-328) against real Gmail and Microsoft 365 accounts. Meetings (-347): a real Deepgram
 key, a real long recording through Railway, recordings in the real file store (tests keep them in memory),
 seeking in a kept recording. Meeting emails (-348): a real recap / prep email arriving, a real AI brief, real Outlook / Google attendee lists.
-Messages (-354): two real people writing to each other live, a real push on a phone, the unread email (the mail service isn't set up), a real scheduled request for an update.
+Messages (-354): two real people writing to each other live, a real push on a phone, the unread email (it goes through the owner's own mailbox, which works; `MAIL_*` on Railway is only for customers), a real scheduled request for an update.
 Hedy (-349; a real key, the webhook, one short session and the note to Hedy worked live on 2026-12-22/23): the webhook cap, the EU region, a real
 meeting with several speakers after -351 (they come as one block with "Speaker 2:" inside, or with no names at all), how Hedy uses the context. About me (-349): a real nightly run on real data and its AI cost.
 
@@ -153,6 +153,7 @@ meeting with several speakers after -351 (they come as one block with "Speaker 2
   bare date, `_dayOf(v)`, `_todayStr`. `check:dates` fails on UTC day slicing.
 - **Filter state lives at module scope**, never inside a render function.
 - The Portfolio and a project's workspace are one screen (`pm`): `nav('pm')` = the Portfolio, a project = `openPM(key, tab)` (-353).
+- **"Somebody else has it"** (-355) is `_isDelegated(t)` / `_taskHands(t)`: never test `primaryAssigneeId` or `delegatedTo` alone, and don't drop subtasks from such a list. A project's Waiting on reads `pmWaiting` (records + tasks); emails go by `pmDelegations` (records only).
 - **Saving:** `save(key)` drives per-item sync; don't write `localStorage`
   directly for synced data. Notes go through `_noteSetHtml` / `_noteSetMd`.
   Task status changes go through `setTaskStatus`. Calendar grid writes go

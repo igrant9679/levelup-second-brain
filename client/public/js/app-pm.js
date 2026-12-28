@@ -561,6 +561,22 @@ function _pmPill(label,c){return '<span class="pm-pill" style="background:color-
 function pmDelegations(key){return pmRecs('delegation').filter(function(r){return key==null||key==='all'||r.projectKey===key;});}
 function pmDelegationFor(ref){return pmRecs('delegation').find(function(r){return (r.refType+':'+r.refId)===ref.replace(/^task:/,'task:')&&r.status!=='done'&&r.status!=='cancelled';})
   ||pmRecs('delegation').find(function(r){return ref==='task:'+r.refId&&r.refType==='task'&&r.status!=='done'&&r.status!=='cancelled';})||null;}
+/** -355: tasks of mine that somebody has without a hand-off record: delegated on the task itself (or by
+ *  Claude). They are listed beside the records and look like one, but nothing is stored: opening one opens
+ *  the task, and a follow-up date starts a real hand-off. The due date stands in for "expected". */
+function pmHandedTasks(key){
+  if(typeof _isDelegated!=='function')return [];
+  var has={};pmRecs('delegation').forEach(function(r){if(r.refType==='task'&&_pmDlgOpen(r))has[String(r.refId)]=1;});
+  return (Array.isArray(D.tasks)?D.tasks:[]).filter(function(t){return t&&t.status!=='Done'&&(key==null||key==='all'||pmTaskProjectKey(t)===key)&&!has[String(t.id)]&&_isDelegated(t);}).map(function(t){
+    var who=_taskHands(t).filter(function(h){return h.dlg;}).map(function(h){return {key:h.id?'u:'+h.id:(_pmPersonKeyByName(h.name)||h.key),name:h.name};});
+    var th=typeof _msThreadOf==='function'&&typeof MSG!=='undefined'?_msThreadOf(D.creds&&D.creds.userId,t.id):null,h=th&&th.health; // what they reported in the task's conversation
+    return {fromTask:true,refType:'task',refId:t.id,projectKey:pmTaskProjectKey(t),title:t.title||'',status:h&&PM_DLG_STATUS[h.health]&&h.health!=='done'?h.health:'open',who:who,
+      data:{personKey:who.length?who[0].key:'',personName:who.map(function(w){return w.name;}).join(', '),expectedBy:_pmIsYmd(t.due)?t.due:null,followUp:null,updates:h?[{at:new Date(h.at).toISOString(),by:'delegate',text:h.text||(PM_DLG_STATUS[h.health]||{}).label||''}]:[]}};
+  }).filter(function(r){return r.who.length;});
+}
+/** Everything somebody else has: hand-off records, then the tasks above. */
+function pmWaiting(key){return pmDelegations(key).concat(pmHandedTasks(key));}
+function _pmDlgWho(r){return r.fromTask?r.data.personName:pmPersonName((r.data||{}).personKey);}
 function _pmDlgOpen(r){return r.status!=='done'&&r.status!=='cancelled';}
 function _pmDlgLate(r,today){var d=r.data||{};return _pmDlgOpen(r)&&d.expectedBy&&d.expectedBy<today;}
 function _pmDlgDue(r,today){var d=r.data||{};return _pmDlgOpen(r)&&d.followUp&&d.followUp<=today;}
@@ -603,7 +619,7 @@ async function pmRefreshChanged(){
 function pmTab_waiting(key){
   var today=_pmToday();
   var f=_pmState.dlgFilter||'open',g=_pmState.dlgGroup||'person';
-  var all=pmDelegations(key);
+  var all=pmWaiting(key);
   var open=all.filter(_pmDlgOpen),late=all.filter(function(r){return _pmDlgLate(r,today);}),due=all.filter(function(r){return _pmDlgDue(r,today);}),
       risky=open.filter(function(r){return r.status==='blocked'||r.status==='at_risk';}),
       done30=all.filter(function(r){return r.status==='done'&&(Date.now()-_pd(r.updatedAt).getTime())<30*86400e3;});
@@ -617,14 +633,15 @@ function pmTab_waiting(key){
     html+='<div class="pm-card pm-empty"><b>'+(all.length?'Nothing here':'You have not handed anything off yet')+'</b>'+(all.length?'Try another filter above.':'Open any task and press 🤝 Delegate, or use “Delegate something” above. The person does not need a LevelUp account — LevelUp can email them for updates and read their replies.')+'</div>';
     return html;
   }
-  var groups={};
-  list.forEach(function(r){var d=r.data||{};var k=g==='person'?(d.personKey||'?'):g==='project'?(r.projectKey||''):'all';(groups[k]=groups[k]||[]).push(r);});
+  var groups={},named={};
+  list.forEach(function(r){var d=r.data||{};(g==='person'?(r.fromTask?r.who.map(function(w){named[w.key]=w.name;return w.key;}):[d.personKey||'?']):g==='project'?[r.projectKey||'']:['all']).forEach(function(k){(groups[k]=groups[k]||[]).push(r);});});
+  var nameOf=function(k){return named[k]||pmPersonName(k);};
   var keys=Object.keys(groups).sort(function(a,b){
-    if(g==='person')return String(pmPersonName(a)).localeCompare(String(pmPersonName(b)));
+    if(g==='person')return String(nameOf(a)).localeCompare(String(nameOf(b)));
     if(g==='project')return String(_pmProjName(a)||'~').localeCompare(String(_pmProjName(b)||'~'));return 0;});
   keys.forEach(function(k){
     var rows=groups[k].sort(function(a,b){var x=(a.data||{}).expectedBy||'9999',y=(b.data||{}).expectedBy||'9999';return x.localeCompare(y);});
-    var head=g==='person'?(function(){var p=pmPerson(k);return _pmIcon('user',14)+' <b>'+_pmE(p?p.name:'Unknown')+'</b>'+(p&&p.email?' <span class="pm-muted">'+_pmE(p.email)+'</span>':' <span class="pm-pill" style="background:#fef3c7;color:#92400e">no email</span>');})()
+    var head=g==='person'?(function(){var p=pmPerson(k);return _pmIcon('user',14)+' <b>'+_pmE(nameOf(k)||'Unknown')+'</b>'+(p&&p.email?' <span class="pm-muted">'+_pmE(p.email)+'</span>':' <span class="pm-pill" style="background:#fef3c7;color:#92400e">no email</span>');})()
       :g==='project'?_pmIcon('folder',14)+' <b>'+_pmE(_pmProjName(k)||'No project')+'</b>':'';
     html+='<div class="pm-card" style="margin-bottom:12px">'+(head?'<div class="pm-h">'+head+'<span class="sp"></span><span class="pm-muted">'+rows.length+'</span></div>':'')+
       '<div class="pm-scroll"><table class="pm-table"><thead><tr><th>What</th>'+(g!=='person'?'<th>Who</th>':'')+(g!=='project'?'<th>Project</th>':'')+'<th>Handed off</th><th>Expected</th><th>Follow up</th><th>Status</th><th>Last update</th><th></th></tr></thead><tbody>'+
@@ -632,6 +649,14 @@ function pmTab_waiting(key){
         var d=r.data||{},st=PM_DLG_STATUS[r.status||'open']||PM_DLG_STATUS.open;
         var lastU=(d.updates||[]).slice().reverse().find(function(u){return u.by!=='system';});
         var age=d.delegatedAt?_pmDays(_dayOf(d.delegatedAt),today):null;
+        if(r.fromTask){
+          var tk=(D.tasks||[]).find(function(x){return String(x.id)===String(r.refId);}),par=tk?_parentText(tk):'',late=_pmDlgLate(r,today);
+          return '<tr class="clk"'+_act('pmOpenItem',['task:'+r.refId])+'><td><b>'+_pmE(r.title||'(untitled)')+'</b>'+(par?'<br><span class="pm-muted" style="font-size:11px">'+_pmE(par)+'</span>':'')+'</td>'+
+            (g!=='person'?'<td>'+_pmE(d.personName)+'</td>':'')+(g!=='project'?'<td class="pm-muted">'+_pmE(_pmProjName(r.projectKey)||'—')+'</td>':'')+
+            '<td class="pm-muted">—</td><td>'+(d.expectedBy?(late?'<b style="color:var(--red)">due '+_pmDate(d.expectedBy)+' · late</b>':'due '+_pmDate(d.expectedBy)):'<span class="pm-muted">—</span>')+'</td><td><span class="pm-muted">—</span></td><td>'+_pmPill(st.label,st.c)+'</td>'+
+            '<td class="pm-muted" style="max-width:260px">'+(lastU?_pmE(String(lastU.text).slice(0,90))+(String(lastU.text).length>90?'…':'')+'<br><span style="font-size:10.5px">from them · '+_pmDate(_dayOf(lastU.at))+'</span>':'—')+'</td>'+
+            '<td style="white-space:nowrap"><button type="button" class="btn btn-s" style="height:26px"'+_act('handOff',[String(r.refId),{name:r.who[0].name}])+' title="Set when you expect it and when to follow up">'+_pmIcon('clock',13)+' Follow-up</button></td></tr>';
+        }
         return '<tr class="clk" onclick="pmDelegationDetail(\''+_pmJ(r._lk)+'\')"><td><b>'+_pmE(_pmDlgRefLabel(r))+'</b>'+(r.refType==='atlas'?' <span class="pm-pill" style="background:#dbeafe;color:#1d4ed8">Atlas</span>':'')+'</td>'+
           (g!=='person'?'<td>'+_pmE(pmPersonName(d.personKey))+'</td>':'')+(g!=='project'?'<td class="pm-muted">'+_pmE(_pmProjName(r.projectKey)||'—')+'</td>':'')+
           '<td class="pm-muted">'+(d.delegatedAt?_pmDate(_dayOf(d.delegatedAt))+(age!=null&&_pmDlgOpen(r)?' · '+age+'d':''):'—')+'</td>'+
@@ -890,10 +915,13 @@ function pmMilestones(key){
 }
 function pmTab_overview(key){
   var today=_pmToday(),pr=pmProgress(key),rag=pmRag(key);
-  var dl=pmDelegations(key),late=dl.filter(function(r){return _pmDlgLate(r,today);}),due=dl.filter(function(r){return _pmDlgDue(r,today);});
+  var dl=pmWaiting(key),late=dl.filter(function(r){return _pmDlgLate(r,today);}),due=dl.filter(function(r){return _pmDlgDue(r,today);});
   var risks=pmRecs('risk',key).filter(function(r){return r.status!=='closed';}).sort(function(a,b){return pmRiskScore(b)-pmRiskScore(a);});
   var issues=pmRecs('issue',key).filter(function(r){return r.status!=='closed'&&r.status!=='resolved';});
   var ms=pmMilestones(key).filter(function(m){return !m.done;});
+  // -355: what is late first, then due a follow-up, then the rest by date (it used to show only the first two)
+  var wait=late.concat(due.filter(function(r){return late.indexOf(r)<0;}));
+  wait=wait.concat(dl.filter(function(r){return _pmDlgOpen(r)&&wait.indexOf(r)<0;}).sort(function(a,b){return String((a.data||{}).expectedBy||'9999').localeCompare(String((b.data||{}).expectedBy||'9999'));}));
   var ev=pmEvm(key);
   var raciGaps=typeof pmRaciGaps==='function'?pmRaciGaps(key):[];
   var k=function(v,l,c,go){return '<div class="pm-kpi"'+(go?' style="cursor:pointer" onclick="pmGo(null,\''+go+'\')"':'')+'><b'+(c?' style="color:'+c+'"':'')+'>'+v+'</b><span>'+l+'</span></div>';};
@@ -909,7 +937,7 @@ function pmTab_overview(key){
   if(ch&&ch.warn.length)html+='<div class="pm-card clk" style="margin-bottom:12px;border-left:3px solid '+(ch.warn.some(function(w){return w.sev==='red';})?'#dc2626':'#d97706')+'" onclick="pmGo(null,\'contract\')">'+
     '<div class="pm-h" style="margin-bottom:4px">'+_pmIcon('shield',15)+' Contract</div>'+ch.warn.map(function(w){return '<div style="font-size:12.5px;margin:2px 0;color:'+(w.sev==='red'?'#dc2626':'#d97706')+'">⚠ '+_pmE(w.text)+'</div>';}).join('')+'</div>';
   html+='<div class="pm-grid2">'+
-    card('Waiting on others','clock',li(late.concat(due.filter(function(r){return late.indexOf(r)<0;})).slice(0,8),function(r){var d=r.data||{};return '<div style="font-size:12.5px;cursor:pointer" onclick="pmDelegationDetail(\''+_pmJ(r._lk)+'\')"><b>'+_pmE(_pmDlgRefLabel(r))+'</b> <span class="pm-muted">· '+_pmE(pmPersonName(d.personKey))+'</span> '+(_pmDlgLate(r,today)?_pmPill('late '+_pmDate(d.expectedBy),'#dc2626'):_pmPill('follow up','#d97706'))+'</div>';},'Nothing late or due a follow-up.'),'waiting')+
+    card('Waiting on others','clock',li(wait.slice(0,8),function(r){var d=r.data||{};return '<div role="button" tabindex="0" style="font-size:12.5px;cursor:pointer"'+(r.fromTask?_act('pmOpenItem',['task:'+r.refId]):_act('pmDelegationDetail',[r._lk]))+'><b>'+_pmE(_pmDlgRefLabel(r))+'</b> <span class="pm-muted">· '+_pmE(_pmDlgWho(r))+'</span> '+(_pmDlgLate(r,today)?_pmPill('late '+_pmDate(d.expectedBy),'#dc2626'):_pmDlgDue(r,today)?_pmPill('follow up','#d97706'):d.expectedBy?'<span class="pm-muted">· due '+_pmDate(d.expectedBy)+'</span>':'')+'</div>';},'Nobody else has anything here.')+(wait.length>8?'<div class="pm-muted" style="margin-top:6px">and '+(wait.length-8)+' more</div>':''),'waiting')+
     card('Top risks','alertTriangle',li(risks.slice(0,6),function(r){var s=pmRiskScore(r);return '<div style="font-size:12.5px;cursor:pointer" onclick="pmRaidDialog(\'risk\','+r.id+')">'+_pmPill(String(s),_pmHeatColor(s))+' <b>'+_pmE(r.title)+'</b>'+((r.data||{}).owner?' <span class="pm-muted">· '+_pmE(pmPersonName(r.data.owner))+'</span>':'')+'</div>';},'No open risks logged.'),'raid')+
     card('Upcoming milestones','target',li(ms.slice(0,6),function(m){var lateM=m.date&&m.date<today;return '<div style="font-size:12.5px"><b>'+_pmE(m.name)+'</b> <span class="pm-muted">· '+(m.date?_pmDate(m.date):'no date')+'</span>'+(lateM?' '+_pmPill('late','#dc2626'):'')+'</div>';},'No milestones yet — add them on the Schedule tab.'),'schedule')+
     card('Open issues','alertCircle',li(issues.slice(0,6),function(r){return '<div style="font-size:12.5px;cursor:pointer" onclick="pmRaidDialog(\'issue\','+r.id+')"><b>'+_pmE(r.title)+'</b>'+((r.data||{}).priority?' <span class="pm-muted">· '+_pmE(r.data.priority)+'</span>':'')+'</div>';},'No open issues.'),'raid')+
@@ -924,7 +952,7 @@ function pmTabAfter_programs(){if(typeof renderPrograms==='function')renderProgr
 function pmTab_portfolio(){
   var projects=pmProjects();var today=_pmToday();
   var rows=projects.map(function(p){
-    var pr=pmProgress(p.key),dl=pmDelegations(p.key),hasPm=PM.records.some(function(r){return r.projectKey===p.key;});
+    var pr=pmProgress(p.key),dl=pmWaiting(p.key),hasPm=PM.records.some(function(r){return r.projectKey===p.key;});
     var ev=pmEvm(p.key);var ms=pmMilestones(p.key).filter(function(m){return !m.done&&m.date;})[0];
     return {p:p,pr:pr,open:dl.filter(_pmDlgOpen).length,late:dl.filter(function(r){return _pmDlgLate(r,today);}).length,
       risks:pmRecs('risk',p.key).filter(function(r){return r.status!=='closed'&&pmRiskScore(r)>=15;}).length,ev:ev,ms:ms,rag:pmRag(p.key).rag,active:hasPm||pr.total>0};
@@ -3221,7 +3249,7 @@ async function pmWipeProject(key){
 }
 async function pmExportAll(key){
   var sheets=[];var X=_pmImsRows(key);
-  sheets.push({name:'Delegations',rows:[['Task','Person','Status','Handed off','Expected','Follow up','Last update']].concat(pmDelegations(key).map(function(r){var d=r.data||{};var u=(d.updates||[]).slice(-1)[0];return [_pmDlgRefLabel(r),pmPersonName(d.personKey),r.status,_dayOf(d.delegatedAt),d.expectedBy||'',d.followUp||'',u?u.text:''];}))});
+  sheets.push({name:'Delegations',rows:[['Task','Person','Status','Handed off','Expected','Follow up','Last update']].concat(pmWaiting(key).map(function(r){var d=r.data||{};var u=(d.updates||[]).slice(-1)[0];return [_pmDlgRefLabel(r),_pmDlgWho(r),r.status,d.delegatedAt?_dayOf(d.delegatedAt):'',d.expectedBy||'',d.followUp||'',u?u.text:''];}))});
   var rt=_pmRaciTable(key);sheets.push({name:'RACI',rows:[rt.head].concat(rt.body)});
   if(X.rows.length)sheets.push({name:X.style==='dod'?'IMS':'WBS',rows:[['ID','Code','Name','Type','Days','Start','Finish','Pred.','Float']].concat(X.rows.map(function(r){return [r.id,r.code,'  '.repeat(r.depth)+r.name,r.type,r.dur,r.start,r.finish,r.preds,r.float];}))});
   ['risk','issue','assumption','decision'].forEach(function(k){sheets.push({name:PM_RAID[k].label,rows:[['ID','Title','Status','Details']].concat(_pmRaidList(k,key).map(function(r){return [_pmRaidNo(r),r.title,r.status,JSON.stringify(r.data||{}).slice(0,500)];}))});});

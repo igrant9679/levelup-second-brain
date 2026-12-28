@@ -1789,6 +1789,8 @@ function _wsBillInit(){
       var wrapped=function(member){var out=orig.apply(this,arguments);try{setTimeout(wsBoot,60);}catch(_){}return out;};
       wrapped._ws=true;
       window.doLoginSuccess=wrapped;
+      // -355: a quick sign-in can be over before this file has loaded; the role was then never asked for
+      var ov=document.getElementById('login-overlay');if(ov&&ov.classList.contains('hidden'))setTimeout(wsBoot,60);
     }
   }catch(_){}
   // The sidebar is re-cloned when it is rebuilt: keep our user-menu entries in each copy.

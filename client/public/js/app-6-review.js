@@ -2331,7 +2331,7 @@ function _gtdBuckets(){
   const me=D.creds.userName||'Idris Grant';
   const today=_todayStr;
   const snoozed=t=>t.snoozeUntil&&String(t.snoozeUntil).slice(0,10)>=today&&t.status!=='Done';
-  const delegated=t=>t.status!=='Done'&&(t.status==='Delegated'||!!t.delegatedTo||_isAssignedElsewhere(t));
+  const delegated=t=>t.status!=='Done'&&_isDelegated(t); // -355: the same rule as the Tasks page
   const dated=t=>!!(t.due||t.startDate);
   return {
     Inbox:t=>t.status==='Not Started'&&!dated(t)&&!delegated(t)&&!snoozed(t)&&!t.myDay,
@@ -2386,7 +2386,9 @@ function renderProcess(){
     Done:'Completed tasks.',
   };
   if(!_gtdB[_processGtdTab])_processGtdTab='Inbox';
-  const bucketTasks=_topLevelTasks(D.tasks).filter(_gtdB[_processGtdTab]);
+  // -355: a subtask somebody else has is waited on like any task; the other lists stay top-level
+  const _gtdPool=name=>name==='Delegated'?D.tasks:_topLevelTasks(D.tasks);
+  const bucketTasks=_gtdPool(_processGtdTab).filter(_gtdB[_processGtdTab]);
   const isOld=_processGtdTab==='Old';
   if(isOld)bucketTasks.sort((a,b)=>(_staleLast(a)||'9').localeCompare(_staleLast(b)||'9'));
   const _oldMax=100;
@@ -2409,10 +2411,11 @@ function renderProcess(){
         ${_processGtdTab!=='Someday'?`<button class="btn btn-s gtd-a" onclick="event.stopPropagation();gtdSomeday(${_tidLit(t.id)})">🗓 Someday</button>`:''}
         ${_processGtdTab!=='Done'?`<button class="btn btn-s gtd-a" style="color:var(--ok)" onclick="event.stopPropagation();gtdDone(${_tidLit(t.id)})">✓ Done</button>`:''}
         <button class="btn btn-s gtd-a" title="Reset to unprocessed Inbox" onclick="event.stopPropagation();gtdToInbox(${_tidLit(t.id)})">📥 Inbox</button>`;
-    return `<div class="gtd-item">${taskRow(t,false)}<div class="gtd-acts">${acts}</div></div>`;
+    const who=_processGtdTab==='Delegated'?[_taskHands(t).filter(h=>h.dlg).map(h=>h.name).join(', '),_parentText(t)].filter(Boolean):[];
+    return `<div class="gtd-item">${taskRow(t,false)}${who.length?`<div style="font-size:11px;color:var(--t2);padding:0 11px 6px">${esc('With '+who.join(' · '))}</div>`:''}<div class="gtd-acts">${acts}</div></div>`;
   }
   const tabBarG=`<div class="tabs gtd-tabs">${_gtdOrder.map(name=>{
-    const n=_topLevelTasks(D.tasks).filter(_gtdB[name]).length;
+    const n=_gtdPool(name).filter(_gtdB[name]).length;
     return `<div class="tab ${_processGtdTab===name?'on':''}" onclick="setProcessGtdTab('${name.replace(/'/g,"\\'")}')">${_gtdIcons[name]} ${_gtdLabels[name]||name}${n?` <span class="tc">${n}</span>`:''}</div>`;
   }).join('')}</div>`;
   const emptyMsg={
