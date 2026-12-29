@@ -286,6 +286,27 @@ export const workspaceRouter = router({
     return { workspaces: out.sort((a, b) => a.id - b.id) };
   }),
 
+  /** Ended website memberships (-357): still in their 30 read-only days, and due for deletion. Names and dates only. */
+  opEnded: operatorProcedure.query(async () => (await import("../_core/membershipEnd")).endedMemberships()),
+
+  /**
+   * Delete ONE workspace whose membership ended more than 30 days ago (-357), now and for good: there is
+   * no undo and no further 30 days. Refused for a renewed or not yet due one, workspace 1 and the operator's own.
+   */
+  opDeleteEnded: operatorProcedure
+    .input(z.object({ workspaceId: z.number().int().positive(), confirmName: z.string().max(200) }))
+    .mutation(async ({ ctx, input }) => {
+      const E = await import("../_core/membershipEnd");
+      try {
+        const r = await E.deleteEndedWorkspace({ ...input, operatorWorkspaceId: await wsIdOf(ctx.user as any) });
+        await audit(ctx, "workspace.membership_delete", { targetType: "workspace", targetId: input.workspaceId, detail: { name: r.name, plan: r.plan, status: r.status, endedAt: r.endedAt, files: r.files, rows: r.rows, emailed: !!r.emailedTo } });
+        return { ok: true as const, name: r.name, files: r.files, emailedTo: r.emailedTo, ownerEmail: r.ownerEmail };
+      } catch (e: any) {
+        if (e instanceof E.DeleteRefused) throw new TRPCError({ code: "BAD_REQUEST", message: e.message });
+        throw e;
+      }
+    }),
+
   /** Make a workspace and email its future owner an invitation to set it up. */
   opCreate: operatorProcedure
     .input(z.object({ name: z.string().trim().min(1).max(120), ownerEmail: z.string().email().max(320), ownerName: z.string().max(128).optional() }))

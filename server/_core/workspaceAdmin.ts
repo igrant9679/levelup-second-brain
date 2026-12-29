@@ -7,7 +7,10 @@
  *                        the owner's export (Settings → Workspace → Export).
  *   purgeWorkspace()     hard-delete a workspace's rows. Runs only for a
  *                        workspace marked deleted more than GRACE_DAYS ago
- *                        (purgeDeletedWorkspaces, daily), or in tests.
+ *                        (purgeDeletedWorkspaces, daily), for one whose ended
+ *                        membership's read-only days are over, when the operator
+ *                        deletes it (deleteEndedWorkspace in membershipEnd.ts),
+ *                        or in tests. Never for workspace 1.
  *
  * "Belongs to a workspace" is decided by table shape, so a table added later
  * is covered without touching this file:
@@ -93,12 +96,15 @@ export async function dumpWorkspace(wsId: number): Promise<WorkspaceDump> {
  * Remove every row of a workspace. A LOGIN row whose person is also in other
  * workspaces must survive (it holds their password): it is detached to
  * workspace 0 instead, with its own items here removed like everyone else's.
+ * Safe to run again after a failure part-way: the membership and the workspace
+ * row, which say that there is something to delete, go last.
  */
 export async function purgeWorkspace(wsId: number): Promise<{ tables: number; rows: number }> {
   const db: any = await getDb();
   if (!db) throw new Error("Database unavailable");
   const n = Number(wsId);
   if (!Number.isInteger(n) || n <= 0) throw new Error("No workspace");
+  if (n === 1) throw new Error("The platform's own workspace is never deleted");
   invalidateWorkspace(n);
   const members = await wsMemberIds(n);
   // Audit 3: members removed earlier — their rows are this workspace's too. Only ids that are no
@@ -116,9 +122,16 @@ export async function purgeWorkspace(wsId: number): Promise<{ tables: number; ro
   } catch { /* none recorded */ }
   let tablesTouched = 0, rowsGone = 0;
   const count = (r: any) => Number(r?.[0]?.affectedRows ?? r?.affectedRows ?? 0);
-  // 1. everything keyed to the workspace or its members (users last, below)
+  // 0. what people asked the Help assistant (-357): its messages carry only their conversation's id, so they
+  //    go before the conversations do (no shape rule above would find them, and their text stayed behind)
+  const people = [...members, ...former].map(Number).filter((id) => Number.isInteger(id) && id > 0);
+  if (people.length) {
+    const c = count(await db.execute(sql.raw("DELETE FROM `ai_help_messages` WHERE `conversationId` IN (SELECT `id` FROM `ai_help_conversations` WHERE `userId` IN (" + people.join(",") + "))")));
+    if (c) { tablesTouched++; rowsGone += c; }
+  }
+  // 1. everything keyed to the workspace or its members (users, the membership and the workspace last, below)
   for (const t of await workspaceTables(db)) {
-    if (t.by === "users" || t.by === "workspaces") continue;
+    if (t.by === "users" || t.by === "workspaces" || t.name === "website_memberships") continue;
     const where = whereFor(t.by, n, t.by === "userId" ? [...members, ...former] : members);
     if (!where) continue;
     const c = count(await db.execute(sql.raw("DELETE FROM `" + t.name + "` WHERE " + where)));
@@ -130,7 +143,8 @@ export async function purgeWorkspace(wsId: number): Promise<{ tables: number; ro
     if (others.length) await db.execute(sql.raw("UPDATE `users` SET `workspaceId` = 0, `role` = 'user' WHERE `id` = " + Number(id)));
     else { rowsGone += count(await db.execute(sql.raw("DELETE FROM `users` WHERE `id` = " + Number(id)))); }
   }
-  // 3. the workspace itself
+  // 3. its website membership, then the workspace itself
+  rowsGone += count(await db.execute(sql.raw("DELETE FROM `website_memberships` WHERE `workspaceId` = " + n)));
   rowsGone += count(await db.execute(sql.raw("DELETE FROM `workspaces` WHERE `id` = " + n)));
   invalidateWorkspace(n);
   console.log(`[workspace] purged workspace ${n}: ${rowsGone} rows in ${tablesTouched} tables`);

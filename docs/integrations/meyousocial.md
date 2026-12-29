@@ -31,7 +31,16 @@ membership. A `claim` field in a signup body is ignored.
 | status | the workspace |
 |---|---|
 | `active` | fully usable |
-| `past_due`, `paused`, `cancelled`, `expired` | **paused**: its members are refused; its owner can still open and read everything (no changes) and export it; background jobs (digests, check-ins, syncs, AI) skip it; invitations can't be accepted; public file links stop. Nothing is deleted. `active` again restores it at once. |
+| `past_due`, `paused` | **paused**: its members are refused; its owner can still open and read everything (no changes) and export it; background jobs (digests, check-ins, syncs, AI) skip it; invitations can't be accepted; public file links stop. Nothing is deleted, however long it lasts. `active` again restores it at once. |
+| `cancelled`, `expired` | **ended**: paused in the same way, and **read-only for 30 days** from the day LevelUp is told (the published terms). `active` within that time, or later while the workspace still exists, restores it at once and clears the end date. After 30 days it is listed for LevelUp's operator as due for deletion. Nothing is deleted by itself: a person deletes it. Once deleted, every call about that membership answers 404; signing the member up again makes a new, empty workspace. |
+
+**Send `cancelled` or `expired` only when the paid time is over**, because the 30 days start then. If `cancelled` is
+sent early and `expired` follows, the 30 days are counted again from the `expired` call. Repeating a status never moves
+the date. (MeYouSocial Accounts sends `expired` when access has really ended, and also when LevelUp is taken off a
+member's tools: that starts the 30 days too.)
+
+**Emails to the workspace's owner** (LevelUp sends them; the website needn't): when the membership ends (read-only until
+which day), 7 days before the workspace is listed for deletion, and when it has been deleted.
 
 - **Billing.** A workspace made this way is billed by meyousocial.com. It has no LevelUp billing row, needs no LevelUp
   plan, and LevelUp never charges it (Checkout, trials and the operator's billing controls refuse it). Its owner sees
@@ -72,7 +81,7 @@ Content-Type: application/json
 - Errors are JSON `{ "error": "<what's wrong, in words>", "code": "…" }`:
   400 `invalid` bad body (the message names the fields), 401 `unauthorized` signature or timestamp, 404 `not_found`
   unknown membership or provisioning off, 409 `conflict` (the membership's workspace was closed; LevelUp busy with the
-  same signup — retry), 429 `quota` too many sign-in links for one account in an hour (30). 500 `internal`: retry later.
+  same signup, or with deleting this membership's workspace — retry), 429 `quota` too many sign-in links for one account in an hour (30). 500 `internal`: retry later.
 
 PHP helper for the website (WordPress):
 
@@ -153,8 +162,10 @@ password is asked to choose one, with **Later** allowed.
 ### `PUT /api/provision/memberships/:externalId`
 
 Body (any of): `{ "plan": "steward", "status": "cancelled", "seats": 4, "email": "new@example.com" }` →
-`200 { "membership": { … } }`. 404 for an `externalId` never provisioned. A `status` change applies at once (see the
-table above). `email` is the address the website has for the member; it doesn't change the account's sign-in email.
+`200 { "membership": { … } }`. 404 for an `externalId` never provisioned, or whose workspace was deleted after the membership ended.
+A `status` change applies at once (see the
+table above). The `membership` in every answer also carries `endedAt` and `readOnlyUntil` (milliseconds, `null` unless
+it ended). `email` is the address the website has for the member; it doesn't change the account's sign-in email.
 
 ### `POST /api/provision/memberships/:externalId/read`
 
@@ -179,7 +190,7 @@ whoever holds the link is signed in as that account.
 | upgraded / downgraded (`subscription-upgraded`, `subscription-downgraded`) | `PUT` the **same** `externalId` with the new `plan` and `seats`. MemberPress may make a new subscription on an upgrade: keep the first one's id as the `externalId` (in user meta) so the member keeps their workspace |
 | payment failed (`transaction-failed`) | `PUT` `{ "status": "past_due" }` |
 | paused (`subscription-paused`) | `PUT` `{ "status": "paused" }` |
-| cancelled (`subscription-stopped`) | `PUT` `{ "status": "cancelled" }` (or keep `active` until the paid period ends, then `expired`) |
+| cancelled (`subscription-stopped`) | nothing yet: keep `active` until the paid period ends, then `expired` (`cancelled` starts the 30 read-only days at once) |
 | expired (`subscription-expired`, `transaction-expired`) | `PUT` `{ "status": "expired" }` |
 | "Open LevelUp" on the account page | `POST /sign-in-links` `{ "externalId": … }`, redirect |
 

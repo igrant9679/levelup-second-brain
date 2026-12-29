@@ -422,6 +422,8 @@ async function startServer() {
       setTimeout(purge, 10 * 60 * 1000);
       setInterval(purge, 24 * 60 * 60 * 1000);
     } catch (e) { console.error('[startup] workspace purge job failed:', e); }
+    // -357: ended website memberships: the owner's emails (read-only until when; 7 days before it is listed for deletion). Deletes nothing.
+    void import('./membershipEnd').then((m) => m.startMembershipNoticesJob()).catch(e => console.error('[startup] membership notices job failed:', e));
     // -326: copy new mail of the accounts people chose to copy, every 5 minutes.
     void import('./mailSync').then((m) => m.startMailJob()).catch(e => console.error('[startup] mail job failed:', e));
     // -347: meetings waiting to be turned into text and summarized (resumed after a restart), and their 30-day trash.

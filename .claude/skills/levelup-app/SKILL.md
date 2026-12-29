@@ -195,7 +195,13 @@ time). An email that already had an account gets the workspace added to it
 (workspace switcher). **Workspace settings → Membership** shows plan, status and
 seats; payments and cancelling happen on the website. A membership that isn't
 active **pauses** the workspace: members can't open it, the owner can read and
-export, nothing is deleted, and it resumes when the membership is active again.
+export, and it resumes when the membership is active again. Waiting for a payment
+or paused: nothing is deleted. **Cancelled or expired**: read-only for 30 days,
+then listed in the operator's Platform console ("Memberships that ended") as due
+for deletion; the operator deletes it there (Delete…, by typing its name; at once,
+no undo), never a timer. If one of its files can't be deleted nothing else is, and
+it opens again: fix the file storage, then try again. The owner is emailed when it
+ends, 7 days before it is listed, and when it has been deleted.
 Seats count members plus open invitations. (Developers: the contract is
 `docs/integrations/meyousocial.md`.)
 

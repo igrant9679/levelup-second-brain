@@ -493,6 +493,8 @@ async function wsCloseWorkspace(){
 
 // ─── Platform console (operator) ────────────────────────────────────────────
 var _wsConsoleRows=[];
+var _wsEndedBusy=false;
+var _wsEnded=null; // -357: {readOnly,due} from workspace.opEnded, or {error}
 async function wsOpenConsole(){
   try{if(typeof closePopMenu==='function')closePopMenu('sb-user-menu');}catch(_){}
   wsModal('<div class="ws-h"><h2>Platform console</h2><button class="btn btn-s"'+_wsAct('wsCloseModal')+'>Close</button></div><div id="ws-console"><p style="font-size:12.5px;color:var(--t2)"><span class="lu-skel rows" role="status" aria-label="Loading"><i></i><i></i><i></i><i></i></span></p></div>',true);
@@ -503,13 +505,34 @@ async function _wsConsoleLoad(){
   try{
     var r=await _trpc('workspace.opList',undefined,'query');
     _wsConsoleRows=r.workspaces||[];
+    try{_wsEnded=await _trpc('workspace.opEnded',undefined,'query');}catch(e){_wsEnded={error:(e&&e.message)||'Could not load'};}
     box.innerHTML=_wsConsoleHtml();
     _wsLaunchSummary();
   }catch(e){box.innerHTML='<p style="color:var(--red);font-size:13px">'+_wsEsc((e&&e.message)||'Could not load')+'</p>';}
 }
+// -357: website memberships that ended: due for deletion first, then those still in their 30 read-only days
+function _wsEndedHtml(){
+  var e=_wsEnded;if(!e)return '';
+  if(e.error)return '<div class="ws-card" id="ws-ended"><h3>Memberships that ended</h3><p style="color:var(--red)">This list could not be loaded: '+_wsEsc(e.error)+'</p></div>';
+  var due=e.due||[],ro=e.readOnly||[];
+  if(!due.length&&!ro.length)return '';
+  var table=function(rows,last,del){
+    return '<div class="ws-scroll"><table class="ws-tbl"><thead><tr><th>Workspace</th><th>Owner</th><th>Membership</th><th>Ended</th><th>'+last+'</th>'+(del?'<th aria-label="Delete"></th>':'')+'</tr></thead><tbody>'+rows.map(function(m){
+      return '<tr><td><b>'+_wsEsc(m.name)+'</b><br><span style="color:var(--t3)">#'+Number(m.workspaceId)+(m.closed?' · closed':'')+'</span></td>'
+        +'<td>'+(m.owner?_wsEsc(m.owner.name||'')+'<br><span style="color:var(--t3)">'+_wsEsc(m.owner.email||'')+'</span>':'<span style="color:var(--red)">no owner</span>')+(m.siteEmail?'<br><span style="color:var(--t3);font-size:11px">on the website: '+_wsEsc(m.siteEmail)+'</span>':'')+'</td>'
+        +'<td>'+_wsEsc(m.planName)+' · '+_wsEsc(_wsMembershipWord(m.status))+'</td><td>'+(m.endedAt?_wsEsc(_wsNiceDay(m.endedAt)):'date being set')+'</td><td>'+(m.until?_wsEsc(_wsNiceDay(m.until)):'—')+'</td>'
+        +(del?'<td><button class="btn btn-s" style="color:var(--red);border-color:var(--red)" aria-label="Delete '+_wsEsc(m.name)+' for good"'+_wsAct('wsConsoleDeleteEnded',[Number(m.workspaceId)])+'>Delete…</button></td>':'')+'</tr>';
+    }).join('')+'</tbody></table></div>';
+  };
+  var h='<div class="ws-card" id="ws-ended"><h3>Memberships that ended</h3><p>A workspace whose membership was cancelled or expired stays read-only for 30 days, then it is due for deletion. Nothing is deleted by itself. A renewal takes it off this list.</p>';
+  if(due.length)h+='<p style="color:var(--red);font-weight:650;margin:12px 0 4px">Due for deletion ('+due.length+')</p>'+'<p>Delete asks for the workspace’s name, then removes its files, its data and its stored keys at once. It can’t be undone. The owner gets an email that it is done.</p>'+table(due,'Due since',true);
+  if(ro.length)h+='<p style="color:var(--t1);font-weight:650;margin:16px 0 4px">Still read-only ('+ro.length+')</p>'+table(ro,'Read-only until');
+  return h+'</div>';
+}
 function _wsUse(u){return u?Number(u.used).toLocaleString()+' / '+Number(u.cap).toLocaleString():'';}
 function _wsConsoleHtml(){
   var h='<div class="ws-card"><h3>Workspaces</h3><p>Each customer is a workspace. From here you create them, pause them, set their daily limits and change their owner. You see who is in a workspace and how much it uses — <b>never what is in it</b>: its tasks, notes, files and Money are only visible to its own members.</p></div>';
+  h+=_wsEndedHtml();
   h+='<div class="ws-card" id="ws-launch-card"><h3>Ready to open sign-up?</h3><p id="ws-launch-sum">Checking…</p><div class="ws-row"><button class="btn btn-s"'+_wsAct('wsOpenLaunch')+'>Open the launch checklist</button></div></div>';
   h+='<div class="ws-card"><h3>Billing &amp; sign-up</h3><p>Plans and their Stripe prices, the free trial, and whether anyone can create a workspace from the sign-in page.</p><div class="ws-row"><button class="btn btn-s"'+_wsAct('wsOpenBillingAdmin')+'>Open billing &amp; sign-up</button></div></div>';
   h+='<div class="ws-card"><h3>LevelUp’s AI keys</h3><p>The keys every workspace without its own AI key uses (within its daily limit). Only you can change them — your own workspace’s keys in Settings → AI Features are separate, so its admins can’t touch anyone else’s AI.</p><div class="ws-row"><button class="btn btn-s"'+_wsAct('wsOpenPlatformAI')+'>Open LevelUp’s AI keys</button></div></div>';
@@ -592,6 +615,20 @@ async function wsConsoleSave(id,what){
 async function _wsConsoleReload(id){
   try{var r=await _trpc('workspace.opList',undefined,'query');_wsConsoleRows=r.workspaces||[];}catch(_){}
   await wsConsoleManage(id);
+}
+// -357: delete ONE workspace whose membership ended more than 30 days ago. The server checks all of it again.
+async function wsConsoleDeleteEnded(id){
+  var m=((_wsEnded&&_wsEnded.due)||[]).filter(function(x){return Number(x.workspaceId)===Number(id);})[0];if(!m||_wsEndedBusy)return;
+  var v=prompt('Delete “'+m.name+'” for good? Its files, its data and its stored keys are deleted now. This can’t be undone.\n\nType the workspace’s name to confirm:');
+  if(v==null)return;
+  _wsEndedBusy=true;toast('Deleting “'+m.name+'”…','info',6000);
+  try{
+    var r=await _trpc('workspace.opDeleteEnded',{workspaceId:Number(id),confirmName:v.trim()},'mutation');
+    if(r.emailedTo)toast('“'+r.name+'” is deleted. '+r.emailedTo+' was emailed.','success',9000);
+    else toast('“'+r.name+'” is deleted, but the email to its owner did not go'+(r.ownerEmail?'. Please tell '+r.ownerEmail+' yourself.':': no address is known.'),'error',20000);
+  }catch(e){toast((e&&e.message)||'Could not delete it','error',15000);}
+  finally{_wsEndedBusy=false;}
+  await _wsConsoleLoad();
 }
 async function wsConsoleClose(id){
   var w=_wsConsoleRows.filter(function(x){return x.id===id;})[0];if(!w)return;
@@ -1016,11 +1053,26 @@ function _wsMeter(label,used,cap,fmt){
 }
 // -300: a membership status in words
 function _wsMembershipWord(s){return ({active:'active',past_due:'waiting for a payment',paused:'paused',cancelled:'cancelled',expired:'expired'})[s]||String(s||'');}
+// -357: an ended membership (cancelled / expired): 30 read-only days, then it is listed for deletion and a person deletes it
+function _wsReadOnlyLine(until){
+  if(!until)return 'The membership has ended: the workspace is read-only for 30 days, then it is deleted.';
+  return new Date(until).getTime()>Date.now()
+    ?'The membership has ended: the workspace is read-only until '+_wsNiceDay(until)+', then it is deleted.'
+    :'The membership ended and its 30 read-only days were over on '+_wsNiceDay(until)+': the workspace is waiting to be deleted.';
+}
+// the same for the bar, which a phone cuts off after a few words: the day comes first
+function _wsReadOnlyBar(until){
+  if(!until)return 'Read-only for 30 days, then deleted: the membership has ended.';
+  return new Date(until).getTime()>Date.now()
+    ?'Read-only until '+_wsNiceDay(until)+', then deleted: the membership has ended.'
+    :'Waiting to be deleted: the membership ended and its 30 read-only days are over.';
+}
 // -300: a workspace made by the membership website is billed there — its membership, and where to change it
 function _wsMembershipHtml(st){
   var site=_wsEsc(st.siteName||'the membership site'),u=st.usage||{};
   var h='<div class="ws-card"><h3>Membership</h3><p style="font-size:13px;color:var(--t1)">This workspace comes with a <b>'+_wsEsc(st.planName||'')+'</b> membership on '+site+'. Status: <b'+(st.suspended?' style="color:var(--red)"':'')+'>'+_wsEsc(_wsMembershipWord(st.status))+'</b>.</p>';
-  if(st.suspended)h+='<p>While the membership isn’t active the workspace is paused: '+(st.isOwner?'you can open and download everything, but nothing can be changed, and its members can’t open it.':'its members can’t open it until the owner renews the membership.')+' Nothing is deleted.</p>';
+  if(st.suspended)h+='<p>While the membership isn’t active the workspace is paused: '+(st.isOwner?'you can open and download everything, but nothing can be changed, and its members can’t open it.':'its members can’t open it until the owner renews the membership.')+(st.ended?'':' Nothing is deleted.')+'</p>';
+  if(st.ended)h+='<p style="color:var(--t1)">'+_wsEsc(_wsReadOnlyLine(st.readOnlyUntil))+(st.isOwner?' Renew it to keep the workspace, or download its data under Export &amp; close.':'')+'</p>';
   h+=st.isOwner
     ?'<div class="ws-row"><a class="btn btn-p" href="'+_wsEsc(st.membershipUrl||_WS_JOIN_DEFAULT)+'" target="_blank" rel="noopener">Manage the membership on '+site+'</a></div><p>Payments, plan changes and cancelling happen on '+site+', not in LevelUp. LevelUp never charges this workspace.</p>'
     :'<p>Only the workspace’s owner can change the membership.</p>';
@@ -1203,7 +1255,7 @@ function _wsBillBar(){
     _wsBillCSS();
     var site=b.siteName||'the membership site';
     var dw=document.createElement('div');dw.id='ws-bill-bar';dw.className='bad';dw.setAttribute('role','status');
-    dw.innerHTML='<span>'+_wsEsc('Read-only: the membership is '+_wsMembershipWord(b.status)+'. Renew it on '+site+' to carry on.')+'</span>'
+    dw.innerHTML='<span>'+_wsEsc(b.ended?_wsReadOnlyBar(b.readOnlyUntil)+' Renew it on '+site+' to keep the workspace.':'Read-only: the membership is '+_wsMembershipWord(b.status)+'. Renew it on '+site+' to carry on.')+'</span>'
       +'<a class="btn btn-p btn-s" href="'+_wsEsc(b.membershipUrl||_WS_JOIN_DEFAULT)+'" target="_blank" rel="noopener">Renew</a>';
     document.body.appendChild(dw);
     return;
@@ -1239,7 +1291,7 @@ async function _wsShowLocked(me){
   var others=(me.workspaces||[]).filter(function(w){return !w.current&&w.status==='active';});
   var d=document.createElement('div');d.id='ws-inactive';
   d.innerHTML='<div class="ws-dlg" style="max-width:'+(owner&&!site?'760px':'460px')+';max-height:calc(100vh - 32px);overflow:auto"><h2 style="font-size:18px;margin:0 0 8px">'+_wsEsc(why)+'</h2>'
-    +'<p style="font-size:13px;color:var(--t2);line-height:1.55;margin:0 0 12px">'+(site?_wsEsc('Its membership on '+(b.siteName||'the membership site')+' is '+_wsMembershipWord(b.status)+'. Nothing has been deleted: it opens again as soon as the workspace’s owner renews the membership — please ask them.'):owner?'Nothing has been deleted. Everything is exactly as you left it and opens again as soon as a plan is in place. You can also download your data or close the workspace.':'Nothing has been deleted. It opens again as soon as the workspace’s owner sorts out the plan — please ask them.')+'</p>'
+    +'<p style="font-size:13px;color:var(--t2);line-height:1.55;margin:0 0 12px">'+(site?_wsEsc('Its membership on '+(b.siteName||'the membership site')+' is '+_wsMembershipWord(b.status)+'. Nothing has been deleted: it opens again as soon as the workspace’s owner renews the membership — please ask them.'+(b.ended&&b.readOnlyUntil?' '+_wsReadOnlyLine(b.readOnlyUntil):'')):owner?'Nothing has been deleted. Everything is exactly as you left it and opens again as soon as a plan is in place. You can also download your data or close the workspace.':'Nothing has been deleted. It opens again as soon as the workspace’s owner sorts out the plan — please ask them.')+'</p>'
     +'<div id="ws-lock-body">'+(owner?'<p style="font-size:12.5px;color:var(--t2)"><span class="lu-skel" role="status" aria-label="Loading"><i></i><i></i><i></i></span></p>':'')+'</div><div id="ws-lock-msg" class="ws-msg" role="status"></div>'
     +(others.length?'<p style="font-size:12.5px;font-weight:650;margin:12px 0 6px">Your other workspaces</p>'+others.map(function(w){return '<button class="ws-mi" style="border:1px solid var(--bd1);margin-bottom:6px"'+_wsAct('wsSwitch',[w.id])+'><span style="flex:1">'+_wsEsc(w.name)+'<small>'+_wsEsc(w.role)+'</small></span>Open →</button>';}).join(''):'')
     +'<div class="ws-row" style="margin-top:10px">'+(owner?'<button class="btn btn-s"'+_wsAct('wsLockedExport')+'>Download my data</button><button class="btn btn-s" style="color:var(--red)"'+_wsAct('wsLockedClose')+'>Close workspace…</button>':'')+'<button class="btn btn-s"'+_wsAct('wsSignOutInactive')+'>Sign out</button></div><div id="ws-export-msg" class="ws-msg" role="status"></div></div>';
@@ -1681,8 +1733,8 @@ function _wsBillInit(){
   try{
     if(typeof HC_ARTICLES!=='undefined'&&Array.isArray(HC_ARTICLES)&&!HC_ARTICLES.some(function(a){return a.slug==='plans-billing';})){
       HC_ARTICLES.push({id:75,slug:'plans-billing',catId:6,title:'Plans, the free trial and billing',
-        summary:'Joining through the membership website, a workspace that comes with a membership, the free trial, choosing or changing a plan, what a plan limits, what happens when a payment fails, and creating another workspace.',
-        tags:['plan','billing','trial','subscription','payment','invoice','card','stripe','upgrade','cancel','locked','seats','sign up','membership','meyousocial','join','paused','sign-in link'],
+        summary:'Joining through the membership website, a workspace that comes with a membership, the free trial, choosing or changing a plan, what a plan limits, what happens when a payment fails or a membership ends, and creating another workspace.',
+        tags:['plan','billing','trial','subscription','payment','invoice','card','stripe','upgrade','cancel','locked','seats','sign up','membership','meyousocial','join','paused','sign-in link','ended','expired','cancelled','read-only','deleted','30 days'],
         body:[
           '## Plans, the free trial and billing',
           '',
@@ -1690,7 +1742,12 @@ function _wsBillInit(){
           'New LevelUp workspaces come with a **membership on meyousocial.com** — the sign-in page’s **Join** link goes there. Choose a membership on the website; once it is paid, your workspace is made for you and the website sends you straight into it, signed in (the link it uses works once, for 15 minutes). If your email had no LevelUp account yet, you have one now without a password: LevelUp asks you to choose one, or press **Later** — you can open LevelUp from the website again at any time, or choose a password with “Forgot password?” on the sign-in page. If your email already had an account, the new workspace is added to it (use the workspace switcher); your password and your other workspaces don’t change.',
           '',
           '### A workspace that comes with a membership',
-          '**Workspace settings → Membership** shows its plan, its status and its seats. Payments, plan changes and cancelling happen on the website, never in LevelUp: LevelUp doesn’t charge it. **Seats** count the members and the invitations that are still open; an invitation past them is refused. If the membership is waiting for a payment, paused, cancelled or expired, the workspace is **paused**: its members can’t open it, its owner can still open and download everything but can’t change anything, and **nothing is deleted**. It carries on as soon as the membership is active again.',
+          '**Workspace settings → Membership** shows its plan, its status and its seats. Payments, plan changes and cancelling happen on the website, never in LevelUp: LevelUp doesn’t charge it. **Seats** count the members and the invitations that are still open; an invitation past them is refused. If the membership is waiting for a payment, paused, cancelled or expired, the workspace is **paused**: its members can’t open it, and its owner can still open and download everything but can’t change anything. It carries on as soon as the membership is active again. While a payment is waiting or the membership is paused, **nothing is deleted**, however long it takes.',
+          '',
+          '### When a membership ends',
+          'A membership that is **cancelled** or has **expired** leaves its workspace **read-only for 30 days**. The owner sees the last day in a bar on every page and in **Workspace settings → Membership**. In that time, open what you need and use **Workspace settings → Export & close** to download its data. The download leaves out meetings, copied email, and direct and group messages: open those and copy what you need. Renew on the website and the workspace is back as you left it.',
+          '',
+          'After the 30 days the workspace is listed for deletion, and a person at LevelUp then deletes it for good, with its files and stored keys. The owner gets an email when the membership ends, another **7 days before** it is listed for deletion, and one when it has been deleted.',
           '',
           '### LevelUp’s own plans',
           'A workspace that was created from the sign-up page starts with a **free trial** — no card needed. There is **one free trial per person**: a further workspace, or a new sign-up with the same address (or the same address with a +tag), starts without one and needs a plan from the start. To keep using it after the trial its **owner** chooses a plan. Workspaces set up for you by LevelUp may not be billed at all: then **Workspace settings** has no *Plan & billing* tab and nothing here applies.',

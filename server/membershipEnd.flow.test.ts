@@ -1,0 +1,372 @@
+/**
+ * Build -357: what happens after a website membership ends, on a REAL MySQL.
+ *
+ *   the end date: cancelled / expired set it, past_due / paused never do, a renewal clears it,
+ *     a repeated status doesn't move it, an ended row with no date is never due and gets today
+ *   the operator's list: read-only for 30 days, then due; workspace 1 never listed; operator only
+ *   the owner's emails: at the end and 7 days before, once each, retried when mail fails,
+ *     none for a pause, a renewal or a closed workspace
+ *   the operator's delete: only a due workspace, by its exact name; files, data, keys and help chats
+ *     go, other workspaces don't; a file that can't go puts it back; a renewal and a delete never
+ *     overlap; the owner is emailed; a member who comes back starts empty
+ */
+import { describe, it, expect, beforeAll, afterAll, beforeEach, vi } from "vitest";
+import path from "path";
+import crypto from "crypto";
+import mysql from "mysql2/promise";
+import { drizzle } from "drizzle-orm/mysql2";
+import { migrate } from "drizzle-orm/mysql2/migrator";
+
+vi.setConfig({ testTimeout: 120_000, hookTimeout: 600_000 });
+process.env.JWT_SECRET = process.env.JWT_SECRET || "membership-end-secret-0123456789abcdef";
+process.env.SECRETS_KEY = process.env.SECRETS_KEY || "membership-end-secrets-key-0123456789";
+process.env.OWNER_OPEN_ID = "email:op@platform.test";
+process.env.APP_ORIGIN = "http://localhost:4310";
+const CI_URL = process.env.DATABASE_URL || "";
+const DB_NAME = "levelup_memend_" + crypto.randomBytes(4).toString("hex");
+const DAY = 86400e3;
+
+const mail: Array<{ to: string; subject: string; html: string; workspaceId: any; kind: any }> = [];
+let mailWorks = true;
+vi.mock("./_core/sendEmail", () => ({ sendEmail: async (p: any) => { if (!mailWorks) return false; mail.push(p); return true; } }));
+// LevelUp's own storage, as a list: what a purge asked it to delete, and what it refuses to
+const storageGone: string[] = [];
+let storageRefuses: string | null = null;
+let storageWaits: Promise<void> | null = null;
+vi.mock("./storage", async (orig) => ({ ...(await orig<any>()), storageDeletePlatform: async (_b: string, ref: string) => { if (storageWaits) await storageWaits; if (ref === storageRefuses) return false; storageGone.push(ref); return true; } }));
+
+let conn: mysql.Connection;
+let memServer: any = null;
+let M: any, E: any, W: any, appRouter: any, createContext: any, sdk: any;
+const q = async (s: string, p: any[] = []) => (await conn.query(s, p))[0] as any[];
+const fresh = () => { M._resetProvisionForTests(); W._resetWorkspaceCachesForTest(); };
+const row = async (ws: number) => (await q("SELECT * FROM website_memberships WHERE workspaceId = ?", [ws]))[0];
+/** Move an ended membership's end `days` into the past. */
+const endedAgo = async (ws: number, days: number) => { await conn.query("UPDATE website_memberships SET endedAt = ? WHERE workspaceId = ?", [new Date(Date.now() - days * DAY), ws]); fresh(); };
+const set = async (ext: string, status: string) => { const r = await M.updateMembership("meyousocial", ext, { status }); fresh(); return r.after; };
+let n = 0;
+async function member(status = "active") {
+  const ext = `mys-u${++n}`, email = `m${n}@example.com`;
+  const r = await M.provision({ source: "meyousocial", externalId: ext, email, name: `Member ${n}`, plan: "member", status, seats: 3, workspaceName: `Space ${n}` });
+  fresh();
+  return { ext, email, ws: r.workspace.id as number, name: `Space ${n}`, ownerId: r.ownerMemberId as number };
+}
+async function as(openId: string) {
+  const { COOKIE_NAME } = await import("@shared/const");
+  const headers: Record<string, any> = { host: "localhost:4310", cookie: `${COOKIE_NAME}=${await sdk.createSessionToken(openId, { name: "t" })}` };
+  const req: any = { headers, protocol: "http", secure: false, hostname: "localhost", query: {}, socket: { remoteAddress: "127.0.0.9" }, ip: "127.0.0.9", get: (h: string) => headers[String(h).toLowerCase()] };
+  const res: any = { cookie: () => {}, clearCookie: () => {}, setHeader: () => {}, getHeader: () => undefined };
+  return appRouter.createCaller(await createContext({ req, res }));
+}
+
+describe("after a website membership ends (real MySQL)", () => {
+  beforeAll(async () => {
+    let url = "";
+    if (CI_URL) {
+      const u = new URL(CI_URL); u.pathname = "/";
+      const admin = await mysql.createConnection({ uri: u.toString() });
+      await admin.query("CREATE DATABASE `" + DB_NAME + "`"); await admin.end();
+      u.pathname = "/" + DB_NAME; url = u.toString();
+    } else {
+      const { createDB } = await import("mysql-memory-server");
+      memServer = await createDB({ version: "8.0.x", dbName: DB_NAME, logLevel: "ERROR" } as any);
+      url = `mysql://${memServer.username}@127.0.0.1:${memServer.port}/${memServer.dbName}`;
+    }
+    const mconn = await mysql.createConnection({ uri: url, multipleStatements: true });
+    await migrate(drizzle(mconn), { migrationsFolder: path.join(__dirname, "../drizzle") });
+    await mconn.end();
+    process.env.DATABASE_URL = url;
+    conn = await mysql.createConnection({ uri: url, timezone: "Z" }); // the app stores UTC
+    ({ appRouter } = await import("./routers"));
+    ({ createContext } = await import("./_core/context"));
+    ({ sdk } = await import("./_core/sdk"));
+    M = await import("./_core/websiteMembership");
+    E = await import("./_core/membershipEnd");
+    W = await import("./_core/workspace");
+    await conn.query("INSERT INTO users (openId, name, email, loginMethod, role, passwordHash, workspaceId) VALUES (?, 'Olive Operator', 'op@platform.test', 'email', 'admin', 'x', 1)", [process.env.OWNER_OPEN_ID]);
+    await W.ensureWorkspaceBootstrap();
+  }, 600_000);
+
+  afterAll(async () => {
+    try { await conn?.end(); } catch { /* */ }
+    try { if (memServer) await memServer.stop(); } catch { /* */ }
+    if (CI_URL) {
+      try { const u = new URL(CI_URL); u.pathname = "/"; const admin = await mysql.createConnection({ uri: u.toString() }); await admin.query("DROP DATABASE IF EXISTS `" + DB_NAME + "`"); await admin.end(); } catch { /* */ }
+    }
+  });
+  beforeEach(async () => { mail.length = 0; mailWorks = true; storageGone.length = 0; storageRefuses = null; storageWaits = null; await conn.query("UPDATE website_memberships SET status = 'active', endedAt = NULL"); fresh(); });
+
+  it("cancelled and expired set the end date; past_due and paused never do; a renewal clears it", async () => {
+    const a = await member();
+    expect((await row(a.ws)).endedAt).toBeNull();
+    for (const s of ["past_due", "paused"]) { expect((await set(a.ext, s)).endedAt).toBeNull(); expect(M.readOnlyFrom(await M.membershipOfWorkspace(a.ws))).toBeNull(); }
+    for (const s of ["cancelled", "expired"]) {
+      const m = await set(a.ext, s);
+      expect(Math.abs(m.endedAt.getTime() - Date.now())).toBeLessThan(5_000);
+      expect(M.readOnlyFrom(m).until.getTime() - m.endedAt.getTime()).toBe(30 * DAY);
+      expect((await set(a.ext, "active")).endedAt).toBeNull();
+    }
+    // a pause after an ending is not an ending either
+    await set(a.ext, "expired");
+    expect((await set(a.ext, "past_due")).endedAt).toBeNull();
+    // a membership that arrives already ended has its date from the start
+    const b = await member("expired");
+    expect((await row(b.ws)).endedAt).not.toBeNull();
+  });
+
+  it("the date stays put: a repeated status or a plan change doesn't move it; cancelled then expired counts from the expiry", async () => {
+    const a = await member();
+    await set(a.ext, "expired"); await endedAgo(a.ws, 12);
+    const was = (await row(a.ws)).endedAt.getTime();
+    await set(a.ext, "expired");
+    expect((await row(a.ws)).endedAt.getTime()).toBe(was);
+    await set(a.ext, "cancelled");
+    expect((await row(a.ws)).endedAt.getTime()).toBe(was);
+    await M.updateMembership("meyousocial", a.ext, { plan: "steward", seats: 1 });
+    expect((await row(a.ws)).endedAt.getTime()).toBe(was);
+    await set(a.ext, "expired");
+    expect(Date.now() - (await row(a.ws)).endedAt.getTime()).toBeLessThan(5_000);
+  });
+
+  it("memberships that ended before the date existed: never due without one, and the first pass gives them today", async () => {
+    const a = await member(), b = await member();
+    await conn.query("UPDATE website_memberships SET status = 'expired', endedAt = NULL, createdAt = '2026-01-01', updatedAt = '2026-02-01' WHERE workspaceId = ?", [a.ws]);
+    await conn.query("UPDATE website_memberships SET status = 'past_due', endedAt = NULL WHERE workspaceId = ?", [b.ws]);
+    fresh();
+    let list = await E.endedMemberships();
+    expect(list.due).toEqual([]);
+    expect(list.readOnly.find((x: any) => x.workspaceId === a.ws)).toMatchObject({ endedAt: null, until: null });
+    await E.sweepMembershipNotices();
+    expect(Date.now() - (await row(a.ws)).endedAt.getTime()).toBeLessThan(5_000);
+    expect((await row(b.ws)).endedAt).toBeNull();
+    fresh(); list = await E.endedMemberships();
+    expect(list.due).toEqual([]);
+    expect(mail.map((m) => m.to)).toEqual([a.email]);
+  });
+
+  it("the operator's list: read-only for 30 days, then due; not a paused or renewed one; never workspace 1; nobody else sees it", async () => {
+    const a = await member(), b = await member(), c = await member(), d = await member();
+    await set(a.ext, "expired"); await endedAgo(a.ws, 29.9);
+    await set(b.ext, "cancelled"); await endedAgo(b.ws, 30.1);
+    await set(c.ext, "past_due"); await conn.query("UPDATE website_memberships SET updatedAt = '2026-01-01' WHERE workspaceId = ?", [c.ws]);
+    await set(d.ext, "expired"); await endedAgo(d.ws, 90); await set(d.ext, "active");
+    await conn.query("INSERT INTO website_memberships (externalId, workspaceId, loginId, plan, status, email, endedAt) VALUES ('odd', 1, 1, 'member', 'expired', 'op@platform.test', '2026-01-01')");
+    fresh();
+    const op = await as(process.env.OWNER_OPEN_ID!);
+    const list = await op.workspace.opEnded();
+    expect(list.readOnly.map((x: any) => x.workspaceId)).toEqual([a.ws]);
+    expect(list.due.map((x: any) => x.workspaceId)).toEqual([b.ws]);
+    expect(list.due[0]).toMatchObject({ name: b.name, status: "cancelled", planName: "Member", closed: false, owner: { email: b.email }, siteEmail: null });
+    await conn.query("DELETE FROM website_memberships WHERE externalId = 'odd'"); fresh();
+    const owner = await as((await q("SELECT openId FROM users WHERE id = ?", [a.ownerId]))[0].openId);
+    await expect(owner.workspace.opEnded()).rejects.toMatchObject({ code: "FORBIDDEN" });
+    // listing deletes nothing, and past the 30 days the owner can still read and export until a person acts
+    const late = await as((await q("SELECT openId FROM users WHERE id = ?", [b.ownerId]))[0].openId);
+    await late.appData.load();
+    await expect(late.workspace.export()).resolves.toBeTruthy();
+    const { purgeDeletedWorkspaces } = await import("./_core/workspaceAdmin");
+    expect(await purgeDeletedWorkspaces()).toBe(0);
+    expect((await q("SELECT id FROM workspaces WHERE id = ?", [b.ws])).length).toBe(1);
+  });
+
+  it("the owner is emailed when it ends and 7 days before it is listed, once each, with the right date", async () => {
+    const a = await member();
+    await E.sweepMembershipNotices(); expect(mail).toEqual([]);
+    await set(a.ext, "past_due"); await E.sweepMembershipNotices(); expect(mail).toEqual([]);
+    await set(a.ext, "expired");
+    const until = E.longDay(new Date((await row(a.ws)).endedAt.getTime() + 30 * DAY));
+    await E.sweepMembershipNotices(); await E.sweepMembershipNotices();
+    expect(mail).toHaveLength(1);
+    expect(mail[0]).toMatchObject({ to: a.email, workspaceId: a.ws, kind: "account", subject: `${a.name} is read-only until ${until}` });
+    const at = (days: number) => new Date(Date.now() + days * DAY);
+    await E.sweepMembershipNotices(at(22)); expect(mail).toHaveLength(1);
+    await E.sweepMembershipNotices(at(23.1)); await E.sweepMembershipNotices(at(24));
+    expect(mail).toHaveLength(2);
+    expect(mail[1].subject).toBe(`${a.name} will be listed for deletion on ${until}`);
+    await E.sweepMembershipNotices(at(31)); expect(mail).toHaveLength(2);
+  });
+
+  it("mail that didn't go is tried again; a renewal stops the emails; a closed workspace gets none; names are escaped", async () => {
+    const a = await member(), b = await member();
+    await set(a.ext, "expired");
+    mailWorks = false; expect(await E.sweepMembershipNotices()).toBe(0);
+    mailWorks = true; expect(await E.sweepMembershipNotices()).toBe(1);
+    await set(a.ext, "active"); mail.length = 0;
+    await E.sweepMembershipNotices(new Date(Date.now() + 25 * DAY)); expect(mail).toEqual([]);
+    await set(b.ext, "expired");
+    await conn.query("UPDATE workspaces SET status = 'deleted', deletedAt = NOW() WHERE id = ?", [b.ws]); fresh();
+    await E.sweepMembershipNotices(); expect(mail).toEqual([]);
+    expect(E.endedMail({ workspace: "<b>x", until: new Date(), site: { url: "https://x.test", name: "x.test" } }).html).not.toContain("<b>x</b>");
+  });
+
+  it("the owner's screens get the last day; the website reads both dates", async () => {
+    const a = await member();
+    await set(a.ext, "expired");
+    const m = await M.membershipOfWorkspace(a.ws);
+    expect(await M.websiteBillingView(a.ws, true)).toMatchObject({ ended: true, readOnly: true, readOnlyUntil: M.readOnlyFrom(m).until.toISOString() });
+    expect(M.membershipDto(m)).toMatchObject({ endedAt: m.endedAt.getTime(), readOnlyUntil: m.endedAt.getTime() + 30 * DAY });
+    const p = await set(a.ext, "paused");
+    expect(await M.websiteBillingView(a.ws, true)).toMatchObject({ ended: false, readOnly: true, readOnlyUntil: null });
+    expect(M.membershipDto(p)).toMatchObject({ endedAt: null, readOnlyUntil: null });
+  });
+
+  // ── the operator's delete ─────────────────────────────────────────────────
+  const operator = () => as(process.env.OWNER_OPEN_ID!);
+  const wsRow = async (ws: number) => (await q("SELECT * FROM workspaces WHERE id = ?", [ws]))[0];
+  /** Every table's rows for a workspace or its members, by table: read straight from the database. */
+  async function rowsOfWorkspace(ws: number, memberIds: number[]): Promise<Record<string, number>> {
+    const cols = await q("SELECT TABLE_NAME t, COLUMN_NAME c FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND COLUMN_NAME IN ('workspaceId','userId')");
+    const out: Record<string, number> = {};
+    for (const { t, c } of cols) {
+      const [{ n: k }] = await q(`SELECT COUNT(*) n FROM \`${t}\` WHERE \`${c}\` IN (?)`, [c === "workspaceId" ? [ws] : memberIds]);
+      if (Number(k)) out[`${t}.${c}`] = Number(k);
+    }
+    return out;
+  }
+  /** A member's workspace with a task, a stored key, a help chat, one file of LevelUp's and one in the customer's own store. */
+  async function filled() {
+    const a = await member();
+    await conn.query("INSERT INTO tasks (userId, taskId, title) VALUES (?, ?, 'Sample task')", [a.ownerId, `t${a.ws}`]);
+    await conn.query("INSERT INTO workspace_settings (workspaceId, `key`, value) VALUES (?, 'aiKey_openai', 'sealed-sample')", [a.ws]);
+    const c: any = await conn.query("INSERT INTO ai_help_conversations (userId) VALUES (?)", [a.ownerId]);
+    const chat = Number(c[0].insertId);
+    await conn.query("INSERT INTO ai_help_messages (conversationId, role, body) VALUES (?, 'user', 'a private question')", [chat]);
+    for (const [i, store] of ["platform", "platform", "own"].entries())
+      await conn.query("INSERT INTO files (publicId, workspaceId, ownerUserId, store, backend, ref, name) VALUES (?, ?, ?, ?, 's3', ?, 'f.txt')", [`p${a.ws}x${i}`, a.ws, a.ownerId, store, `ws${a.ws}/f${i}`]);
+    fresh();
+    return { ...a, chat };
+  }
+  const due = async () => { const a = await filled(); await set(a.ext, "expired"); await endedAgo(a.ws, 30.1); return a; };
+
+  it("delete: files, data, keys, help chats and sign-in go; another workspace isn't touched; the owner is emailed; it is on record", async () => {
+    const a = await due(), other = await filled();
+    const before = await rowsOfWorkspace(other.ws, [other.ownerId]);
+    const op = await operator();
+    const r = await op.workspace.opDeleteEnded({ workspaceId: a.ws, confirmName: ` ${a.name} ` });
+    expect(r).toMatchObject({ ok: true, name: a.name, files: 2, emailedTo: a.email });
+    expect(storageGone).toEqual([`ws${a.ws}/f0`, `ws${a.ws}/f1`]); // never the one in the customer's own store
+    expect(await rowsOfWorkspace(a.ws, [a.ownerId])).toEqual({});
+    expect(await wsRow(a.ws)).toBeUndefined();
+    expect(await q("SELECT id FROM users WHERE email = ?", [a.email])).toEqual([]);
+    expect(await q("SELECT id FROM ai_help_messages WHERE conversationId = ?", [a.chat])).toEqual([]);
+    expect((await q("SELECT id FROM ai_help_messages WHERE conversationId = ?", [other.chat])).length).toBe(1);
+    expect(await rowsOfWorkspace(other.ws, [other.ownerId])).toEqual(before);
+    expect(mail).toHaveLength(1);
+    expect(mail[0]).toMatchObject({ to: a.email, kind: "account", workspaceId: null, subject: `${a.name} has been deleted` });
+    expect(mail[0].html).toContain("so it was deleted too");
+    const log = await q("SELECT * FROM audit_log WHERE action = 'workspace.membership_delete' AND targetId = ?", [String(a.ws)]);
+    expect(log).toHaveLength(1);
+    expect(log[0].workspaceId).toBe(1);
+    expect((await op.workspace.opEnded()).due.map((x: any) => x.workspaceId)).not.toContain(a.ws);
+    // the website's next call finds nothing, and a sign-up makes a new, empty workspace
+    await expect(M.updateMembership("meyousocial", a.ext, { status: "active" })).rejects.toMatchObject({ status: 404 });
+    const again = await M.provision({ source: "meyousocial", externalId: a.ext, email: a.email, name: "Back Again", plan: "member", status: "active", seats: 3, workspaceName: "Second start" });
+    expect(again.workspace.id).not.toBe(a.ws);
+    expect(await q("SELECT id FROM tasks WHERE userId = ?", [again.ownerMemberId])).toEqual([]);
+  });
+
+  it("delete: refused for a wrong name, before the 30 days, paused, renewed, never ended, workspace 1, and anyone but the operator", async () => {
+    const a = await due(), op = await operator();
+    const no = async (ws: number, name: string, why: RegExp) => { await expect(op.workspace.opDeleteEnded({ workspaceId: ws, confirmName: name })).rejects.toMatchObject({ code: "BAD_REQUEST", message: expect.stringMatching(why) }); };
+    await no(a.ws, a.name.toLowerCase(), /exact name/); await no(a.ws, "", /exact name/);
+    await endedAgo(a.ws, 29.9); await no(a.ws, a.name, /30 read-only days/);
+    for (const s of ["past_due", "paused", "active"]) { await set(a.ext, s); await conn.query("UPDATE website_memberships SET endedAt = '2026-01-01' WHERE workspaceId = ?", [a.ws]); fresh(); await no(a.ws, a.name, /hasn't ended/); }
+    await conn.query("UPDATE website_memberships SET status = 'expired', endedAt = NULL WHERE workspaceId = ?", [a.ws]); fresh();
+    await no(a.ws, a.name, /isn't known yet/);
+    await conn.query("INSERT INTO website_memberships (externalId, workspaceId, loginId, plan, status, email, endedAt) VALUES ('odd', 1, 1, 'member', 'expired', 'op@platform.test', '2026-01-01')"); fresh();
+    await expect(E.deleteEndedWorkspace({ workspaceId: 1, confirmName: String((await wsRow(1)).name), operatorWorkspaceId: null })).rejects.toThrow(/platform's own/);
+    await conn.query("DELETE FROM website_memberships WHERE externalId = 'odd'"); fresh();
+    await no(1, String((await wsRow(1)).name), /platform's own/);
+    const { purgeWorkspace } = await import("./_core/workspaceAdmin");
+    await expect(purgeWorkspace(1)).rejects.toThrow(/never deleted/);
+    await endedAgo(a.ws, 40);
+    const { deleteEndedWorkspace } = E;
+    await expect(deleteEndedWorkspace({ workspaceId: a.ws, confirmName: a.name, operatorWorkspaceId: a.ws })).rejects.toThrow(/platform's own/);
+    const owner = await as((await q("SELECT openId FROM users WHERE id = ?", [a.ownerId]))[0].openId);
+    await expect(owner.workspace.opDeleteEnded({ workspaceId: a.ws, confirmName: a.name })).rejects.toMatchObject({ code: "FORBIDDEN" });
+    expect(storageGone).toEqual([]); expect(mail).toEqual([]);
+    expect(await wsRow(a.ws)).toMatchObject({ status: "active", deletedAt: null });
+    expect((await q("SELECT id FROM tasks WHERE userId = ?", [a.ownerId])).length).toBe(1);
+  });
+
+  it("delete: a file that can't be deleted stops it before the data; the owner can open it again, and a second try finishes", async () => {
+    const a = await due(), op = await operator();
+    const before = await rowsOfWorkspace(a.ws, [a.ownerId]);
+    storageRefuses = `ws${a.ws}/f1`;
+    await expect(op.workspace.opDeleteEnded({ workspaceId: a.ws, confirmName: a.name })).rejects.toMatchObject({ message: expect.stringMatching(/1 of its 2 files are already gone.*data was not touched.*open to its owner again/) });
+    expect(await rowsOfWorkspace(a.ws, [a.ownerId])).toEqual(before);
+    expect(await wsRow(a.ws)).toMatchObject({ status: "active", deletedAt: null });
+    expect(mail).toEqual([]);
+    const owner = await as((await q("SELECT openId FROM users WHERE id = ?", [a.ownerId]))[0].openId);
+    await owner.appData.load();
+    storageRefuses = null;
+    await op.workspace.opDeleteEnded({ workspaceId: a.ws, confirmName: a.name });
+    expect(await rowsOfWorkspace(a.ws, [a.ownerId])).toEqual({});
+    // one its owner had already closed stays closed when a file can't go, and can be deleted all the same
+    const b = await due();
+    await conn.query("UPDATE workspaces SET status = 'deleted', deletedAt = '2026-12-01 00:00:00' WHERE id = ?", [b.ws]); fresh();
+    storageRefuses = `ws${b.ws}/f0`;
+    const e = await op.workspace.opDeleteEnded({ workspaceId: b.ws, confirmName: b.name }).catch((x: any) => x);
+    expect(e.message).toMatch(/could not be deleted/); expect(e.message).not.toMatch(/open to its owner/);
+    expect(await wsRow(b.ws)).toMatchObject({ status: "deleted", deletedAt: new Date("2026-12-01T00:00:00Z") });
+    storageRefuses = null;
+    await op.workspace.opDeleteEnded({ workspaceId: b.ws, confirmName: b.name });
+    expect(await wsRow(b.ws)).toBeUndefined();
+  });
+
+  it("delete: one that stops half-way stays closed and on the list, and trying again finishes it", async () => {
+    const a = await due(), op = await operator();
+    await conn.query("CREATE TRIGGER stop_ws BEFORE DELETE ON website_memberships FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'no'");
+    try { await expect(op.workspace.opDeleteEnded({ workspaceId: a.ws, confirmName: a.name })).rejects.toMatchObject({ message: expect.stringMatching(/stopped part-way/) }); }
+    finally { await conn.query("DROP TRIGGER stop_ws"); }
+    fresh();
+    expect((await wsRow(a.ws)).status).toBe("deleted"); expect(mail).toEqual([]);
+    expect((await op.workspace.opEnded()).due.find((x: any) => x.workspaceId === a.ws)).toMatchObject({ closed: true });
+    await op.workspace.opDeleteEnded({ workspaceId: a.ws, confirmName: a.name });
+    expect(await wsRow(a.ws)).toBeUndefined();
+    // the owner's row went the first time: the address is the membership's
+    expect(mail.map((m) => m.to)).toEqual([a.email]);
+  });
+
+  it("delete: a sign-in that also belongs to another workspace is kept, and the email says so", async () => {
+    const a = await due(), b = await member();
+    const [login] = await q("SELECT * FROM users WHERE id = ?", [a.ownerId]);
+    await conn.query("INSERT INTO users (openId, name, email, loginMethod, role, workspaceId, accountId) VALUES (?, 'Also here', ?, 'email', 'user', ?, ?)", [`member:${a.ownerId}:${b.ws}`, a.email, b.ws, a.ownerId]);
+    await (await operator()).workspace.opDeleteEnded({ workspaceId: a.ws, confirmName: a.name });
+    const left = await q("SELECT * FROM users WHERE id = ?", [a.ownerId]);
+    expect(left).toHaveLength(1);
+    expect(left[0]).toMatchObject({ workspaceId: 0, passwordHash: login.passwordHash, openId: login.openId });
+    expect((await q("SELECT id FROM users WHERE accountId = ? AND workspaceId = ?", [a.ownerId, b.ws])).length).toBe(1);
+    expect(await q("SELECT id FROM tasks WHERE userId = ?", [a.ownerId])).toEqual([]);
+    expect(mail[0].html).toContain("still works for your other workspaces");
+  });
+
+  it("delete: when the email doesn't go, it is still deleted and the operator is told whom to tell", async () => {
+    const a = await due(); mailWorks = false;
+    const r = await (await operator()).workspace.opDeleteEnded({ workspaceId: a.ws, confirmName: a.name });
+    expect(r).toMatchObject({ ok: true, emailedTo: null, ownerEmail: a.email });
+    expect(await wsRow(a.ws)).toBeUndefined();
+  });
+
+  it("delete and renewal never overlap: a renewal during a delete waits, then finds it gone; a renewal first saves it", async () => {
+    const a = await due(), op = await operator();
+    let release!: () => void; storageWaits = new Promise((r) => { release = r; });
+    const deleting = op.workspace.opDeleteEnded({ workspaceId: a.ws, confirmName: a.name });
+    for (let i = 0; i < 100 && (await wsRow(a.ws)).status !== "deleted"; i++) await new Promise((r) => setTimeout(r, 50));
+    expect((await wsRow(a.ws)).status).toBe("deleted");
+    let settled = false;
+    const renewal = M.updateMembership("meyousocial", a.ext, { status: "active" }).then(() => "renewed", (e: any) => e.status).finally(() => { settled = true; });
+    await new Promise((r) => setTimeout(r, 400));
+    expect(settled).toBe(false);
+    expect((await row(a.ws)).status).toBe("expired");
+    release(); await deleting;
+    expect(await renewal).toBe(404);
+    expect(await wsRow(a.ws)).toBeUndefined();
+    // the other way round
+    storageWaits = null;
+    const b = await due();
+    await M.updateMembership("meyousocial", b.ext, { status: "active" }); // (the caches are not reset here on purpose)
+    await expect(op.workspace.opDeleteEnded({ workspaceId: b.ws, confirmName: b.name })).rejects.toThrow(/hasn't ended/);
+    expect((await wsRow(b.ws)).status).toBe("active");
+  });
+});

@@ -608,19 +608,30 @@ export function startFileMoveJob(): void {
   setInterval(kickFileMoves, 60_000).unref?.();
 }
 
-/** Before a workspace is purged: delete its stored objects (best effort). */
-export async function purgeWorkspaceFiles(wsId: number): Promise<number> {
+/** purgeWorkspaceFiles(…, { strict: true }) met a file it could not delete and stopped there. */
+export class FilePurgeError extends Error {
+  removed: number; total: number;
+  constructor(removed: number, total: number) { super(`A stored file could not be deleted (${removed} of ${total} were)`); this.removed = removed; this.total = total; }
+}
+
+/**
+ * Before a workspace is purged: delete its stored objects. Best effort, unless `strict` (the
+ * operator's delete, -357): then the first one that can't be deleted stops it, because the rows
+ * that say where the files are go next and nobody could find them again.
+ */
+export async function purgeWorkspaceFiles(wsId: number, o: { strict?: boolean } = {}): Promise<number> {
   const db = await getDb();
-  if (!db) return 0;
+  if (!db) { if (o.strict) throw new Error("Database unavailable"); return 0; }
   const state = await readStorage(wsId);
   const rows: any[] = await db.select().from(files).where(eq(files.workspaceId, Number(wsId)));
   const { storageDeletePlatform } = await import("../storage");
+  // Files in the workspace's OWN bucket / Drive are theirs: left in place.
+  const mine = rows.filter((row) => row.store === "platform");
   let n = 0;
-  for (const row of rows) {
-    try {
-      // Files in the workspace's OWN bucket / Drive are theirs: left in place.
-      if (row.store === "platform" && (await storageDeletePlatform(row.backend, row.ref))) n++;
-    } catch { /* best effort */ }
+  for (const row of mine) {
+    let gone = false;
+    try { gone = await storageDeletePlatform(row.backend, row.ref); } catch { /* best effort */ }
+    if (gone) n++; else if (o.strict) throw new FilePurgeError(n, mine.length);
   }
   try { await deleteWorkspaceSetting(wsId, "platformDriveFolder"); } catch { /* fine */ }
   void state;

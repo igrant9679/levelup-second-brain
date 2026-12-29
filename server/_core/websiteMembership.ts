@@ -28,6 +28,10 @@
  *     (queries only) and export, background jobs skip it, nothing is deleted
  *     (requireUser in trpc.ts, lockState in billing.ts, activeMemberIds in
  *     workspace.ts). `active` again restores it at once.
+ *   - ENDED: `cancelled` and `expired` also start the 30 read-only days of the
+ *     published terms (endedAt, readOnlyFrom). `past_due` and `paused` never do.
+ *     After them the workspace is listed for the operator as due for deletion;
+ *     nothing is deleted by itself (membershipEnd.ts).
  *   - SEATS: members + open invitations may not pass `seats` (null = no limit;
  *     seatCheck in billing.ts).
  *   - PLAN: the website's slug is stored and shown. LevelUp's own plans
@@ -39,7 +43,7 @@
  * Never logged: the secret, a signature, a sign-in link or its token.
  */
 import crypto from "crypto";
-import { and, eq, isNull, sql } from "drizzle-orm";
+import { and, eq, inArray, isNull, sql } from "drizzle-orm";
 import * as db from "../db";
 import { getDb } from "../db";
 import { users, workspaces, websiteMemberships, signinLinks } from "../../drizzle/schema";
@@ -49,6 +53,10 @@ export type MembershipStatus = (typeof MEMBERSHIP_STATUSES)[number];
 /** The slugs the website uses today (any lowercase slug is accepted and kept). */
 export const PLAN_SLUGS = ["member", "contributor", "steward", "founder", "trial"] as const;
 export const DEFAULT_SOURCE = "meyousocial";
+/** The statuses that END a membership. past_due and paused are pauses: they never start the read-only days. */
+export const ENDED_STATUSES: readonly MembershipStatus[] = ["cancelled", "expired"];
+/** How long an ended membership's workspace stays readable before it is listed for deletion (the published terms). */
+export const READ_ONLY_DAYS = 30;
 /** How far a signed call's timestamp may be from this server's clock. */
 export const SIGNATURE_WINDOW_MS = 5 * 60_000;
 export const SIGNIN_TTL_MS = 15 * 60_000;
@@ -65,6 +73,8 @@ export type MembershipRow = {
   id: number; source: string; externalId: string; workspaceId: number; loginId: number;
   plan: string; status: MembershipStatus; seats: number | null; email: string;
   createdAt: Date | null; updatedAt: Date | null;
+  /** When it ended; null while it runs or is only paused, and on an ended one whose date isn't known yet. */
+  endedAt: Date | null;
 };
 
 const sha = (s: string) => crypto.createHash("sha256").update(s).digest("hex");
@@ -138,8 +148,44 @@ function shape(r: any): MembershipRow | null {
   return {
     id: Number(r.id), source: String(r.source || DEFAULT_SOURCE), externalId: r.externalId, workspaceId: ws, loginId: Number(r.loginId),
     plan: String(r.plan || ""), status: r.status as MembershipStatus, seats: r.seats == null ? null : Number(r.seats), email: String(r.email || ""),
-    createdAt: toDate(r.createdAt), updatedAt: toDate(r.updatedAt),
+    createdAt: toDate(r.createdAt), updatedAt: toDate(r.updatedAt), endedAt: toDate(r.endedAt),
   };
+}
+
+// ── when a membership ended ─────────────────────────────────────────────────
+export const isEndedStatus = (s: string | null | undefined): boolean => (ENDED_STATUSES as readonly string[]).includes(String(s || ""));
+
+/**
+ * The end date to store when a membership's status becomes `status`.
+ *   - not ended (active, past_due, paused) → none: a renewal clears it, a pause never starts it;
+ *   - ended before and still ended → the date it has. One exception: `cancelled` then `expired`
+ *     moves it to the expiry, because a website may say "cancelled" while days already paid for
+ *     are left, and the 30 days start after those;
+ *   - just ended → now.
+ */
+export function endedAtFor(prev: { status: string; endedAt: Date | null } | null, status: string, now = new Date()): Date | null {
+  if (!isEndedStatus(status)) return null;
+  if (prev && isEndedStatus(prev.status) && prev.endedAt && !(prev.status === "cancelled" && status === "expired")) return prev.endedAt;
+  return now;
+}
+
+/** The read-only days of an ended membership: `until` = listed for deletion from then on. Null = not ended, or no date yet. */
+export function readOnlyFrom(m: { status: string; endedAt: Date | null } | null | undefined): { endedAt: Date; until: Date } | null {
+  if (!m || !isEndedStatus(m.status) || !m.endedAt) return null;
+  return { endedAt: m.endedAt, until: new Date(m.endedAt.getTime() + READ_ONLY_DAYS * 86400e3) };
+}
+
+/**
+ * Ended memberships with no end date (they ended before migration 0075, or came back from an older
+ * backup) get `now`: the full 30 days from the day LevelUp noticed, never a guessed earlier date.
+ */
+export async function stampMissingEndDates(now = new Date()): Promise<number> {
+  const conn: any = await getDb();
+  if (!conn) return 0;
+  // tenancy: platform — membership dates only
+  const n = affected(await conn.update(websiteMemberships).set({ endedAt: now }).where(and(inArray(websiteMemberships.status, [...ENDED_STATUSES]), isNull(websiteMemberships.endedAt))));
+  if (n) { invalidateMembership(); console.log(`[membership] ${n} ended membership(s) had no end date: their 30 days start now`); }
+  return n;
 }
 
 const TTL = 30_000;
@@ -229,18 +275,23 @@ export async function websiteBillingView(wsId: number | null | undefined, isOwne
   if (!m) return null;
   const site = await membershipSite();
   const suspended = isSuspendedStatus(m.status);
+  const ro = readOnlyFrom(m);
   return {
     source: "website" as const, billed: true, status: m.status, plan: m.plan, planName: planLabel(m.plan), seats: m.seats,
     locked: suspended && !isOwner, readOnly: suspended && isOwner, lockReason: suspended ? ("membership" as const) : null,
     membershipUrl: site.url, siteName: site.name,
+    // ended (cancelled / expired): read-only until this day, then listed for deletion
+    ended: isEndedStatus(m.status), readOnlyUntil: ro ? ro.until.toISOString() : null,
     trialDaysLeft: null, graceEndsAt: null, cancelAtPeriodEnd: false, currentPeriodEnd: null,
   };
 }
 
 export function membershipDto(m: MembershipRow) {
+  const ro = readOnlyFrom(m);
   return {
     source: m.source, externalId: m.externalId, workspaceId: m.workspaceId, plan: m.plan, status: m.status, seats: m.seats, email: m.email,
     createdAt: m.createdAt ? m.createdAt.getTime() : null, updatedAt: m.updatedAt ? m.updatedAt.getTime() : null,
+    endedAt: ro ? ro.endedAt.getTime() : null, readOnlyUntil: ro ? ro.until.getTime() : null,
   };
 }
 
@@ -358,7 +409,7 @@ async function provisionOnce(input: ProvisionInput): Promise<ProvisionResult> {
     invalidateWorkspace(wsId);
     await conn.insert(websiteMemberships).values({
       source: input.source, externalId: input.externalId, workspaceId: wsId, loginId: Number(login.id),
-      plan: input.plan, status: input.status, seats: input.seats ?? null, email,
+      plan: input.plan, status: input.status, seats: input.seats ?? null, email, endedAt: endedAtFor(null, input.status),
     });
   } catch (e) {
     await cleanup();
@@ -387,11 +438,25 @@ async function existingResult(m: MembershipRow): Promise<ProvisionResult> {
 
 /** A plan, status, seats or email change from the website. 404 for a membership it never provisioned. */
 export async function updateMembership(source: string, externalId: string, patch: { plan?: string; status?: MembershipStatus; seats?: number | null; email?: string }): Promise<{ before: MembershipRow; after: MembershipRow }> {
+  const known = await membershipByExternal(source, externalId);
+  if (!known) throw new ProvisionError(404, "not_found", "No such membership");
+  // -357: never while the operator is deleting this very workspace (membershipEnd.ts takes the same lock). A
+  // renewal that arrives first saves it; one that arrives during the delete waits, then gets 404 (gone: sign up
+  // again) or, if the delete takes longer than this, 409 (the website asks again).
+  const { withNamedLock } = await import("./dbLock");
+  const r = await withNamedLock(membershipLock(known.workspaceId), 10, () => updateLocked(source, externalId, patch));
+  if (r.acquired === false) throw new ProvisionError(409, "conflict", "LevelUp is busy with this membership's workspace. Try again in a moment.");
+  return r.value;
+}
+/** The lock a membership's update and its workspace's deletion share. */
+export const membershipLock = (wsId: number): string => `lu_membership_${Number(wsId)}`;
+
+async function updateLocked(source: string, externalId: string, patch: { plan?: string; status?: MembershipStatus; seats?: number | null; email?: string }): Promise<{ before: MembershipRow; after: MembershipRow }> {
   const before = await membershipByExternal(source, externalId);
   if (!before) throw new ProvisionError(404, "not_found", "No such membership");
   const set: Record<string, any> = { updatedAt: new Date() };
   if (patch.plan !== undefined) set.plan = patch.plan;
-  if (patch.status !== undefined) set.status = patch.status;
+  if (patch.status !== undefined) { set.status = patch.status; set.endedAt = endedAtFor(before, patch.status); }
   if (patch.seats !== undefined) set.seats = patch.seats;
   if (patch.email !== undefined) set.email = patch.email.trim().toLowerCase();
   const conn: any = await getDb();

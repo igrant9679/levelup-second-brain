@@ -29,7 +29,7 @@
 import type { Express, Request, Response, NextFunction } from "express";
 import type { BillingConfig } from "./plans";
 
-export const LEGAL_UPDATED = "28 December 2026";
+export const LEGAL_UPDATED = "29 December 2026";
 
 export type PublicPrice = { amount: number; currency: string; interval: string } | null;
 export type PublicPlan = {
@@ -297,7 +297,8 @@ ${shown.length ? `<div class="plans">${shown.map((p) => planCard(p, signupOpen, 
 <div class="cta" style="justify-content:flex-start"><a class="btn btn-p" href="${esc(join.url)}">See the memberships on ${esc(join.name)}</a></div>`;
   const plansFaq = signupOpen
     ? `<details><summary>Can I change plans or cancel?</summary><p>Yes. The workspace owner can switch plans in Workspace settings → Plan &amp; billing and sees the exact amount before confirming. If you cancel, you keep access until the end of the period you've paid for.</p></details>`
-    : `<details><summary>Can I change my membership or cancel?</summary><p>Yes, on ${esc(join.name)}, where you joined. If a membership ends or a payment is missed, the workspace is paused, not deleted: its owner can still open it and download everything, and it carries on as soon as the membership is active again.</p></details>`;
+    : `<details><summary>Can I change my membership or cancel?</summary><p>Yes, on ${esc(join.name)}, where you joined. If a payment is missed or the membership is paused, the workspace is paused, not deleted: its owner can still open it and download everything, and it carries on as soon as the membership is active again.</p></details>
+<details><summary>What happens to my workspace when my membership ends?</summary><p>It stays available read-only for 30 days: its owner can open it and download its data, and renewing in that time brings it back as it was. After 30 days the workspace's data and every key stored in it are deleted for good. The owner is told by email when the membership ends, again 7 days before the 30 days are over, and once more when it has been deleted.</p></details>`;
   const body = `${header(signupOpen, true, cfg)}
 <main id="main">
 <div class="wrap hero">
@@ -383,7 +384,9 @@ export function termsHtml(d: PageData): string {
 </ul>
 
 <h2>3. Memberships from our website</h2>
-<p>You can join LevelUp through our membership website, ${siteLink}. A membership bought there is billed, renewed and cancelled on that website, under its own terms. In LevelUp it sets your workspace's plan and how many people it can have. If the membership stops being active, the workspace is paused: its owner can still open and download everything, nothing is deleted, and it comes back as soon as the membership is active again. Sections 4 to 6 below apply to workspaces paid for directly in LevelUp.</p>
+<p>You can join LevelUp through our membership website, ${siteLink}. A membership bought there is billed, renewed and cancelled on that website, under its own terms. In LevelUp it sets your workspace's plan and how many people it can have. While a payment is outstanding or the membership is paused, the workspace is paused: its owner can still open and download everything, nothing is deleted, and it comes back as soon as the membership is active again.</p>
+<p>When a membership ends (it is cancelled and the time paid for is over, or it expires), the workspace stays available read-only for 30 days, so its owner can still open it and download its data. The download leaves out meetings, copied email, and direct and group messages; those can be opened and copied in LevelUp. If the membership is renewed in that time, the workspace comes back as it was. After 30 days the workspace, everything in it and every key stored in it are deleted for good. We email the owner when the membership ends, 7 days before the 30 days are over, and when the workspace has been deleted.</p>
+<p>Sections 4 to 6 below apply to workspaces paid for directly in LevelUp.</p>
 
 <h2>4. Free trial</h2>
 <p>A new workspace may start with a free trial${cfg.trialDays > 0 ? ` of ${cfg.trialDays} days` : ""}. You don't need a card to start one, and each person gets one free trial. When the trial ends without a plan, the workspace is locked, not deleted: the owner can still choose a plan, download its data or close it. During a trial, daily allowances for AI requests and emails may be lower than on a paid plan.</p>
@@ -425,7 +428,7 @@ export function termsHtml(d: PageData): string {
 <p>We work to keep LevelUp available and your data safe, but we don't promise the service will always be available or free of errors. We may add, change or remove features. If a change takes away something important that you pay for, we will tell you before it happens.</p>
 
 <h2>12. Suspension and closing</h2>
-<p>We may suspend or close a workspace that breaks these terms, isn't paid for, or puts the service or other customers at risk. Where we reasonably can, we will warn you first. The owner can close the workspace at any time. A closed workspace and everything in it is deleted for good 30 days after closing. Download anything you want to keep before then.</p>
+<p>We may suspend or close a workspace that breaks these terms, isn't paid for, or puts the service or other customers at risk. Where we reasonably can, we will warn you first. The owner can close the workspace at any time. A closed workspace and everything in it is deleted for good 30 days after closing. What happens when a membership from our website ends is in section 3. Download anything you want to keep before then.</p>
 
 <h2>13. Warranties and liability</h2>
 <p>As far as the law allows, the service is provided "as is", without warranties of any kind. As far as the law allows, we are not liable for indirect or consequential losses, such as lost profits or lost data. Our total liability for any claim is limited to what you paid us for the service in the 12 months before the claim. Nothing in these terms limits liability that cannot be limited by law, or takes away rights you have as a consumer.</p>
@@ -493,7 +496,7 @@ export function privacyHtml(d: PageData): string {
 
 <h2>6. How long we keep it</h2>
 <ul>
-<li>Your content stays for as long as your workspace exists. When a workspace is closed, it is deleted for good 30 days later.</li>
+<li>Your content stays for as long as your workspace exists. When a workspace is closed, it is deleted for good 30 days later. When a membership from our website ends, its workspace is kept read-only for 30 days and is deleted for good after that, with the keys stored in it; we email its owner before and after.</li>
 <li>Deleted notes stay in the Trash for 30 days.</li>
 <li>Status updates, questions and comments on a task can be read by everyone who can see that task, the workspace's owner included, and are part of the owner's download. Direct and group messages can be read only by the people in them, not by the workspace's owner or admins. All of them are stored encrypted, kept as long as the workspace exists, and included in the encrypted backups.</li>
 <li>About me, the profile LevelUp writes of you from your own items (goals, projects, tasks, journal, meetings, notes, Money in round numbers, and mail senders and subjects), is private to you, encrypted, left out of backups, and kept until you forget it or leave the workspace.</li>

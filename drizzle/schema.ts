@@ -243,6 +243,12 @@ export const websiteMemberships = mysqlTable("website_memberships", {
   email: varchar("email", { length: 320 }).notNull(),
   createdAt: timestamp("createdAt").defaultNow().notNull(),
   updatedAt: timestamp("updatedAt").defaultNow().onUpdateNow().notNull(),
+  /**
+   * When the membership ended (cancelled or expired; migration 0075). NULL while it runs, is
+   * past_due or paused. NULL on an ended row = the date isn't known yet: such a workspace is
+   * never due for deletion (stampMissingEndDates gives it the day it was first noticed).
+   */
+  endedAt: timestamp("endedAt"),
 }, (t) => ({
   uqExt: unique("uq_website_memberships_ext").on(t.source, t.externalId),
   uqWs: unique("uq_website_memberships_ws").on(t.workspaceId),

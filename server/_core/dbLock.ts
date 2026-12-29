@@ -20,6 +20,9 @@
  *   { acquired: false }          another session holds it (fn NOT run)
  *   { acquired: null,  value }   no database to lock with — fn ran unguarded
  *                                (callers wanting "skip if unsure" check this)
+ *
+ * `required: true` (deleting a workspace, -357): no lock, no work — instead of
+ * running unguarded it answers { acquired: false }.
  */
 export type LockResult<T> = { acquired: true; value: T } | { acquired: false } | { acquired: null; value: T };
 
@@ -55,17 +58,18 @@ async function defaultProvider(): Promise<LockConnection | null> {
   };
 }
 
-export async function withNamedLock<T>(name: string, timeoutSec: number, fn: () => Promise<T>): Promise<LockResult<T>> {
+export async function withNamedLock<T>(name: string, timeoutSec: number, fn: () => Promise<T>, o: { required?: boolean } = {}): Promise<LockResult<T>> {
   const lockName = name.slice(0, 64); // MySQL caps lock names at 64 characters
   let conn: LockConnection | null = null;
   try { conn = await (_provider || defaultProvider)(); } catch { conn = null; }
-  if (!conn) return { acquired: null, value: await fn() };
+  if (!conn) return o.required ? { acquired: false } : { acquired: null, value: await fn() };
   let got = false;
   try {
     got = await conn.getLock(lockName, timeoutSec);
   } catch (e) {
     console.warn(`[dbLock] GET_LOCK ${lockName} failed:`, String((e as any)?.message || e).slice(0, 160));
     await conn.close();
+    if (o.required) return { acquired: false };
     return { acquired: null, value: await fn() };
   }
   if (!got) { await conn.close(); return { acquired: false }; }
