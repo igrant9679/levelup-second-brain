@@ -13,10 +13,10 @@ and update "Current state" below — keep this file short.
 
 ---
 
-## Current state (2026-12-28)
+## Current state (2026-12-29)
 
-- **Latest build:** `2026-12-28-355` (**every delegated or shared task shows**: Tasks page, Process, a project's Waiting on; no migration), on branch `meetings`, committed, **not pushed** — live is `2026-12-28-354` (team updates, questions and messages; migration 0074). Before it, -353 (Portfolio in the menu opens the Portfolio even with a project open), -352 (a Hedy session still running is no longer taken in; one that came in too early gets the whole meeting), -351 (an unnamed Hedy session gets a title from the write-up, speakers marked mid-text are split). Before it, -350 (an alert when a meeting is ready, and meetings in the main search), -349 (**About me** + **Hedy ↔ LevelUp**; migration 0073; pushed 2026-12-22 with -348, a prep brief before a meeting and the recap by email). Before those, -347 (**Meetings**: a transcript or a recording becomes a summary, action items, decisions and a follow-up; migration 0072), pushed 2026-12-21. The build before it, -346 (Daedalus adds reminder tasks / calendar events from the owner's email: `POST /api/fleet/v1/capture`; payments from email on Money → Bills "From your email"; no migration), came from another machine.
-  **Next build -356. Next migration 0075.** Check what is live with
+- **Latest build:** `2026-12-29-356` (**questions across your meetings**, and Claude can read the owner's; no migration), on branch `meetings`, committed, **not pushed** — live is `2026-12-28-355` (every delegated or shared task shows: Tasks page, Process, a project's Waiting on). Before it, -354 (team updates, questions and messages; migration 0074), -353 (Portfolio in the menu opens the Portfolio even with a project open), -352 (a Hedy session still running is no longer taken in; one that came in too early gets the whole meeting), -351 (an unnamed Hedy session gets a title from the write-up, speakers marked mid-text are split). Before it, -350 (an alert when a meeting is ready, and meetings in the main search), -349 (**About me** + **Hedy ↔ LevelUp**; migration 0073; pushed 2026-12-22 with -348, a prep brief before a meeting and the recap by email). Before those, -347 (**Meetings**: a transcript or a recording becomes a summary, action items, decisions and a follow-up; migration 0072), pushed 2026-12-21. The build before it, -346 (Daedalus adds reminder tasks / calendar events from the owner's email: `POST /api/fleet/v1/capture`; payments from email on Money → Bills "From your email"; no migration), came from another machine.
+  **Next build -357. Next migration 0075.** Check what is live with
   `curl -s https://levelupnow.tools/ | grep -o "APP_BUILD='[^']*'"`.
 - Recent: -310..-312 Home "Today across tools" card + AI Daily Focus follow the
   day (CF column = only the owner's own Atlas activities); -313 shared projects
@@ -36,7 +36,7 @@ and update "Current state" below — keep this file short.
   -329: that button, Invite, Access and Remove were invisible until `D.creds.userId` was set at sign-in. `D.teams` entries have their own ids: match them to accounts only with `_teamAcctOf` (-330).
   -331: a member's photo is `users.photo`, set with `team.setPhoto` (your own; the owner anybody's); in the client read it with `_photoOf`, change it with `_photoSave`.
   -333: new markup that shows a person's initials uses `_picIn(who, initials)` (photo, else initials), never bare initials.
-  -347 **Meetings** (`app-meetings.js`, `routers/meetings.ts`, `_core/meeting*.ts`, `_core/speech.ts`): add a meeting after it ends (paste, transcript file, or a recording turned into text by Deepgram); nothing listens live yet. -348: the prep brief (`_core/meetingPrep.ts`; Coming up, the calendar window) and the emails (`_core/meetingEmail.ts`: the recap, on by default; a brief before meetings, off by default), both only ever to the person. -349 **About me** (`_core/aboutMe.ts`, Settings → About me, sp-16): a private profile LevelUp writes from the person's own workspace and updates nightly, with a log they can undo; read by the coach, the prep brief, Claude (`about_me`) and Hedy. **Hedy** (`_core/hedy.ts`, Meetings → 🔗 Hedy): each person connects their own; finished sessions arrive as meetings (webhook + a 15-minute pull), and, only when switched on, one Hedy context with About me and the next brief. Later: Claude tools, copied mail in the brief, live capture, Windows / iPhone companions.
+  -347 **Meetings** (`app-meetings.js`, `routers/meetings.ts`, `_core/meeting*.ts`, `_core/speech.ts`): add a meeting after it ends (paste, transcript file, or a recording turned into text by Deepgram); nothing listens live yet. -348: the prep brief (`_core/meetingPrep.ts`; Coming up, the calendar window) and the emails (`_core/meetingEmail.ts`: the recap, on by default; a brief before meetings, off by default), both only ever to the person. -349 **About me** (`_core/aboutMe.ts`, Settings → About me, sp-16): a private profile LevelUp writes from the person's own workspace and updates nightly, with a log they can undo; read by the coach, the prep brief, Claude (`about_me`) and Hedy. **Hedy** (`_core/hedy.ts`, Meetings → 🔗 Hedy): each person connects their own; finished sessions arrive as meetings (webhook + a 15-minute pull), and, only when switched on, one Hedy context with About me and the next brief. Later: copied mail in the brief, live capture, Windows / iPhone companions.
   -354 **Messages** (`app-messages.js`, `routers/messages.ts`, `_core/chat{Store,Events,Job}.ts`): every shared task has a conversation (updates, questions, comments; the owner can ask on a rhythm), plus direct and group messages and a Handed-out tasks overview. The old `comments` on a task are the owner's private ones.
 - Demo account (idris.a.grant@hotmail.com, persona **Jordan Ellis**) cleaned up
   2026-12-08 (`demoAdmin.cleanup`).
@@ -53,7 +53,7 @@ and update "Current state" below — keep this file short.
   (`GOOGLE_ACCOUNTS_OPEN=1` opens it).
 - Claude access to LevelUp is the **owner's only** (`/mcp`, -319): members never get a
   Claude connector to the apps. It reaches everything the owner keeps, Money (-327), copied mail and
-  connected calendars (-328) included, except settings and team. It can't send mail, invite anyone or delete for good.
+  connected calendars (-328) and their own meetings (-356, read only) included, except settings and team. It can't send mail, invite anyone or delete for good.
 - Atlas (CommunityForce resource planner) is the **owner's only**; CF counts on
   Home show only activities where the owner is an Atlas owner ("only mine").
 - Teammates are ordinary members unless the owner grants admin. Only the
@@ -98,6 +98,7 @@ alert email, a real Drive trash call, a real interrupted multipart upload, copie
 mail / calendar tools (-328) against real Gmail and Microsoft 365 accounts. Meetings (-347): a real Deepgram
 key, a real long recording through Railway, recordings in the real file store (tests keep them in memory),
 seeking in a kept recording. Meeting emails (-348): a real recap / prep email arriving, a real AI brief, real Outlook / Google attendee lists.
+Questions across meetings (-356): real AI answers on real meetings, Claude using its two meeting tools live.
 Messages (-354): two real people writing to each other live, a real push on a phone, the unread email (it goes through the owner's own mailbox, which works; `MAIL_*` on Railway is only for customers), a real scheduled request for an update.
 Hedy (-349; a real key, the webhook, one short session and the note to Hedy worked live on 2026-12-22/23): the webhook cap, the EU region, a real
 meeting with several speakers after -351 (they come as one block with "Speaker 2:" inside, or with no names at all), how Hedy uses the context. About me (-349): a real nightly run on real data and its AI cost.
@@ -206,6 +207,7 @@ meeting with several speakers after -351 (they come as one block with "Speaker 2
   `speechUsage` / `spendSpeech`. Client class names in `#mt-modal` are prefixed `mt-` (`.chk` is already the app's tick box).
 - **Meeting alerts / search** (-350, `app-meetings.js`): the open app asks `meetings.stamp` every 3 minutes and reads the list only when it
   moved; what a browser has told is `lu_mt_seen:<id>`; search rows are oldest first so rows on screen keep their numbers.
+- **Questions across meetings** (-356, `_core/meetingAsk.ts`): only the asker's own meetings; every source and quote is checked against the transcript before it is shown; the page draws the answer itself (`_mtAskText`), never as Markdown; the answer never goes into the assistant. Claude reads meetings only through `mcpMeetings.ts` (find, get).
 - **About me / Hedy** (-349): same privacy as meetings (by `ctx.user.id`; `about_me` out of backups and `dumpWorkspace`). About me
   text goes through `scrub` (no credentials, no 8+ digit runs); a new source for it goes in `gatherAbout` / `AboutDeps`. Hedy
   only through `hedyFetch` (key never returned); the webhook route is before the body parsers; a session comes in once by `extRef`,

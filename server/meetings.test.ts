@@ -853,6 +853,48 @@ describe("meetings on a real database", () => {
     expect((await me.meetings.prep({ event: { title: "Dentist", date: "2026-12-28" } })).brief.empty).toBe(true);
   });
 
+  it("a question is answered from the person's own meetings alone: not a teammate's, not for the workspace owner, not another workspace (-356)", async () => {
+    const secret = (s: string) => [`Avery Alpha: The ${s} budget is nine thousand for the harvest festival.`, "Ari Alpha: Fine, then we book the harvest festival tent.", "Avery Alpha: Agreed, book it."].join("\n");
+    const mine = await paste(P.aMember, { title: "Festival plan", text: secret("MEMBER-ONLY") }), boss = await paste(P.aOwner, { title: "Festival plan", text: secret("OWNER-ONLY") }), far = await paste(P.bOwner, { title: "Festival plan", text: secret("BETA-ONLY") });
+    for (const [who, id] of [[P.aMember, mine], [P.aOwner, boss], [P.bOwner, far]] as const) expect((await settle(who, id)).status).toBe("ready");
+    expect((await settle(P.bMember, await paste(P.bMember, { title: "Own talk" }))).status).toBe("ready");
+    const { _setMeetingIo, realIo } = jobs;
+    const sent: any[] = [];
+    _setMeetingIo({ ...realIo, ask: async (o: any) => { sent.push(o); return JSON.stringify({ found: true, answer: "Nine thousand [1].", quotes: [{ meeting: 1, text: "budget is nine thousand for the harvest festival" }] }); } });
+    try {
+      for (const [who, own, others, id] of [[P.aMember, "MEMBER-ONLY", ["OWNER-ONLY", "BETA-ONLY"], mine], [P.aOwner, "OWNER-ONLY", ["MEMBER-ONLY", "BETA-ONLY"], boss], [P.bOwner, "BETA-ONLY", ["MEMBER-ONLY", "OWNER-ONLY"], far]] as const) {
+        const me = await as(who);
+        sent.length = 0;
+        const r = await me.meetings.ask({ question: "What is the budget for the harvest festival?" });
+        expect(r).toMatchObject({ ai: true, found: true });
+        expect(sent.length).toBeGreaterThan(0);
+        const all = sent.map((o) => o.userContent).join("\n");
+        expect(all).toContain(own);
+        for (const x of others) expect(all).not.toContain(x);
+        const f = await me.meetings.find({ query: "harvest festival" });
+        expect(f.meetings.map((m: any) => m.id)).toEqual([id]);
+        expect(JSON.stringify(f)).toContain(own);
+      }
+      // an id from another person, passed as an earlier source, opens nothing
+      sent.length = 0;
+      await (await as(P.bMember)).meetings.ask({ question: "What is the budget?", history: [{ q: "x", a: "y", ids: [mine, boss, far] }] });
+      expect(sent.length).toBeGreaterThan(0); // they have a meeting of their own, and only their own is read
+      expect(sent.map((o) => o.userContent).join("\n")).not.toMatch(/MEMBER-ONLY|OWNER-ONLY|BETA-ONLY|Festival plan/);
+      await expect((await as(null)).meetings.ask({ question: "What is the budget?" })).rejects.toThrow();
+      await expect((await as(null)).meetings.find({ query: "budget" })).rejects.toThrow();
+      // in the trash = no longer looked through
+      await (await as(P.aMember)).meetings.remove({ id: mine });
+      expect((await (await as(P.aMember)).meetings.find({ query: "harvest festival" })).meetings).toEqual([]);
+      // Claude's connector (the owner's): the same walls
+      const { ownerData } = await import("./_core/mcp"), { runTool } = await import("./_core/mcpTools"), { getUserById } = await import("./db");
+      const env: any = { ...(await ownerData(await getUserById(P.aOwner.id))), nowIso: "", newId: () => 1 };
+      const found = await runTool("find_meetings", { query: "harvest festival" }, env);
+      expect(found.text).toContain(`#${boss} `); expect(found.text).toContain("OWNER-ONLY"); expect(found.text).not.toMatch(/MEMBER-ONLY|BETA-ONLY/);
+      for (const id of [mine, far]) expect((await runTool("get_meeting", { meeting: id, part: "transcript" }, env)).isError).toBe(true);
+      expect((await runTool("get_meeting", { meeting: boss, part: "transcript" }, env)).text).toContain("OWNER-ONLY");
+    } finally { _setMeetingIo({ ...realIo, ask }); }
+  });
+
   it("the email before a meeting: only when asked for, only for meetings with history, once per meeting", async () => {
     const mail = await import("./_core/meetingEmail");
     const mails: any[] = [];

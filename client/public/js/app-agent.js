@@ -450,6 +450,11 @@ var LU_AGENT_TOOLS=[
       if(a.type&&a.id){var ok=_agentOpen({type:a.type,id:a.id});return {ok:true,summary:(ok?'Opened ':'Went to ')+page};}
       nav(page);return {ok:true,summary:'Went to '+page};}},
 
+  // -356: the answer is shown on the Meetings page and never comes back here: what people said in a meeting stays away from an assistant that can change things
+  {name:'ask_meetings',kind:'nav',sig:'ask_meetings{question}',desc:'Ask what was said, decided or promised in past meetings. The answer appears on the Meetings page, not here; say so.',
+    describe:function(a){return 'Ask your meetings: '+_agentStr(a.question,80);},
+    run:function(a){var q=_agentStr(a.question,500).trim();if(q.length<2)return {ok:false,error:'Give the question.'};mtAskGo(q);return {ok:true,summary:'Asked your meetings: the answer shows on the Meetings page'};}},
+
   // ── tasks ───────────────────────────────────────────────────────────────
   {name:'create_task',kind:'write',sig:'create_task{title,notes?,due?,priority?(High|Medium|Low),project?,cluster?,goal?,myDay?,subtasks?[],tags?[],estimatedMins?,startTime?,recurring?}',
     desc:'Create a task (subtasks inline).',
@@ -1288,9 +1293,9 @@ window._renderAISuggestions=function(){
     help:['Teach me the weekly review','How do I get the most out of this?'],
     // build -284: every other page too
     mail:['Which emails need a reply?','Turn an email into a task'],
-    // -347: the assistant reads what was FILED from a meeting (the note and its tasks), never the transcript itself
+    // -347: the assistant reads what was FILED from a meeting (the note and its tasks), never the transcript itself; ask_meetings (-356) shows its answer on the page
     messages:['Which of my handed-out tasks are overdue?','What should I ask my team about this week?'],
-    meetings:['Which tasks from my meetings are still open?','What did I decide in my last meeting note?'],
+    meetings:['What did we decide in my last meetings?','Which tasks from my meetings are still open?'],
     clusters:['Group my loose tasks into clusters','Which cluster is furthest behind?'],
     archive:['What did I finish last month?','Bring back an archived task'],
     myweek:['Plan my week','What slipped from last week?'],

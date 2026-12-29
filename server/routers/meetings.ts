@@ -16,6 +16,7 @@ import { kickMeetings, meetingIo } from "../_core/meetingJob";
 import { maxUploadBytes } from "../_core/meetingUpload";
 import { buildPrep, realPrepDeps } from "../_core/meetingPrep";
 import { sendRecap } from "../_core/meetingEmail";
+import { askMeetings, realAskDeps, searchMeetings } from "../_core/meetingAsk";
 
 const id = z.number().int().positive();
 const sessionType = z.enum(store.SESSION_TYPES);
@@ -44,6 +45,16 @@ async function speechState(user: any) {
   const minutes = key?.source === "platform" && wsId ? await (await import("../_core/quota")).speechUsage(wsId) : null;
   return { available: !!key, source: key?.source ?? null, minutes, maxUploadMb: Math.round(maxUploadBytes() / 1048576) };
 }
+
+/** The person's own time zone: "last week" and the day of a meeting are theirs, not the server's. */
+async function tzOf(userId: number): Promise<string> {
+  const { getDb } = await import("../db");
+  const { prefsOf } = await import("../_core/chatEvents");
+  const { userTz } = await import("../_core/userTime");
+  const db = await getDb();
+  return userTz(db ? await prefsOf(db, userId) : null);
+}
+const ymd = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
 
 export const meetingsRouter = router({
   speech: protectedProcedure.query(({ ctx }) => speechState(ctx.user)),
@@ -231,6 +242,25 @@ export const meetingsRouter = router({
       notes: out.facts.notes.map((n) => ({ id: n.id, title: n.title })),
     };
   }),
+
+  /**
+   * A question across the caller's own meetings (-356), answered with the meetings it comes from.
+   * The page keeps the conversation and sends the last few turns along; nothing is stored here.
+   */
+  ask: protectedProcedure.input(z.object({
+    question: z.string().min(2).max(500),
+    history: z.array(z.object({ q: z.string().max(500), a: z.string().max(6000), ids: z.array(id).max(20).optional() })).max(6).optional(),
+  })).mutation(async ({ ctx, input }) => {
+    if (!plain(input.question, 500)) bad("Type a question first.");
+    if (!(await (await import("../_core/rateLimit")).rlHit(`meeting-ask:${ctx.user.id}`, 100, 24 * 3_600_000))) bad("That is a lot of questions for one day. Try again tomorrow.");
+    (await import("../_core/memberContext")).setMember(ctx.user.id);
+    return askMeetings(ctx.user.id, { question: input.question, history: input.history, tz: await tzOf(ctx.user.id), name: String(ctx.user.name || "") }, { ...realAskDeps, ask: meetingIo().ask || realAskDeps.ask });
+  }),
+
+  /** The caller's own meetings by words, person and days, with the lines that match (-356). No AI. */
+  find: protectedProcedure.input(z.object({
+    query: z.string().max(500).optional(), person: z.string().max(120).optional(), from: ymd.optional(), to: ymd.optional(), limit: z.number().int().min(1).max(50).optional(),
+  })).query(async ({ ctx, input }) => searchMeetings(ctx.user.id, { ...input, tz: await tzOf(ctx.user.id) })),
 
   /** "Email me the recap": to the person's own address only. */
   emailRecap: protectedProcedure.input(z.object({ id })).mutation(async ({ ctx, input }) => {

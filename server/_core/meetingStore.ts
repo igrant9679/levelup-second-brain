@@ -94,6 +94,16 @@ export async function getTexts(userId: number, id: number): Promise<{ transcript
   return { transcript: Array.isArray(row?.transcript) ? row.transcript : null, result: row?.result && typeof row.result === "object" ? row.result : null, extra: row?.extra && typeof row.extra === "object" ? row.extra : null };
 }
 
+/** The texts of several of the member's meetings at once (-356): id → transcript and result. */
+export async function getTextsOf(userId: number, ids: number[]): Promise<Map<number, { transcript: Segment[] | null; result: MeetingResult | null }>> {
+  const out = new Map<number, { transcript: Segment[] | null; result: MeetingResult | null }>();
+  if (!ids.length) return out;
+  const db = await need();
+  const rows = await db.select({ id: meetingTexts.meetingId, transcript: meetingTexts.transcript, result: meetingTexts.result }).from(meetingTexts).where(and(eq(meetingTexts.userId, userId), inArray(meetingTexts.meetingId, ids)));
+  for (const r of rows) out.set(Number(r.id), { transcript: Array.isArray(r.transcript) ? r.transcript : null, result: r.result && typeof r.result === "object" ? r.result : null });
+  return out;
+}
+
 /** One of the member's meetings by where it came from ("hedy:<sessionId>"), trashed ones included. */
 export async function byExtRef(userId: number, extRef: string): Promise<MeetingRow | null> {
   const db = await need();

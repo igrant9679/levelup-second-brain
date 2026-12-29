@@ -15,7 +15,7 @@
 // entries (the pattern app-pm.js uses). Markup uses _act() only; inputs are
 // wired by one delegated listener at the end of this file.
 // ═══════════════════════════════════════════════════════════════════════════
-var MT={list:[],loaded:false,loading:null,err:'',q:'',open:null,detail:null,tab:'summary',speech:null,timer:null,tq:'',form:null,hold:[],holdAt:0,stamp:'',polledAt:0,watchedAt:0};
+var MT={list:[],loaded:false,loading:null,err:'',q:'',open:null,detail:null,tab:'summary',speech:null,timer:null,tq:'',form:null,hold:[],holdAt:0,stamp:'',polledAt:0,watchedAt:0,ask:{q:'',turns:[],busy:false},hit:null};
 var MT_TYPES=[['general','General meeting'],['client','Client or sales call'],['oneonone','One-on-one'],['project','Project review'],['interview','Interview'],['class','Class or talk'],['brainstorm','Brainstorm']];
 var MT_WORKING={queued:1,transcribing:1,analyzing:1};
 var MT_EXT_TYPE={mp3:'audio/mpeg',m4a:'audio/mp4',mp4:'video/mp4',mov:'video/quicktime',wav:'audio/wav',webm:'video/webm',ogg:'audio/ogg',oga:'audio/ogg',opus:'audio/ogg',aac:'audio/aac',flac:'audio/flac',mkv:'video/x-matroska',wma:'audio/x-ms-wma'};
@@ -96,6 +96,16 @@ function _mtCss(){
   '#mt-modal .mt-pp-spin{display:inline-block;width:16px;height:16px;border:2px solid var(--bd2);border-top-color:var(--ac);border-radius:50%;animation:mtSpin 1s linear infinite;flex:none}',
   '@media (prefers-reduced-motion:reduce){#mt-modal .mt-pp-spin{animation:none}}',
   '#mt-modal .mt-pp-warn{font-size:13px;line-height:1.5;padding:10px 12px;border-radius:8px;border:1px solid var(--bd2);background:var(--s2)}',
+  '#meetings-main .mt-ask{border:1px solid var(--bd2);border-radius:10px;padding:12px 14px;margin-top:12px;background:var(--s1)}',
+  '#meetings-main .mt-ask-r{display:flex;gap:8px;align-items:center;flex-wrap:wrap}#meetings-main .mt-ask-r label{font-size:13px;font-weight:700;color:var(--t1)}#meetings-main .mt-ask-r .inp{flex:1;min-width:180px;height:34px;font-size:13px}#meetings-main .mt-ask-r .btn{height:34px;font-size:13px}',
+  '#meetings-main .mt-ask-ex{display:flex;gap:6px;flex-wrap:wrap;margin-top:8px}#meetings-main .mt-ask-ex .btn{height:auto;min-height:26px;padding:4px 10px;font-size:12px;white-space:normal;text-align:left}',
+  '#meetings-main .mt-ans{border-top:1px solid var(--bd1);margin-top:12px;padding-top:10px;font-size:13.5px;line-height:1.6;color:var(--t1);overflow-wrap:anywhere}#meetings-main .mt-ans .q{font-weight:700;margin-bottom:4px}#meetings-main .mt-ans p{margin:0 0 8px}#meetings-main .mt-ans ul{margin:0 0 8px;padding-left:20px}#meetings-main .mt-ans li{margin:2px 0}',
+  '#meetings-main .mt-ans .ft{display:flex;gap:10px;align-items:center;justify-content:space-between;font-size:12px;color:var(--t2);margin-top:8px}',
+  '#meetings-main .mt-cite{display:inline-flex;align-items:center;justify-content:center;min-width:18px;height:18px;padding:0 5px;margin:0 1px;border-radius:9px;border:1px solid var(--bd2);background:var(--s3);color:var(--t1);font:inherit;font-size:11px;font-weight:700;line-height:1;cursor:pointer;vertical-align:1px}#meetings-main .mt-cite:hover{border-color:var(--ac)}',
+  '#meetings-main .mt-quotes{display:flex;flex-direction:column;gap:6px;margin:4px 0 10px}#meetings-main .mt-quote{display:block;text-align:left;font:inherit;font-size:13px;line-height:1.5;color:var(--t1);background:var(--s2);border:0;border-left:3px solid var(--ac);border-radius:0 8px 8px 0;padding:6px 10px;cursor:pointer}#meetings-main .mt-quote span{color:var(--t2);font-size:12px}#meetings-main .mt-quote:hover{background:var(--s3)}',
+  '#meetings-main .mt-src{display:flex;flex-direction:column;gap:4px}#meetings-main .mt-hit{display:block;text-align:left;font:inherit;font-size:12.5px;line-height:1.5;color:var(--t1);background:transparent;border:1px solid var(--bd1);border-radius:8px;padding:6px 10px;cursor:pointer}#meetings-main .mt-hit:hover{border-color:var(--bd2);background:var(--s2)}#meetings-main .mt-hit span{color:var(--t2)}#meetings-main .mt-hit i{display:block;font-style:normal;color:var(--t2)}',
+  '#meetings-main .mt-turn.hit{background:var(--s3);box-shadow:inset 3px 0 0 var(--ac);padding-left:10px;border-radius:0 8px 8px 0}',
+  '@media (max-width:600px){#meetings-main .mt-ask-r label{width:100%}}',
   '#mt-modal .ap-sec{font-size:12px;font-weight:700;color:var(--t2);margin:14px 0 4px}',
   '@media (max-width:700px){#meetings-main .mt-turn{grid-template-columns:1fr;gap:2px}#mt-modal .f2{grid-template-columns:1fr}#mt-modal .ap-row{grid-template-columns:22px minmax(0,1fr)}#mt-modal .ap-row .o,#mt-modal .ap-row .d{grid-column:2}}'
   ].join('\n');
@@ -232,7 +242,7 @@ function _mtLoadDetail(id){
     if(MT.open!==id)return;
     MT.detail=r||null;
     if(r&&r.meeting){var i=MT.list.findIndex(function(x){return x.id===id;});if(i>=0)MT.list[i]=r.meeting;}
-    _mtArm();if(_mtOnPage())mtRender();
+    _mtArm();if(_mtOnPage()){mtRender();_mtShowHit();}
   }).catch(function(e){if(MT.open===id){MT.detail={error:String(e&&e.message||e)};if(_mtOnPage())mtRender();}});
 }
 function _mtSpeech(){
@@ -345,7 +355,7 @@ function _mtListHtml(){
     '<button type="button" class="btn btn-s" style="height:32px;font-size:12px" title="Bring in your Hedy sessions, and keep Hedy briefed"'+_act('mtHedy',[])+'>🔗 Hedy</button>'+
     '<button type="button" class="btn btn-s" style="height:32px;font-size:12px" title="Recap and prep emails"'+_act('mtEmails',[])+'>✉ Emails</button>'+
     '<button type="button" class="btn btn-p" style="height:32px;font-size:12px"'+_act('mtNew',[])+'>＋ Add a meeting</button></div></div>';
-  head+=_mtUpcomingHtml();
+  head+=_mtAskHtml()+_mtUpcomingHtml();
   if(!MT.loaded&&!MT.err)return head+'<div class="mt-wait"><span class="lu-skel rows" role="status" aria-label="Loading"><i></i><i></i><i></i><i></i></span></div>';
   if(!MT.list.length){
     return head+'<div class="mt-card" style="margin-top:14px;text-align:center;padding:28px 18px">'+
@@ -365,7 +375,7 @@ function _mtListHtml(){
   return head+'<div class="mt-list">'+(list||'<div class="mt-card" style="text-align:center;color:var(--t2)">No meeting matches “'+esc(MT.q)+'”.</div>')+'</div>';
 }
 function mtReload(){MT.loaded=false;MT.err='';mtRender();mtLoad(true);}
-function mtOpen(id){MT.open=id;MT.detail=null;MT.tab='summary';MT.tq='';_mtNoticeRead(id);_mtBell();mtRender();_mtLoadDetail(id);}
+function mtOpen(id){MT.open=id;MT.detail=null;MT.tab='summary';MT.tq='';MT.hit=null;_mtNoticeRead(id);_mtBell();mtRender();_mtLoadDetail(id);}
 function mtBack(){MT.open=null;MT.detail=null;mtRender();mtLoad(true);}
 function mtTab(t){MT.tab=t;mtRender();}
 
@@ -427,12 +437,116 @@ function _mtDetailHtml(){
 function _mtTranscriptHtml(d,m){
   var q=MT.tq.trim().toLowerCase();
   var segs=(d.transcript||[]).filter(function(s){return !q||String(s.text||'').toLowerCase().indexOf(q)>=0||_mtSpeaker(s.speaker,m.speakers).toLowerCase().indexOf(q)>=0;});
+  // opened from a quote (-356): that line is marked, and shown even when it is far down
+  var hit=q?-1:_mtHitLine(segs),from=hit>=1500?hit-50:0;
   var player=m.hasAudio?'<div class="mt-card"><h3>Recording</h3><audio controls preload="none" style="width:100%" src="/api/meetings/'+Number(m.id)+'/audio"></audio><div style="margin-top:8px"><button type="button" class="btn btn-s" style="height:26px;font-size:11px"'+_act('mtDropAudio',[])+'>Delete the recording</button> <span class="mt-sub">The transcript and notes stay.</span></div></div>':'';
   return player+'<div class="mt-card"><div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:6px"><h3 style="margin:0;flex:1">Transcript</h3>'+
     '<input class="inp" type="search" data-mt="tq" aria-label="Search the transcript" placeholder="Search the transcript" value="'+esc(MT.tq)+'" style="height:28px;width:200px;font-size:12px">'+
     '<button type="button" class="btn btn-s" style="height:28px;font-size:12px"'+_act('mtCopy',['transcript'])+'>Copy</button></div>'+
-    (segs.length?segs.slice(0,1500).map(function(s){return '<div class="mt-turn"><div class="who">'+esc(_mtSpeaker(s.speaker,m.speakers)||'—')+((s.t||s.end)?'<small>'+_mtClock(s.t)+'</small>':'')+'</div><div class="said">'+esc(s.text)+'</div></div>';}).join('')+(segs.length>1500?'<p class="mt-sub">Showing the first 1,500 turns. Search to find a later one.</p>':'')
+    (segs.length?segs.slice(from,from+1500).map(function(s,i){return '<div class="mt-turn'+(from+i===hit?' hit':'')+'"><div class="who">'+esc(_mtSpeaker(s.speaker,m.speakers)||'—')+((s.t||s.end)?'<small>'+_mtClock(s.t)+'</small>':'')+'</div><div class="said">'+esc(s.text)+'</div></div>';}).join('')+(segs.length>1500?'<p class="mt-sub">Showing 1,500 of '+segs.length.toLocaleString()+' turns. Search to find another.</p>':'')
       :'<p style="color:var(--t2)">'+(q?'Nothing in the transcript matches.':'There is no transcript.')+'</p>')+'</div>';
+}
+
+// ── questions across meetings (-356) ────────────────────────────────────────
+// "What did we decide about the launch?" The server picks the meetings that matter, the AI answers
+// from them, and every source and quote is checked there against the real transcript. The conversation
+// lives in this tab only (MT.ask); nothing of it is stored. The answer is drawn as plain text with
+// lists, bold and numbered marks: never links or pictures, whatever was said in a meeting.
+var MT_ASK_EX=['What did we decide in my last few meetings?','What did I promise to do, and for whom?','Which questions are still open?'];
+function _mtAskInline(s,sources){
+  return esc(s).replace(/\*\*([^*]+)\*\*/g,'<b>$1</b>').replace(/\[(\d{1,3})\]/g,function(all,n){
+    var src=(sources||[]).find(function(x){return x.n===Number(n);});
+    return src?'<button type="button" class="mt-cite" title="'+esc(src.title)+'" aria-label="'+esc('Source '+src.n+': '+src.title)+'"'+_act('mtGo',[src.id])+'>'+src.n+'</button>':'';
+  });
+}
+function _mtAskText(text,sources){
+  var out=[],li=[];
+  function flush(){if(li.length){out.push('<ul>'+li.join('')+'</ul>');li=[];}}
+  String(text||'').split(/\n+/).forEach(function(l){
+    l=l.trim();if(!l)return;
+    var b=/^(?:[-*•]|\d+[.)])\s+(.*)$/.exec(l);
+    if(b)li.push('<li>'+_mtAskInline(b[1],sources)+'</li>');
+    else{flush();out.push('<p>'+_mtAskInline(l.replace(/^#{1,6}\s+/,''),sources)+'</p>');}
+  });
+  flush();return out.join('');
+}
+function _mtAskMatches(list){
+  return '<div class="mt-src">'+list.map(function(m){return '<button type="button" class="mt-hit"'+_act('mtGo',[m.id])+'><b>'+esc(m.title)+'</b> <span>'+esc(_mtWhen(m.at))+'</span>'+(m.text?'<i>'+esc(m.text)+'</i>':'')+'</button>';}).join('')+'</div>';
+}
+function _mtAskTurn(t,i){
+  var h='<div class="mt-ans"><div class="q">'+esc(t.q)+'</div>',r=t.res;
+  if(t.err)return h+'<p class="mt-sub">'+esc(t.err)+'</p></div>';
+  if(!r)return h+'<p role="status"><span class="mt-spin" aria-hidden="true"></span>Looking through your meetings…</p></div>';
+  if(!r.ai){
+    return h+(r.matches.length?'<p>LevelUp’s AI couldn’t write an answer just now. These meetings mention it:</p>'+_mtAskMatches(r.matches)
+      :'<p>'+(r.total?'LevelUp’s AI couldn’t write an answer just now, and no meeting has those words. Try again in a minute, or ask it with other words.':'There is no finished meeting to look through yet.')+'</p>')+'</div>';
+  }
+  h+=_mtAskText(r.answer,r.sources);
+  if(r.found&&!r.sources.length)h+='<p class="mt-sub">LevelUp couldn’t match this answer to a meeting, so check it before you rely on it.</p>';
+  if(r.quotes.length)h+='<div class="mt-quotes">'+r.quotes.map(function(q){return '<button type="button" class="mt-quote" title="Show this in the transcript"'+_act('mtGoLine',[q.id,q.text])+'>“'+esc(q.text)+'” <span>'+esc([q.who,q.t?_mtClock(q.t):''].filter(Boolean).join(' · '))+' ['+q.n+']</span></button>';}).join('')+'</div>';
+  if(r.sources.length)h+='<div class="mt-src">'+r.sources.map(function(s){return '<button type="button" class="mt-hit"'+_act('mtGo',[s.id])+'><b>'+s.n+'. '+esc(s.title)+'</b> <span>'+esc(_mtWhen(s.at))+'</span></button>';}).join('')+'</div>';
+  if(!r.found&&r.matches.length)h+='<p class="mt-sub">Meetings with some of those words:</p>'+_mtAskMatches(r.matches);
+  return h+'<div class="ft"><span>'+esc(r.read<r.total?'Read '+r.read+' of your '+r.total+' meetings, picked for this question':'Read all '+r.total+' of your meetings')+'</span><button type="button" class="btn btn-s" style="height:24px;font-size:11px"'+_act('mtAskCopy',[i])+'>Copy</button></div></div>';
+}
+function _mtAskHtml(){
+  if(!MT.list.some(function(m){return m.status==='ready';}))return '';
+  var a=MT.ask;
+  return '<section class="mt-ask" aria-label="Ask your meetings"><div class="mt-ask-r"><label for="mt-ask-q">Ask your meetings</label>'+
+    '<input class="inp" id="mt-ask-q" data-mt="ask" maxlength="500" autocomplete="off" placeholder="'+(a.turns.length?'Ask a follow-up question':'What did we decide about…?')+'" value="'+esc(a.q)+'">'+
+    '<button type="button" class="btn btn-p"'+(a.busy?' disabled':'')+_act('mtAsk',[])+'>Ask</button></div>'+
+    (a.turns.length?'':'<div class="mt-ask-ex">'+MT_ASK_EX.map(function(x){return '<button type="button" class="btn btn-s"'+_act('mtAsk',[x])+'>'+esc(x)+'</button>';}).join('')+'</div>')+
+    '<div aria-live="polite">'+a.turns.map(_mtAskTurn).reverse().join('')+'</div>'+
+    (a.turns.length&&!a.busy?'<button type="button" class="btn btn-s" style="height:26px;font-size:11px;margin-top:8px"'+_act('mtAskClear',[])+'>Clear</button>':'')+'</section>';
+}
+/** Ask what is typed, or the question given. The last few turns go along, so "and who does that?" works. */
+function mtAsk(text){
+  var a=MT.ask,q=String(text||a.q||'').replace(/\s+/g,' ').trim().slice(0,500);
+  if(a.busy)return Promise.resolve();
+  if(q.length<2){var el=document.getElementById('mt-ask-q');if(el)el.focus();return Promise.resolve();}
+  var hist=a.turns.filter(function(t){return t.res&&t.res.ai;}).slice(-3).map(function(t){return {q:t.q,a:String(t.res.answer||'').slice(0,6000),ids:t.res.sources.map(function(s){return s.id;}).slice(0,20)};});
+  var turn={q:q,res:null,err:''};
+  a.turns.push(turn);a.turns=a.turns.slice(-20);a.q='';a.busy=true;
+  if(_mtOnPage())mtRender();
+  return _trpc('meetings.ask',{question:q,history:hist},'mutation').then(function(r){
+    if(!r||!Array.isArray(r.sources))throw new Error('The answer could not be read. Try again.');
+    turn.res=r;
+  }).catch(function(e){turn.err=String(e&&e.message||e);}).then(function(){a.busy=false;if(_mtOnPage()&&MT.open==null)mtRender();});
+}
+function mtAskClear(){MT.ask={q:'',turns:[],busy:false};mtRender();var el=document.getElementById('mt-ask-q');if(el)el.focus();}
+function mtAskCopy(i){
+  var t=MT.ask.turns[i],r=t&&t.res;if(!r)return;
+  var text=t.q+'\n\n'+String(r.answer||'').replace(/\*\*/g,'')+(r.sources.length?'\n\n'+r.sources.map(function(s){return '['+s.n+'] '+s.title+' ('+_mtWhen(s.at)+')';}).join('\n'):'');
+  try{navigator.clipboard.writeText(text).then(function(){_mtToast('Copied','The answer and its meetings are on the clipboard.','success');},function(){_mtToast('Could not copy','Select the text and copy it instead.','error');});}catch(_){_mtToast('Could not copy','Select the text and copy it instead.','error');}
+}
+/** From anywhere in the app (Ctrl+K, the assistant): the Meetings page, with the question asked or ready to type. */
+function mtAskGo(q){
+  MT.open=null;MT.detail=null;
+  if(_mtOnPage())mtRender();else if(typeof nav==='function')nav('meetings');
+  mtLoad().then(function(){
+    if(q)return mtAsk(q);
+    setTimeout(function(){var el=document.getElementById('mt-ask-q');if(el)el.focus();},60);
+  });
+}
+/** Open a meeting at the line a quote comes from. */
+function mtGoLine(id,text){
+  mtOpen(Number(id));
+  MT.tab='transcript';MT.hit={text:String(text||''),shown:false};mtRender();
+}
+function _mtSquash(s){return String(s||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().replace(/[^\p{L}\p{N}]+/gu,' ').trim();}
+function _mtHitLine(segs){
+  var w=MT.hit&&_mtSquash(MT.hit.text);if(!w)return -1;
+  return segs.findIndex(function(s){return _mtSquash(s.text).indexOf(w)>=0;});
+}
+function _mtShowHit(){
+  if(!MT.hit||MT.hit.shown)return;
+  var el=document.querySelector('#meetings-main .mt-turn.hit');if(!el)return;
+  MT.hit.shown=true;
+  // only the page scrolls: scrollIntoView would also push the whole app up, top bar and all
+  var box=el.parentElement;
+  while(box&&box!==document.body&&!(box.scrollHeight>box.clientHeight+1&&/auto|scroll/.test(getComputedStyle(box).overflowY)))box=box.parentElement;
+  if(!box||box===document.body)box=document.scrollingElement;
+  var b=el.getBoundingClientRect(),top=box===document.scrollingElement?0:box.getBoundingClientRect().top;
+  box.scrollTop+=b.top-top-(box.clientHeight-b.height)/2;
 }
 
 // ── Hedy (-349): a person's own Hedy account, both ways ────────────────────
@@ -1093,6 +1207,7 @@ function mtSpeechTest(){
     window._cmdpActions=function(){var list=oc();try{
       // ("Go to Meetings" is added for every page in LU_PAGES; only the action is ours)
       list.unshift({id:'mt-new',group:'Create',icon:'🎙',title:'Add a meeting (transcript or recording)',run:function(){mtNew();}});
+      list.unshift({id:'mt-ask',group:'Create',icon:'💬',title:'Ask your meetings a question',run:function(){mtAskGo();}});
     }catch(_){}return list;};
   }
   // The bell and the main search know about meetings (-350).
@@ -1150,6 +1265,7 @@ function mtSpeechTest(){
     var t=e.target,k=t&&t.getAttribute&&t.getAttribute('data-mt');
     if(k==='q'){MT.q=t.value;mtRender();}
     else if(k==='tq'){MT.tq=t.value;mtRender();}
+    else if(k==='ask')MT.ask.q=t.value;
   });
   document.addEventListener('change',function(e){
     var t=e.target,k=t&&t.getAttribute&&t.getAttribute('data-mt');
@@ -1163,6 +1279,7 @@ function mtSpeechTest(){
     }
   });
   document.addEventListener('keydown',function(e){
+    if(e.key==='Enter'&&!e.isComposing&&e.target&&e.target.id==='mt-ask-q'){e.preventDefault();mtAsk();return;}
     if(e.key!=='Escape')return;
     var ov=document.getElementById('mt-modal');
     if(ov&&!ov._busy){e.stopPropagation();mtCloseModal();}

@@ -17,6 +17,7 @@
  */
 import { calNames, eventsByDay, freeTime, outsideCals } from "./mcpCalendar";
 import { MAIL_TOOLS, mailTool } from "./mcpMail";
+import { MEETING_TOOLS, meetingTool } from "./mcpMeetings";
 import {
   ADD, CHANGE, DOW, PRIORITIES, READ, REMOVE, TASK_STATUSES, addDays, arr, clip, createdOf, createdText, dayOf, dowOf, findItem, holdsMedia, htmlToMd, isOpen, list, mdToHtml, obj, parseDay, plainText, priorityOf, quadrantOf, statusOf, str, taskLine, topLevel,
   type Stored, type ToolEnv, type ToolResult,
@@ -90,6 +91,7 @@ export const TOOLS = [
   { name: "track_time", title: "Time tracker", description: "Start or stop the timer on a task, or see what is running. To log past time, create_item type time_entry.", inputSchema: { type: "object", properties: { action: str("start, stop or status"), task: str("For start: the task's id or title"), note: str("For stop: what was done") }, required: ["action"] }, annotations: ADD },
   { name: "pay_bill", title: "Mark a bill paid", description: "Mark a bill as paid on the Money page. It is a record only: no money moves.", inputSchema: { type: "object", properties: { bill: str("The bill's id or name") }, required: ["bill"] }, annotations: ADD },
   { name: "about_me", title: "About the owner", description: "The owner's About me profile, which LevelUp keeps current from their own workspace: who they are, experience, goals, work in progress, people, how they work, what has happened lately, money in round numbers, email contacts, and how they like to be helped. Read it to understand the owner before planning, writing or advising. Read only: the owner changes it in the app (Settings, About me).", inputSchema: { type: "object", properties: { section: str("Only one section: identity, experience, goals, work, people, workflow, recent, money, mail or style") } }, annotations: READ },
+  ...MEETING_TOOLS,
   ...MAIL_TOOLS,
 ];
 export const TOOL_NAMES = new Set<string>(TOOLS.map((t) => t.name));
@@ -234,6 +236,7 @@ export async function runTool(name: string, a: Record<string, any>, env: ToolEnv
   // ── one named type ──
   const rest = (...drop: string[]) => Object.fromEntries(Object.entries(a).filter(([k, v]) => v !== undefined && !drop.includes(k)));
   if (MAIL_TOOLS.some((t) => t.name === name)) return mailTool(name, a, ctx);
+  if (MEETING_TOOLS.some((t) => t.name === name)) return meetingTool(name, a, ctx);
   if (name === "about_me") {
     const r: any = await ctx.env.data.call("aboutMe.get", undefined);
     const want = clip(a.section, 20).toLowerCase();
