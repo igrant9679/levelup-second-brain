@@ -6307,6 +6307,7 @@ function bulkAction(action){
     const removed=[];const cascades=[];
     ids.forEach(id=>{const i=D.tasks.findIndex(t=>t.id===id);if(i<0)return;removed.push({x:D.tasks[i],i});D.tasks.splice(i,1);});
     removed.forEach(r=>{try{cascades.push(_luCascadeDelete('task',r.x.id));}catch(_){}});
+    _luGoneOnPurpose('tasks',removed.map(r=>r.x.id));
     save('tasks');
     if(typeof _luUndoToast==='function')_luUndoToast('tasks',removed,removed.length+' task'+(removed.length===1?'':'s')+' deleted','',()=>{cascades.slice().reverse().forEach(c=>{try{c.undo();}catch(_){}});renderScreen(curScreen);});
   } else if(action==='project'){

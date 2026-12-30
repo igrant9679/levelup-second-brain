@@ -1838,6 +1838,7 @@ function _cleanupEmptyAutoProjects(){
   if(!toDelete.length){toast({type:'info',title:'No empty auto-synced projects to delete.'});return;}
   if(!confirm(`Delete ${toDelete.length} empty auto-synced project${toDelete.length===1?'':'s'}? This cannot be undone.\n\n${toDelete.slice(0,8).map(p=>'• '+(p.name||'(no name)')).join('\n')}${toDelete.length>8?`\n…and ${toDelete.length-8} more`:''}`))return;
   const delIds=new Set(toDelete.map(p=>String(p.id)));
+  _luGoneOnPurpose('projects',[...delIds]);
   D.projects=(D.projects||[]).filter(p=>!delIds.has(String(p.id)));
   // Also remove the deleted ids from any program's projectIds[].
   for(const prog of (D.programs||[])){
@@ -3103,6 +3104,7 @@ function _aiChatPushMessage(role,content){
   save('aiChat');
 }
 function _aiChatClear(){
+  _luGoneOnPurpose('aiChat',_aiChatHistory().map(m=>m&&m.id));
   D.aiChat=[];save('aiChat');
   const c=document.getElementById('ai-chat');if(c)c.innerHTML='';
   _renderAIChatHistory();
@@ -7630,6 +7632,7 @@ function deleteContact(id){
 function deleteSelectedContacts(){
   if(!_contactSelected.size){toast('No contacts selected');return;}
   if(!confirm(`Delete ${_contactSelected.size} contact(s)?`))return;
+  _luGoneOnPurpose('contacts',[..._contactSelected]);
   D.contacts=D.contacts.filter(c=>!_contactSelected.has(c.id));
   _contactSelected.clear();save('contacts');renderContacts();toast('🗑 Contacts deleted');
 }
@@ -12192,6 +12195,22 @@ function _luBaseGet(k){
   return _luBaseCache[k];
 }
 function _luBaseSet(k,m){_luBaseCache[k]=m;try{localStorage.setItem('lu_syncbase_'+k,JSON.stringify(m));}catch(_){}}
+// Deleted on purpose (-361). A list that is suddenly empty is normally a cache that failed to load, so
+// _luPushItems refuses to push it. A person who empties a list ("Empty the trash", every contact ticked and
+// deleted) looks the same, and the items came back. Whatever deletes several items at once after the person
+// asked for it says which: _luGoneOnPurpose(key, ids), before save(key). Only those ids, at the version this
+// device knew, may go. Kept in localStorage until the server has confirmed, so it also survives a reload.
+const _luGoneCache={};
+function _luGoneGet(k){
+  if(!_luGoneCache[k]){let m=null;try{m=JSON.parse(localStorage.getItem('lu_syncgone_'+k)||'null');}catch(_){}_luGoneCache[k]=(m&&typeof m==='object'&&!Array.isArray(m))?m:{};}
+  return _luGoneCache[k];
+}
+function _luGoneSet(k,m){_luGoneCache[k]=m;try{if(Object.keys(m).length)localStorage.setItem('lu_syncgone_'+k,JSON.stringify(m));else localStorage.removeItem('lu_syncgone_'+k);}catch(_){}}
+function _luGoneOnPurpose(k,ids){
+  const base=_luBaseGet(k)||{},m=Object.assign({},_luGoneGet(k));
+  (ids||[]).forEach(id=>{const h=base[String(id)];if(h)m[String(id)]=h;}); // one the server never had needs no delete
+  _luGoneSet(k,m);
+}
 function _luItemMap(arr){
   const m=new Map();
   (arr||[]).forEach(x=>{if(x&&x.id!=null&&x.id===x.id){const id=String(x.id);if(id&&!m.has(id))m.set(id,x);}});
@@ -12215,15 +12234,16 @@ function _luResolveConflict(k,sx,lx){
 function _luMerge3(k,srv,localArr,fallback){
   const base=_luBaseGet(k);
   const S=_luItemMap(srv),L=_luItemMap(localArr);
-  const choose=new Map();let push=false;const conflicts=[];
+  const choose=new Map();let push=false;const conflicts=[];const gone=_luGoneGet(k);
   S.forEach((sx,id)=>{
     const sh=_luHash(JSON.stringify(sx));
     const lx=L.get(id);
     // Not here locally → take the server's. Absence at load is NOT read as a
     // local delete: a cache that failed to save or load looks the same, and
     // guessing wrong would delete real items. In-session deletes are sent by
-    // _luPushItems the moment an item disappears from memory.
-    if(!lx){choose.set(id,sx);return;}
+    // _luPushItems the moment an item disappears from memory. One the person
+    // deleted on purpose (and nobody changed since) is still to be sent (-361).
+    if(!lx){if(gone[id]&&gone[id]===sh)push=true;else choose.set(id,sx);return;}
     const lh=_luHash(JSON.stringify(lx));
     if(lh===sh){choose.set(id,sx);return;}
     const b=base&&base[id];
@@ -12276,19 +12296,25 @@ async function _luPushItems(k){
   const curKeys=[...cur.keys()];
   const baseIds=Object.keys(base);
   // An empty list against a populated base is a cache that failed to load
-  // (the -217 iPhone notes trap), never a user deleting everything.
-  const wipe=!cur.size&&baseIds.length>=3;
-  if(wipe)console.warn('[appData] '+k+': refusing to push an empty list over '+baseIds.length+' synced items');
+  // (the -217 iPhone notes trap), unless the person deleted those items on
+  // purpose (_luGoneOnPurpose): those go, anything else stays.
+  const gone=_luGoneGet(k);
+  const missing=baseIds.filter(id=>!gone[id]).length;
+  const wipe=!cur.size&&missing>=3;
+  if(wipe)console.warn('[appData] '+k+': refusing to push an empty list over '+missing+' synced items');
   const upserts=[],deletes=[];
   cur.forEach((x,id)=>{const raw=JSON.stringify(x);const h=_luHash(raw);if(base[id]!==h)upserts.push({id,raw,baseHash:base[id]||null});});
-  if(!wipe)baseIds.forEach(id=>{if(!cur.has(id))deletes.push({id,baseHash:base[id]});});
+  baseIds.forEach(id=>{if(!cur.has(id)&&(!wipe||gone[id]))deletes.push({id,baseHash:base[id]});});
   const orderSig=_luHash(curKeys.join('\u0001'));
-  if(!upserts.length&&!deletes.length&&orderSig===_luOrderSig[k])return;
+  // Settled: it is back (Undo), or the server no longer has it or has a newer one.
+  const settle=still=>{const g=_luGoneGet(k),m={};let n=0;Object.keys(g).forEach(id=>{if(!cur.has(id)&&still[id])m[id]=g[id];else n++;});if(n)_luGoneSet(k,m);};
+  if(!upserts.length&&!deletes.length&&orderSig===_luOrderSig[k]){settle(base);return;}
   const res=await _trpc('appData.syncEntity',{kind:k,upserts,deletes,order:(wipe||_LU_OBJ_KEYS.has(k))?null:curKeys},'mutation');
   const nb=Object.assign({},base);
   (res&&res.applied||[]).forEach(a=>{nb[a.id]=a.hash;});
   (res&&res.deleted||[]).forEach(id=>{delete nb[id];});
   const conflicts=(res&&res.conflicts)||[];
+  {const left=Object.assign({},nb);conflicts.forEach(c=>{delete left[c.id];});settle(left);}
   if(conflicts.length){
     let kept=0;
     conflicts.forEach(c=>{

@@ -227,6 +227,7 @@ function _coachTrashRelink(t){
 function coachTrashEmpty(){
   var n=_coachTrash().length;if(!n)return;
   if(!confirm('Delete '+(n===1?'this item':'these '+n+' items')+' forever? They can’t be brought back.'))return;
+  _luGoneOnPurpose('coachTrash',_coachTrash().map(function(x){return x&&x.id;})); // or the empty list is taken for a broken copy (-361)
   D.coachTrash=[];_coachTrashSave();_coachRenderSettings();toast('Trash emptied');
 }
 function coachTrashRestore(ref){

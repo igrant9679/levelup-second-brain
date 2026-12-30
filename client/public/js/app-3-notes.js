@@ -2001,6 +2001,7 @@ function bulkNotesDelete(){
   _noteAutosaveNow();
   const ids=new Set(arr.map(n=>n.id));
   const gone=[];D.notes.forEach((n,i)=>{if(ids.has(n.id))gone.push({n,i});});
+  _luGoneOnPurpose('notes',[...ids]);
   D.notes=D.notes.filter(n=>!ids.has(n.id));
   if(_notesOpenId!=null&&gone.some(g=>String(g.n.id)===_notesOpenId))_notesRememberOpen(null);
   save('notes');toggleNotesBulkMode();renderNotes();
