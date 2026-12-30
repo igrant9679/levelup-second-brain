@@ -386,6 +386,28 @@ describe("sign-up from the membership website (real MySQL, real routes)", () => 
     expect(upd[upd.length - 1].workspaceId).toBe(MAYA_WS);
   });
 
+  it("PUT active after the membership ended reopens a workspace its owner had closed (-360); while it runs, nothing does", async () => {
+    fresh();
+    const mine = () => q("SELECT status, deletedAt FROM workspaces WHERE id = ?", [MAYA_WS]).then((r) => r[0]);
+    const put = (body: any) => call("PUT", "/api/provision/memberships/mp-sub-1001", body);
+    const link = async () => (await call("POST", "/api/provision/sign-in-links", { externalId: "mp-sub-1001" })).status;
+    const openId = (await userById(MAYA_ID)).openId;
+    await (await as(openId)).c.workspace.requestDelete({ confirmName: "Maya Films" });
+    await auditRows("workspace.delete_requested");
+    expect((await put({ status: "active" })).status).toBe(200);
+    expect((await mine()).status).toBe("deleted"); expect(await link()).toBe(409);
+    await put({ status: "expired" });
+    expect((await mine()).status).toBe("deleted");
+    const r = await put({ status: "active" });
+    expect(r.status).toBe(200);
+    expect(Object.keys(r.body)).toEqual(["membership"]); // the contract's answer, unchanged
+    expect(r.body.membership).toMatchObject({ workspaceId: MAYA_WS, status: "active", endedAt: null, readOnlyUntil: null });
+    expect(await mine()).toEqual({ status: "active", deletedAt: null });
+    await (await as(openId)).c.appData.load();
+    await (await as("m:pat")).c.appData.load();
+    expect(await link()).toBe(200);
+  });
+
   it("PUT plan, seats and email; seats count members and open invitations", async () => {
     fresh();
     const r = await call("PUT", "/api/provision/memberships/mp-sub-1001", { plan: "steward", seats: 3, email: "Maya@NewMail.example" });

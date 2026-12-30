@@ -28,6 +28,10 @@
  *     (queries only) and export, background jobs skip it, nothing is deleted
  *     (requireUser in trpc.ts, lockState in billing.ts, activeMemberIds in
  *     workspace.ts). `active` again restores it at once.
+ *   - CLOSED: a closed workspace stays closed whatever the website sends, with one
+ *     exception (-360): `active` after the membership had ENDED reopens one that
+ *     its owner closed, as it was left (reopenRenewed). One the operator closed
+ *     stays closed.
  *   - ENDED: `cancelled` and `expired` also start the 30 read-only days of the
  *     published terms (endedAt, readOnlyFrom). `past_due` and `paused` never do.
  *     After them the workspace is listed for the operator as due for deletion;
@@ -43,10 +47,10 @@
  * Never logged: the secret, a signature, a sign-in link or its token.
  */
 import crypto from "crypto";
-import { and, eq, inArray, isNull, sql } from "drizzle-orm";
+import { and, desc, eq, inArray, isNull, or, sql } from "drizzle-orm";
 import * as db from "../db";
 import { getDb } from "../db";
-import { users, workspaces, websiteMemberships, signinLinks } from "../../drizzle/schema";
+import { auditLog, users, workspaces, websiteMemberships, signinLinks } from "../../drizzle/schema";
 
 export const MEMBERSHIP_STATUSES = ["active", "past_due", "paused", "cancelled", "expired"] as const;
 export type MembershipStatus = (typeof MEMBERSHIP_STATUSES)[number];
@@ -444,7 +448,9 @@ export async function updateMembership(source: string, externalId: string, patch
   // renewal that arrives first saves it; one that arrives during the delete waits, then gets 404 (gone: sign up
   // again) or, if the delete takes longer than this, 409 (the website asks again).
   const { withNamedLock } = await import("./dbLock");
-  const r = await withNamedLock(membershipLock(known.workspaceId), 10, () => updateLocked(source, externalId, patch));
+  // Coming back from ended may reopen a closed workspace (-360), so there no lock = no change (409, the website asks again).
+  const back = isEndedStatus(known.status) && patch.status === "active";
+  const r = await withNamedLock(membershipLock(known.workspaceId), 10, () => updateLocked(source, externalId, patch), { required: back });
   if (r.acquired === false) throw new ProvisionError(409, "conflict", "LevelUp is busy with this membership's workspace. Try again in a moment.");
   return r.value;
 }
@@ -461,13 +467,75 @@ async function updateLocked(source: string, externalId: string, patch: { plan?: 
   if (patch.email !== undefined) set.email = patch.email.trim().toLowerCase();
   const conn: any = await getDb();
   if (!conn) throw new ProvisionError(500, "internal", "Database unavailable");
-  await conn.update(websiteMemberships).set(set).where(eq(websiteMemberships.workspaceId, before.workspaceId));
+  // both or neither: a renewal stored without its reopening would look like a routine update next time
+  const renewed = isEndedStatus(before.status) && patch.status === "active";
+  let reopened = false;
+  await conn.transaction(async (tx: any) => {
+    if (renewed) reopened = await reopenRenewed(tx, before.workspaceId);
+    await tx.update(websiteMemberships).set(set).where(eq(websiteMemberships.workspaceId, before.workspaceId));
+  });
   // a status change applies at once: the request gate, background jobs and invitations read these
   invalidateMembership(before.workspaceId);
   try { (await import("./workspace")).invalidateWorkspace(before.workspaceId); } catch { /* cache only */ }
+  if (reopened) {
+    console.log(`[membership] workspace ${before.workspaceId} was closed; its membership was renewed, so it is open again`);
+    await (await import("./audit")).audit(null, WS_REOPENED, { targetType: "workspace", targetId: before.workspaceId, detail: { why: "membership renewed" } });
+  }
   const after = await membershipOfWorkspace(before.workspaceId, true);
   if (!after) throw new ProvisionError(500, "internal", "The membership could not be read back");
   return { before, after };
+}
+
+// ── a renewal reopens a closed workspace (-360) ─────────────────────────────
+/** Audit log: a renewal reopened this workspace. */
+const WS_REOPENED = "workspace.reopened";
+/** Audit log: its data is about to be deleted. Written before the first row goes; no workspaceId, so the delete leaves it. */
+const WS_PURGE_STARTED = "workspace.purge_started";
+export async function markPurgeStarted(wsId: number): Promise<void> {
+  await (await import("./audit")).audit(null, WS_PURGE_STARTED, { targetType: "workspace", targetId: wsId });
+}
+
+/**
+ * Why a closed workspace is closed: the newest entry about it in the audit log, the only place that says who.
+ * `null` = the log doesn't tell (writing it never fails the action it records, so an entry can be missing).
+ */
+async function closedBy(conn: any, wsId: number): Promise<"owner" | "operator" | "purge" | null> {
+  // tenancy: platform — what happened to the one workspace of a signed call
+  const rows: any[] = await conn.select({ action: auditLog.action, detail: auditLog.detail }).from(auditLog).where(or(
+    and(eq(auditLog.action, "workspace.delete_requested"), eq(auditLog.workspaceId, wsId)),
+    and(inArray(auditLog.action, ["workspace.operator_delete", "workspace.operator_update", WS_REOPENED, WS_PURGE_STARTED]), eq(auditLog.targetType, "workspace"), eq(auditLog.targetId, String(wsId))),
+  )).orderBy(desc(auditLog.id));
+  for (const r of rows) {
+    if (r.action === "workspace.delete_requested") return "owner";
+    if (r.action === "workspace.operator_delete") return "operator";
+    if (r.action === WS_PURGE_STARTED) return "purge";
+    if (r.action === WS_REOPENED) return null; // open again since: whoever closed it after that isn't on record
+    let status: unknown = null;
+    try { status = JSON.parse(String(r.detail || "{}"))?.status; } catch { /* not about the status */ }
+    if (status === "active") return null;
+    if (status === "suspended") return "operator"; // only the operator can close a suspended one
+  }
+  return null;
+}
+
+/**
+ * A membership that had ended is active again: open its workspace if it was closed, exactly as it was
+ * left (closing removes nothing). Not one the operator closed, nor one whose data a delete has begun to
+ * remove. When the log doesn't say who closed it, it opens: that can be put right with a click, and
+ * leaving it closed deletes it for good. Runs in the renewal's transaction, under the membership's lock.
+ */
+async function reopenRenewed(tx: any, wsId: number): Promise<boolean> {
+  // tenancy: platform — the one workspace of a signed call
+  const [ws]: any[] = await tx.select({ status: workspaces.status }).from(workspaces).where(eq(workspaces.id, wsId)).limit(1);
+  if (ws?.status !== "deleted") return false;
+  const by = await closedBy(tx, wsId);
+  if (by === "operator" || by === "purge") {
+    // (console.error reaches the operator's error log: somebody is paying for a workspace they can't open)
+    console.error(`[membership] workspace ${wsId} stays closed although its membership was renewed: ${by === "operator" ? "the operator closed it" : "deleting it had already begun"}`);
+    return false;
+  }
+  // tenancy: platform — the same one workspace
+  return affected(await tx.update(workspaces).set({ status: "active", deletedAt: null }).where(and(eq(workspaces.id, wsId), eq(workspaces.status, "deleted")))) === 1;
 }
 
 // ── one-time sign-in links ──────────────────────────────────────────────────

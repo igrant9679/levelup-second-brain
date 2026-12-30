@@ -32,7 +32,14 @@ membership. A `claim` field in a signup body is ignored.
 |---|---|
 | `active` | fully usable |
 | `past_due`, `paused` | **paused**: its members are refused; its owner can still open and read everything (no changes) and export it; background jobs (digests, check-ins, syncs, AI) skip it; invitations can't be accepted; public file links stop. Nothing is deleted, however long it lasts. `active` again restores it at once. |
-| `cancelled`, `expired` | **ended**: paused in the same way, and **read-only for 30 days** from the day LevelUp is told (the published terms). `active` within that time, or later while the workspace still exists, restores it at once and clears the end date. After 30 days it is listed for LevelUp's operator as due for deletion. Nothing is deleted by itself: a person deletes it (a workspace that was also closed goes by itself 30 days after it was closed). Once deleted, every call about that membership answers 404; signing the member up again makes a new, empty workspace. |
+| `cancelled`, `expired` | **ended**: paused in the same way, and **read-only for 30 days** from the day LevelUp is told (the published terms). `active` within that time, or later while the workspace still exists, restores it at once and clears the end date, and reopens it if its owner had closed it (next section). After 30 days it is listed for LevelUp's operator as due for deletion. Nothing is deleted by itself: a person deletes it (a workspace that was also closed goes by itself 30 days after it was closed). Once deleted, every call about that membership answers 404; signing the member up again makes a new, empty workspace. |
+
+**A closed workspace.** Its owner (or LevelUp's operator) can close a workspace; it is deleted 30 days later. While the
+membership runs, nothing the website sends reopens it: not `active`, a plan, seats or an email. **A renewal does**: `active`
+for a membership that is `cancelled` or `expired` opens the workspace its owner had closed, as it was left, and it is no
+longer deleted. One the operator closed stays closed (the `PUT` still answers 200; sign-in links answer 409), and so does
+one whose deletion has begun. Renew with `PUT` on the **same** `externalId`: a signup never reopens a closed workspace
+(409 for the same id; another id makes a second, empty workspace, and the closed one is deleted on its day).
 
 **Send `cancelled` or `expired` only when the paid time is over**, because the 30 days start then. If `cancelled` is
 sent early and `expired` follows, the 30 days are counted again from the `expired` call. Repeating a status never moves

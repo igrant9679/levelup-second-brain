@@ -202,7 +202,9 @@ for deletion; the operator deletes it there (Delete…, by typing its name; at o
 no undo), never a timer. If one of its files can't be deleted nothing else is, and
 it opens again: fix the file storage, then try again. One that was also **closed**
 (by its owner, or with the operator's Close) goes by itself 30 days after it was
-closed; if a file can't be deleted it waits and is tried again every day. The owner
+closed; if a file can't be deleted it waits and is tried again every day. If its
+owner closed it and the ended membership is **renewed** before that day, it opens
+again as it was left; one the operator closed stays closed. The owner
 is emailed when it ends, 7 days before it is listed, and when it has been deleted.
 Seats count members plus open invitations. (Developers: the contract is
 `docs/integrations/meyousocial.md`.)

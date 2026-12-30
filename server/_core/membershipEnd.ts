@@ -14,7 +14,8 @@
  *
  * AN ENDED MEMBERSHIP DELETES NOTHING BY ITSELF: no timer calls deleteEndedWorkspace. A due
  * workspace waits, still readable, until a person acts. (One that was also closed, by its owner or
- * the operator, goes 30 days after it was closed, like every closed workspace.) Only `cancelled` and `expired` count (`past_due`
+ * the operator, goes 30 days after it was closed, like every closed workspace, unless a renewal has
+ * reopened it first: reopenRenewed in websiteMembership.ts, -360.) Only `cancelled` and `expired` count (`past_due`
  * and `paused` never start the days), and an ended membership with no known end
  * date is never due (websiteMembership.ts).
  */
@@ -25,7 +26,7 @@ import { appOrigin } from "./appOrigin";
 import { cancelSubscriptionNow, ownerContact } from "./billing";
 import { withNamedLock } from "./dbLock";
 import { claimSend, releaseSend, settleClaims } from "./sendLedger";
-import { ENDED_STATUSES, invalidateMembership, isEndedStatus, membershipByExternal, membershipLock, membershipSite, planLabel, READ_ONLY_DAYS, readOnlyFrom, stampMissingEndDates, type MembershipRow } from "./websiteMembership";
+import { ENDED_STATUSES, invalidateMembership, isEndedStatus, markPurgeStarted, membershipByExternal, membershipLock, membershipSite, planLabel, READ_ONLY_DAYS, readOnlyFrom, stampMissingEndDates, type MembershipRow } from "./websiteMembership";
 import { getWorkspace, invalidateWorkspace } from "./workspace";
 import { GRACE_DAYS } from "./workspaceAdmin";
 
@@ -240,6 +241,7 @@ async function deleteLocked(id: number, confirmName: string, now: Date): Promise
     throw new DeleteRefused(`One of its files could not be deleted, so it stopped there.${some} The workspace's data was not touched${was?.status === "deleted" ? "" : " and it is open to its owner again"}. Check LevelUp's file storage, then try again.`);
   }
   let rows = 0;
+  await markPurgeStarted(id); // from here a renewal doesn't open it again (-360)
   try { rows = (await (await import("./workspaceAdmin")).purgeWorkspace(id)).rows; }
   catch (e: any) {
     // some rows may be gone: it stays closed, and on the list, so that trying again finishes it
@@ -298,6 +300,7 @@ async function purgeClosedLocked(id: number, cutoff: Date, now: Date): Promise<"
     console.error(`[membership] closed workspace ${id}: file purge failed${ended ? ", so its data was not touched; the next daily run tries again" : ""}:`, e?.message || e);
     if (ended) return "kept";
   }
+  await markPurgeStarted(id); // from here a renewal doesn't open it again (-360)
   try { await (await import("./workspaceAdmin")).purgeWorkspace(id); }
   finally { invalidateMembership(id); }
 

@@ -22,13 +22,22 @@ Facts here were true when written; check the code before relying on one.
 
 **LIVE 2026-10-31:** -253..-255 + migration **0061** (`user_app_data.prefs` text → mediumtext; prefs outgrew 64 KB and every prefs save failed with "Sync to server failed … update user_app_data set prefs") pushed e5d370d, CI green, live -255. Next migration **0062**.
 
+**-360 (2026-12-29) — A renewal reopens a closed workspace.** No migration; APP_BUILD `2026-12-29-360`; next build **-361**, next migration **0076**.
+- Why: a member who closed their workspace and renewed within 30 days got the membership back but not the workspace: it stayed closed, "Open LevelUp" answered 409, and the timer deleted it on day 30 without a word.
+- **What reopens it:** the website's `active` for a membership that is `cancelled` or `expired` at that moment (`reopenRenewed` in `_core/websiteMembership.ts`). Not a routine `active`, plan, seats or email change, and not `past_due` / `paused` turning active. Under `lu_membership_<workspace>`, in one transaction with the renewal: both are stored or neither. For such a return the lock is required (without it: 409, the website asks again).
+- **Who closed it** is only in the audit log (`closedBy`): `workspace.delete_requested` = the owner, `workspace.operator_delete` = the operator, the newest entry decides. Closed by the operator: stays closed, still goes 30 days after it was closed, and a line lands in the error log. Not on record (writing the audit log never fails an action): it reopens, because the operator can close it again and a delete can't be undone.
+- **A delete that has begun is never reopened:** both deletes of an ended or closed membership workspace write `workspace.purge_started` before the first row goes. One stopped by a file, with its data whole, does reopen; the files already deleted don't come back.
+- **What comes back:** everything, since closing only sets `status` and `deletedAt`. Not: invitations and links that ran out, reminders and digests of the closed days, connections whose sign-in lapsed at Microsoft / Google meanwhile, a LevelUp Stripe subscription (closing cancels it; a website member has none).
+- The answer to the website is unchanged. MeYouSocial Accounts uses one id per person (`mys-u<WordPress user id>`), so a renewal is a `PUT` on the old membership. A **signup** for a closed one is still 409, and a signup with another id makes a second workspace and leaves the closed one to be deleted.
+- Tests: `membershipEnd.flow.test.ts` (37, real MySQL), one more through the signed routes in `provision.flow.test.ts`. Not verified: production, the real website.
+
 **-359 (2026-12-29) — The "deleted" email for a workspace that was closed.** No migration; APP_BUILD `2026-12-29-359`; next build **-360**, next migration **0076**.
 - Why: -357 emailed the owner only when the operator deleted the workspace. One that was closed goes 30 days later through the daily timer (`purgeDeletedWorkspaces`), without a word, though the published terms promise an email.
 - **Who gets it:** a workspace that came with a website membership whose status is `cancelled` or `expired` when the timer deletes it (closed first and ended later counts). Renewed, unpaid or paused, or no website membership: deleted as before, no email.
 - **How** (`purgeClosedMember` in `_core/membershipEnd.ts`): under `lu_membership_<workspace>`, the lock the website's updates and the operator's delete take, with the workspace and the membership read again inside it, so two deletes never both email and a reopened workspace stays. Sent after the delete; an email that fails is logged and undoes nothing (it isn't tried again; the delivery log has it).
 - **A file that can't be deleted** stops that one before its data: it stays closed, the error is logged, and the next daily run tries again. Before, the rows went anyway, and with them the only record of where the file was. Only for an ended membership.
 - The words say "It was closed on <day>", not "you closed it": the operator's Close button does the same thing.
-- Known: a renewal doesn't reopen a closed workspace, which still goes 30 days after it was closed. A file that can never be deleted (legacy `forge`) keeps its workspace until somebody looks at it.
+- Known: a renewal doesn't reopen a closed workspace, which still goes 30 days after it was closed (changed in -360). A file that can never be deleted (legacy `forge`) keeps its workspace until somebody looks at it.
 - Tests: `membershipEnd.flow.test.ts` (24, real MySQL). Not verified: production, real mail, real file storage.
 
 **-358 (2026-12-29) — Decision notes in the weekly review.** No migration; APP_BUILD `2026-12-29-358`; next build **-359**, next migration **0076**.

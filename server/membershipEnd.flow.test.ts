@@ -11,6 +11,8 @@
  *     overlap; the owner is emailed; a member who comes back starts empty
  *   the timer's delete of a closed workspace (-359): its owner is emailed once when the membership had
  *     ended, and only after the delete; a file that can't go stops that one until the next run
+ *   a renewal reopens a closed workspace (-360): only coming back from ended, only one its owner closed (or
+ *     nobody knows who), as it was left; never at the same time as a delete, nor after one has begun
  */
 import { describe, it, expect, beforeAll, afterAll, beforeEach, vi } from "vitest";
 import path from "path";
@@ -410,10 +412,10 @@ describe("after a website membership ends (real MySQL)", () => {
     expect(await wsRow(a.ws)).toBeUndefined(); expect(await wsRow(b.ws)).toBeUndefined();
   });
 
-  it("timer: renewed, unpaid or paused, or never a website membership: deleted as before, no email, and a file that can't go doesn't stop it", async () => {
+  it("timer: closed after a renewal, or unpaid or paused, or never a website membership: deleted as before, no email, and a file that can't go doesn't stop it", async () => {
     for (const s of ["active", "past_due", "paused", null]) {
       const a = await closedMember();
-      if (s) await set(a.ext, s); else { await conn.query("DELETE FROM website_memberships WHERE workspaceId = ?", [a.ws]); fresh(); }
+      if (s) { await set(a.ext, s); await closedAgo(a.ws, 31); } else { await conn.query("DELETE FROM website_memberships WHERE workspaceId = ?", [a.ws]); fresh(); }
       storageRefuses = `ws${a.ws}/f0`; storageGone.length = 0;
       const e = errors(); try { await timer(); } finally { e.done(); }
       expect(await wsRow(a.ws), String(s)).toBeUndefined();
@@ -533,5 +535,224 @@ describe("after a website membership ends (real MySQL)", () => {
       await conn.query("DELETE FROM website_memberships WHERE externalId = 'odd'");
       await conn.query("UPDATE workspaces SET status = ?, deletedAt = ? WHERE id = 1", [one.status, one.deletedAt]); fresh();
     }
+  });
+
+  // ── a renewal reopens a closed workspace (-360) ───────────────────────────
+  const openIdOf = async (id: number) => (await q("SELECT openId FROM users WHERE id = ?", [id]))[0].openId as string;
+  /** Wait for an audit entry (they are written after the answer has gone). */
+  const logged = async (action: string, col: "workspaceId" | "targetId", ws: number, want = 1) => {
+    for (let i = 0; i < 60; i++) { if ((await q(`SELECT id FROM audit_log WHERE action = ? AND ${col} = ?`, [action, String(ws)])).length >= want) return; await new Promise((r) => setTimeout(r, 50)); }
+    throw new Error(`no ${action} for ${ws}`);
+  };
+  type Space = { ws: number; name: string; ownerId: number };
+  /** The owner's own Close button, then the clock moved on `days` days. */
+  const ownerCloses = async (a: Space, days = 5, times = 1) => { await (await as(await openIdOf(a.ownerId))).workspace.requestDelete({ confirmName: a.name }); await logged("workspace.delete_requested", "workspaceId", a.ws, times); return closedAgo(a.ws, days); };
+  const operatorCloses = async (a: Space, days = 5, times = 1) => { await (await operator()).workspace.opDelete({ workspaceId: a.ws, confirmName: a.name }); await logged("workspace.operator_delete", "targetId", a.ws, times); return closedAgo(a.ws, days); };
+  /** Everything stored for a workspace, row by row, except what reopening is meant to change and the log. */
+  const contents = async (a: Space, people: number[]) => {
+    const out: Record<string, any> = {};
+    for (const k of Object.keys(await rowsOfWorkspace(a.ws, people))) {
+      const [table, col] = k.split("."); if (["audit_log", "website_memberships"].includes(table)) continue;
+      out[k] = await q(`SELECT * FROM \`${table}\` WHERE \`${col}\` IN (?)`, [col === "workspaceId" ? [a.ws] : people]);
+    }
+    const { status: _s, deletedAt: _d, updatedAt: _u, ...ws } = await wsRow(a.ws);
+    return { ...out, ws };
+  };
+  const isOpen = async (ws: number) => { const w = await wsRow(ws); return !!w && w.status === "active" && w.deletedAt === null; };
+
+  it("renewal: closed, then ended, then renewed: open again as it was left, usable, never deleted, no email", async () => {
+    const a = await filled();
+    // a teammate, and a second membership-free workspace is not touched
+    const t: any = await conn.query("INSERT INTO users (openId, name, email, loginMethod, role, passwordHash, workspaceId) VALUES (?, 'Tess Teammate', ?, 'email', 'user', 'x', ?)", [`email:t${a.ws}`, `t${a.ws}@example.com`, a.ws]);
+    const people = [a.ownerId, Number(t[0].insertId)], other = await filled(); fresh();
+    const before = await contents(a, people);
+    await ownerCloses(a, 25);
+    await expect((await as(await openIdOf(a.ownerId))).appData.load()).rejects.toThrow();
+    await set(a.ext, "expired"); await endedAgo(a.ws, 2);
+    const m = await M.updateMembership("meyousocial", a.ext, { status: "active", plan: "steward" }); // (no cache reset: it must apply at once)
+    expect(m.after).toMatchObject({ status: "active", plan: "steward", endedAt: null });
+    expect(await isOpen(a.ws)).toBe(true);
+    expect(await contents(a, people)).toEqual(before);
+    for (const id of people) await (await as(await openIdOf(id))).appData.load(); // owner and teammate are in
+    expect((await W.activeMemberIds()).has(a.ownerId)).toBe(true); // and background jobs see it again
+    fresh(); await timer(new Date(Date.now() + 60 * DAY));
+    expect(await isOpen(a.ws)).toBe(true); expect(await isOpen(other.ws)).toBe(true);
+    expect(storageGone).toEqual([]); expect(mail).toEqual([]);
+    expect(await q("SELECT workspaceId, actorUserId, detail FROM audit_log WHERE action = 'workspace.reopened' AND targetId = ?", [String(a.ws)])).toEqual([{ workspaceId: null, actorUserId: null, detail: '{"why":"membership renewed"}' }]);
+  });
+
+  it("renewal: ended, then closed by its owner, then renewed: open again, from cancelled as from expired, even past day 30", async () => {
+    for (const [status, days] of [["expired", 3], ["cancelled", 31]] as const) {
+      const a = await filled();
+      await set(a.ext, status); await endedAgo(a.ws, days + 1);
+      await ownerCloses(a, days);
+      await set(a.ext, "active");
+      expect(await isOpen(a.ws), status).toBe(true);
+      await timer(); expect(await isOpen(a.ws), status).toBe(true);
+    }
+  });
+
+  it("renewal: closed while the membership runs stays closed, whatever routine updates arrive, and is deleted on its day", async () => {
+    const a = await filled(); const closedAt = await ownerCloses(a, 20);
+    const routine = [{ status: "active" }, { status: "active", plan: "founder", seats: 9 }, { email: "new@example.com" }, { status: "past_due" }, { status: "active" }, { status: "paused" }, { status: "active" }];
+    for (const p of routine) { await M.updateMembership("meyousocial", a.ext, p); expect(await wsRow(a.ws), JSON.stringify(p)).toMatchObject({ status: "deleted", deletedAt: closedAt }); }
+    // ended, and an update that isn't a renewal: still closed
+    await set(a.ext, "expired");
+    for (const p of [{ plan: "member" }, { status: "expired" }, { status: "cancelled" }, { status: "past_due" }]) { await M.updateMembership("meyousocial", a.ext, p); expect((await wsRow(a.ws)).status).toBe("deleted"); }
+    await set(a.ext, "active"); // from past_due: a payment that came through, not a return from ended
+    expect(await wsRow(a.ws)).toMatchObject({ status: "deleted", deletedAt: closedAt });
+    fresh(); await timer(new Date(Date.now() + 11 * DAY));
+    expect(await wsRow(a.ws)).toBeUndefined(); expect(mail).toEqual([]);
+  });
+
+  it("renewal: one the operator closed stays closed and is logged; the newest closing decides; a suspended one stays suspended", async () => {
+    const a = await filled(), op = await operator();
+    await ownerCloses(a); await operatorCloses(a, 5); // (closed again by the operator)
+    await set(a.ext, "expired");
+    let e = errors(); try { await set(a.ext, "active"); } finally { e.done(); }
+    expect((await wsRow(a.ws)).status).toBe("deleted"); expect((await row(a.ws)).status).toBe("active");
+    expect(e.seen.join("\n")).toContain(`workspace ${a.ws} stays closed although its membership was renewed: the operator closed it`);
+    // the operator restores it (renaming it later says nothing about closing), its owner closes it: the owner's closing counts now
+    await op.workspace.opUpdate({ workspaceId: a.ws, status: "active" }); await logged("workspace.operator_update", "targetId", a.ws);
+    await ownerCloses(a, 5, 2);
+    await op.workspace.opUpdate({ workspaceId: a.ws, quotas: { ai: 5 } }); await logged("workspace.operator_update", "targetId", a.ws, 2);
+    await set(a.ext, "expired"); await set(a.ext, "active");
+    expect(await isOpen(a.ws)).toBe(true);
+    // the other way round: reopened, then closed by the operator
+    await operatorCloses(a, 5, 2); await set(a.ext, "expired");
+    e = errors(); try { await set(a.ext, "active"); } finally { e.done(); }
+    expect((await wsRow(a.ws)).status).toBe("deleted");
+    // suspended is not closed
+    const b = await member(); await set(b.ext, "expired");
+    await op.workspace.opUpdate({ workspaceId: b.ws, status: "suspended" }); fresh();
+    await set(b.ext, "active"); expect((await wsRow(b.ws)).status).toBe("suspended");
+    // the operator closed another workspace: that says nothing about this one
+    const c = await member(); await ownerCloses(c); await operatorCloses(await member()); await set(c.ext, "expired"); await set(c.ext, "active");
+    expect(await isOpen(c.ws)).toBe(true); expect(mail).toEqual([]);
+  });
+
+  it("renewal: when the log doesn't say who closed it, it opens; when the log can't be read, nothing changes and the website asks again", async () => {
+    const a = await filled(); await closedAgo(a.ws, 5); await set(a.ext, "expired");
+    await conn.query("RENAME TABLE audit_log TO audit_log_away");
+    const e = errors();
+    try { await expect(M.updateMembership("meyousocial", a.ext, { status: "active" })).rejects.toThrow(); }
+    finally { e.done(); await conn.query("RENAME TABLE audit_log_away TO audit_log"); }
+    fresh(); expect((await wsRow(a.ws)).status).toBe("deleted"); expect((await row(a.ws)).status).toBe("expired");
+    await set(a.ext, "active"); expect(await isOpen(a.ws)).toBe(true);
+  });
+
+  it("renewal: the reopening and the renewal are stored together or not at all", async () => {
+    const a = await filled(); await ownerCloses(a); await set(a.ext, "expired");
+    await conn.query("CREATE TRIGGER stop_m BEFORE UPDATE ON website_memberships FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'no'");
+    try { await expect(M.updateMembership("meyousocial", a.ext, { status: "active" })).rejects.toThrow(); } finally { await conn.query("DROP TRIGGER stop_m"); }
+    fresh(); expect((await wsRow(a.ws)).status).toBe("deleted"); expect((await row(a.ws)).status).toBe("expired");
+    await set(a.ext, "active"); expect(await isOpen(a.ws)).toBe(true);
+  });
+
+  it("renewal: the same message twice, one after the other or at once; closing it again afterwards holds", async () => {
+    const a = await filled(); await ownerCloses(a); await set(a.ext, "expired");
+    const go = () => M.updateMembership("meyousocial", a.ext, { status: "active" });
+    await Promise.all([go(), go()]); await go();
+    expect(await isOpen(a.ws)).toBe(true);
+    expect(await q("SELECT id FROM audit_log WHERE action = 'workspace.reopened' AND targetId = ?", [String(a.ws)])).toHaveLength(1);
+    fresh(); const closedAt = await ownerCloses(a, 5, 2);
+    await go(); await go();
+    expect(await wsRow(a.ws)).toMatchObject({ status: "deleted", deletedAt: closedAt });
+  });
+
+  it("renewal and the timer: first the renewal, and it stays; first the timer, and the renewal waits and finds it gone", async () => {
+    const { withNamedLock } = await import("./_core/dbLock");
+    const closed = async () => { const a = await filled(); await ownerCloses(a, 31); await set(a.ext, "expired"); await endedAgo(a.ws, 1); return a; };
+    // the timer has already picked it and waits for the lock while the renewal is stored
+    const a = await closed(); let run!: Promise<string>;
+    await withNamedLock(M.membershipLock(a.ws), 5, async () => {
+      run = E.purgeClosedMember(a.ws, new Date(Date.now() - 30 * DAY));
+      await new Promise((r) => setTimeout(r, 300));
+    }).then(() => set(a.ext, "active").catch((e: any) => e.status));
+    // whichever got the lock, it is whole or gone: never open and empty
+    const outcome = await run;
+    if (outcome === "kept") { expect(await isOpen(a.ws)).toBe(true); expect((await q("SELECT id FROM tasks WHERE userId = ?", [a.ownerId])).length).toBe(1); }
+    else expect(await wsRow(a.ws)).toBeUndefined();
+    mail.length = 0; storageGone.length = 0;
+    // the renewal first, for certain
+    const b = await closed(); await M.updateMembership("meyousocial", b.ext, { status: "active" });
+    await timer(); expect(await isOpen(b.ws)).toBe(true); expect(storageGone).toEqual([]);
+    // the timer first, for certain
+    const c = await closed(); let release!: () => void; storageWaits = new Promise((r) => { release = r; });
+    const deleting = timer(); await new Promise((r) => setTimeout(r, 500));
+    let settled = false;
+    const renewal = M.updateMembership("meyousocial", c.ext, { status: "active" }).then(() => "renewed", (e: any) => e.status).finally(() => { settled = true; });
+    await new Promise((r) => setTimeout(r, 400)); expect(settled).toBe(false);
+    release(); await deleting;
+    expect(await renewal).toBe(404); expect(await wsRow(c.ws)).toBeUndefined();
+    expect(await rowsOfWorkspace(c.ws, [c.ownerId])).toEqual({}); expect(mail.map((x) => x.to)).toEqual([c.email]);
+  });
+
+  it("renewal and the operator's delete: the same, either way round", async () => {
+    const op = await operator();
+    const closed = async () => { const a = await filled(); await ownerCloses(a, 5); await set(a.ext, "expired"); await endedAgo(a.ws, 30.1); return a; };
+    const a = await closed(); await M.updateMembership("meyousocial", a.ext, { status: "active" });
+    await expect(op.workspace.opDeleteEnded({ workspaceId: a.ws, confirmName: a.name })).rejects.toThrow(/hasn't ended/);
+    expect(await isOpen(a.ws)).toBe(true);
+    const b = await closed(); let release!: () => void; storageWaits = new Promise((r) => { release = r; });
+    const deleting = op.workspace.opDeleteEnded({ workspaceId: b.ws, confirmName: b.name }); await new Promise((r) => setTimeout(r, 500));
+    const renewal = M.updateMembership("meyousocial", b.ext, { status: "active" }).then(() => "renewed", (e: any) => e.status);
+    await new Promise((r) => setTimeout(r, 300)); release(); await deleting;
+    expect(await renewal).toBe(404); expect(await wsRow(b.ws)).toBeUndefined();
+  });
+
+  it("renewal after the delete: 404, and signing up again makes a new, empty workspace that has nothing to do with the old one", async () => {
+    const a = await filled(); await ownerCloses(a, 31); await set(a.ext, "expired"); await timer();
+    expect(await wsRow(a.ws)).toBeUndefined();
+    await expect(M.updateMembership("meyousocial", a.ext, { status: "active" })).rejects.toMatchObject({ status: 404 });
+    const r = await M.provision({ source: "meyousocial", externalId: a.ext, email: a.email, name: "Back again", plan: "member", status: "active", seats: 1 });
+    expect(r.workspace).toMatchObject({ created: true }); expect(r.workspace.id).not.toBe(a.ws);
+    expect(await q("SELECT id FROM tasks WHERE userId = ?", [r.ownerMemberId])).toEqual([]);
+  });
+
+  it("renewal: a delete that stopped half-way isn't opened half-empty; one stopped by a file, with its data whole, is", async () => {
+    const a = await filled(); await ownerCloses(a, 31); await set(a.ext, "expired");
+    await conn.query("CREATE TRIGGER stop_ws BEFORE DELETE ON website_memberships FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'no'");
+    let e = errors(); try { await timer(); } finally { e.done(); await conn.query("DROP TRIGGER stop_ws"); }
+    fresh(); expect((await wsRow(a.ws)).status).toBe("deleted");
+    e = errors(); try { await set(a.ext, "active"); } finally { e.done(); }
+    expect((await wsRow(a.ws)).status).toBe("deleted"); expect(e.seen.join("\n")).toContain("deleting it had already begun");
+    await timer(); expect(await wsRow(a.ws)).toBeUndefined(); // the next run finishes it
+    // the same from the operator's side, for one nobody had closed
+    const b = await due(), op = await operator();
+    await conn.query("CREATE TRIGGER stop_ws BEFORE DELETE ON website_memberships FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'no'");
+    e = errors(); try { await expect(op.workspace.opDeleteEnded({ workspaceId: b.ws, confirmName: b.name })).rejects.toThrow(/part-way/); fresh(); } finally { await conn.query("DROP TRIGGER stop_ws"); }
+    try { await set(b.ext, "active"); } finally { e.done(); }
+    expect((await wsRow(b.ws)).status).toBe("deleted");
+    const c = await filled(); await ownerCloses(c, 31); await set(c.ext, "expired"); storageRefuses = `ws${c.ws}/f1`;
+    e = errors(); try { await timer(); } finally { e.done(); }
+    await set(c.ext, "active");
+    expect(await isOpen(c.ws)).toBe(true); expect((await q("SELECT id FROM tasks WHERE userId = ?", [c.ownerId])).length).toBe(1);
+  });
+
+  it("renewal: without the lock a return from ended changes nothing (409, the website asks again); a routine update still goes through", async () => {
+    const { _setLockProviderForTests } = await import("./_core/dbLock");
+    const a = await filled(); await ownerCloses(a); await set(a.ext, "expired");
+    const b = await member();
+    _setLockProviderForTests(async () => null);
+    try {
+      await expect(M.updateMembership("meyousocial", a.ext, { status: "active" })).rejects.toMatchObject({ status: 409 });
+      expect((await M.updateMembership("meyousocial", b.ext, { status: "active", plan: "founder" })).after.plan).toBe("founder");
+    } finally { _setLockProviderForTests(null); }
+    fresh(); expect((await wsRow(a.ws)).status).toBe("deleted"); expect((await row(a.ws)).status).toBe("expired");
+  });
+
+  it("the website's signup: repeated for a closed one it is 409, a new id makes a second workspace and leaves the closed one", async () => {
+    const a = await filled(); await ownerCloses(a, 31); await set(a.ext, "expired");
+    const signup = (externalId: string) => M.provision({ source: "meyousocial", externalId, email: a.email, name: "Back again", plan: "member", status: "active", seats: 1 });
+    await expect(signup(a.ext)).rejects.toMatchObject({ status: 409 });
+    expect((await wsRow(a.ws)).status).toBe("deleted"); expect((await row(a.ws)).status).toBe("expired");
+    const r = await signup(`${a.ext}-new`);
+    expect(r.workspace.id).not.toBe(a.ws); expect((await wsRow(a.ws)).status).toBe("deleted");
+    await timer();
+    expect(await wsRow(a.ws)).toBeUndefined(); expect(await isOpen(r.workspace.id)).toBe(true);
+    // once the renewal has reopened one, the repeated signup answers with that workspace again
+    const b = await filled(); await ownerCloses(b); await set(b.ext, "expired"); await set(b.ext, "active");
+    expect((await M.provision({ source: "meyousocial", externalId: b.ext, email: b.email, name: "B", plan: "member", status: "active" })).workspace).toMatchObject({ id: b.ws, created: false });
   });
 });
