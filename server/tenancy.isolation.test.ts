@@ -706,6 +706,19 @@ describe("two workspaces stay apart (real MySQL)", () => {
     expect(known.has("avery@alpha-corp.test")).toBe(false);
   });
 
+  it("decision notes (-358): the weekly review reads the person's own, not a teammate's or another company's", async () => {
+    const { readDecisions } = await import("./_core/decisionNotes");
+    const db = await (await import("./db")).getDb();
+    const raw = (id: number, title: string, noteType: string) => JSON.stringify({ id, title, noteType, createdAt: "2026-12-28T15:00:00.000Z", decision: { choice: "c", rationale: "r" } });
+    const add = (userId: number, id: number, title: string, noteType = "Decision") => conn.query("INSERT INTO notes (userId, noteId, title, raw) VALUES (?,?,?,?)", [userId, String(id), title, raw(id, title, noteType)]);
+    await add(P.aOwner.id, 9801, "own decision"); await add(P.aOwner.id, 9802, "own note", "Note");
+    await add(P.aMember.id, 9803, "teammate decision"); await add(P.bOwner.id, 9804, "other company decision");
+    const week = (id: number) => readDecisions(db, id, "2026-12-23", "2026-12-29", "America/New_York");
+    expect((await week(P.aOwner.id)).made).toMatchObject([{ title: "own decision", choice: "c", why: "r", day: "2026-12-28" }]);
+    expect((await week(P.bOwner.id)).made.map((x) => x.title)).toEqual(["other company decision"]);
+    await conn.query("DELETE FROM notes WHERE noteId IN ('9801','9802','9803','9804')");
+  });
+
   it("names: the same display name in two companies never links them", async () => {
     // Somebody in B is renamed to exactly A's owner's name.
     await conn.query("UPDATE users SET name = ? WHERE id = ?", ["Avery Alpha", P.bMember.id]);

@@ -257,7 +257,7 @@ Toggle **🎯 OKR** in the Goals toolbar to switch to OKR view. Objectives are y
 
 ### AI Features
 - **✨ Progress** — generates a plain-English progress narrative for each goal
-- **📅 Review** — auto-populates a weekly review template with data from tasks, habits, and calendar
+- **📅 Review** — shows the week: tasks done, the decisions you wrote down and why, what is overdue, habits and mood
 - **🔗 Align** — analyses whether your daily tasks are actually moving your top-level goals forward`,
   },
   {

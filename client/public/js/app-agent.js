@@ -408,7 +408,7 @@ var LU_AGENT_TOOLS=[
   {name:'search',kind:'read',sig:'search{query,limit?}',desc:'Keyword search across notes, tasks, journal, ideas, opportunities. Returns ids you can act on.',
     run:function(a){var hits=[];try{hits=_gatherRelevantContent(String(a.query||''),{limit:Math.min(parseInt(a.limit,10)||10,20),maxBodyChars:160});}catch(e){return {ok:false,error:'search failed: '+e.message};}
       return {ok:true,summary:'Searched "'+_agentStr(a.query,40)+'": '+hits.length+' hit(s)',data:hits.map(function(h){return {type:h.type,id:h.id,title:h.title,snippet:_agentStr(h.snippet,160)};})};}},
-  {name:'list',kind:'read',sig:'list{entity,filter?,limit?}  entity∈tasks|projects|programs|goals|habits|notes|ideas|contacts|opportunities|mindmaps|journal|events|bills|accounts|transactions|budgets|savings|reports|pages  filter∈open|overdue|today|myday|done|inbox|active|recent|week|month',
+  {name:'list',kind:'read',sig:'list{entity,filter?,limit?}  entity∈tasks|projects|programs|goals|habits|notes|ideas|contacts|opportunities|mindmaps|journal|events|bills|accounts|transactions|budgets|savings|reports|pages  filter∈open|overdue|today|myday|done|inbox|active|recent|week|month, notes: decisions (this week’s, and those to look back on)',
     desc:'List items with ids (compact).',
     run:function(a){return _agentList(a);}},
   {name:'get',kind:'read',sig:'get{entity,id}',desc:'One item in detail (id or name).',run:function(a){return _agentGet(a);}},
@@ -579,11 +579,13 @@ var LU_AGENT_TOOLS=[
       else{n.body=(n.body||'')+(n.body?'\n\n':'')+text;n.bodyHtml=(n.bodyHtml||'')+add;n.updated=n.updatedAt=new Date().toISOString();}
       save('notes');var undo=_agentPushUndo('append to note "'+n.title+'"',function(){Object.assign(n,snap);save('notes');});
       return {ok:true,summary:'Appended to note "'+n.title+'"',ref:{type:'note',id:n.id},undo:undo};}},
-  {name:'update_note',kind:'write',sig:'update_note{id,title?,body?,tags?,starred?,pinned?}',desc:'Edit a note (body replaces the whole text).',
+  {name:'update_note',kind:'write',sig:'update_note{id,title?,body?,tags?,starred?,pinned?,why?,outcome?}',desc:'Edit a note (body replaces the whole text). why / outcome: the reason for a Decision note and how it turned out.',
     describe:function(a){return 'Update note '+a.id;},
-    run:function(a){var r=_agentFind(D.notes||[],a.id,'title');var need=_agentNeed(r,'notes');if(need)return need;var n=r.item;var snap=_agentSnapshot(n);
+    run:function(a){var r=_agentFind(D.notes||[],a.id,'title');var need=_agentNeed(r,'notes');if(need)return need;var n=r.item;if((a.why!=null||a.outcome!=null)&&!_noteIsDecision(n))return {ok:false,error:'why and outcome are for Decision notes only.'};var snap=_agentSnapshot(n);
       if(a.title!=null)n.title=_agentStr(a.title,300);if(a.body!=null){if(typeof _noteSetMd==='function')_noteSetMd(n,String(a.body));else{n.body=String(a.body);try{n.bodyHtml=typeof renderMd==='function'?renderMd(n.body):'';}catch(_){}}}
-      if(a.tags!=null)n.tags=_agentArr(a.tags);if(a.starred!=null)n.starred=!!a.starred;if(a.pinned!=null)n.pinned=!!a.pinned;n.updated=n.updatedAt=new Date().toISOString();
+      if(a.tags!=null)n.tags=_agentArr(a.tags);if(a.starred!=null)n.starred=!!a.starred;if(a.pinned!=null)n.pinned=!!a.pinned;
+      if(a.why!=null||a.outcome!=null){n.decision=Object.assign({},n.decision||{});if(a.why!=null)n.decision.rationale=_agentStr(a.why,4000);if(a.outcome!=null)n.decision.actualOutcome=_agentStr(a.outcome,4000);}
+      n.updated=n.updatedAt=new Date().toISOString();
       save('notes');var undo=_agentPushUndo('edit note "'+n.title+'"',_agentFieldUndoFn('notes',n,snap));
       return {ok:true,summary:'Updated note "'+n.title+'"',ref:{type:'note',id:n.id},undo:undo};}},
 
@@ -813,7 +815,8 @@ function _agentList(a){
     case 'clusters':case 'cluster':rows=(D.clusters||[]).map(function(c){var pj=new Set(c.projectIds||[]);var n=(D.tasks||[]).filter(function(x){return String(x.clusterId)===String(c.id)||(x.projectId&&pj.has(x.projectId));});return {id:c.id,name:c.name,icon:c.icon,projects:(c.projectIds||[]).length,tasks:n.length,open:n.filter(function(x){return x.status!=='Done';}).length};});break;
     case 'goals':case 'goal':rows=(D.goals||[]).filter(function(g){return f==='active'?(g.status||'Active')==='Active':true;}).map(function(g){return {id:g.id,title:g.title,status:g.status,pct:g.pct||0,dueDate:g.dueDate||'',category:g.category,milestones:(g.milestones||[]).length};});break;
     case 'habits':case 'habit':rows=(D.habits||[]).map(function(h){return {id:h.id,title:h.title,cadence:h.cadence,streak:h.streak||0,doneToday:!!h.doneToday,status:h.status};});break;
-    case 'notes':case 'note':rows=(D.notes||[]).filter(function(n){return !n.archived;}).slice().sort(function(p,q){return String(q.createdAt||'').localeCompare(String(p.createdAt||''));}).map(function(n){return {id:n.id,title:n.title,tags:(n.tags||[]).slice(0,5),noteType:n.noteType||'Note',chars:String(n.body||n.bodyHtml||'').length};});break;
+    case 'notes':case 'note':if(f==='decisions'){var dw=_decisionsFor(_ymd(new Date(Date.now()-6*86400000)),today);var dr=function(k){return function(x){return {id:x.id,title:x.title,when:k,day:x.day,decided:x.choice,why:x.why,lookBackOn:x.reviewDate};};};rows=dw.made.map(dr('this week')).concat(dw.due.map(dr('to look back on')));label='decisions';break;}
+      rows=(D.notes||[]).filter(function(n){return !n.archived;}).slice().sort(function(p,q){return String(q.createdAt||'').localeCompare(String(p.createdAt||''));}).map(function(n){return {id:n.id,title:n.title,tags:(n.tags||[]).slice(0,5),noteType:n.noteType||'Note',chars:String(n.body||n.bodyHtml||'').length};});break;
     case 'ideas':case 'idea':rows=(D.ideas||[]).map(function(i){return {id:i.id,title:i.title,stage:i.stage,idea_type:i.idea_type,ice:(i.ice_impact||0)+'/'+(i.ice_confidence||0)+'/'+(i.ice_ease||0)};});break;
     case 'contacts':case 'contact':rows=(D.contacts||[]).map(function(c){return {id:c.id,name:c.name,company:c.company||'',title:c.title||'',email:c.email||''};});break;
     case 'opportunities':case 'opportunity':case 'deals':case 'pipeline':rows=(D.opportunities||[]).filter(function(o){return f==='open'?o.status==='open':true;}).map(function(o){return {id:o.id,name:o.name,account:o.accountName,stage:o.stage,value:o.value,closeDate:o.closeDate||'',status:o.status};});break;

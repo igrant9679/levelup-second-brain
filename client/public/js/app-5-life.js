@@ -86,6 +86,7 @@ function aiWeeklyReview(){
     </div>
   </div>
   ${tasksDone.length?`<div style="margin-bottom:10px"><div style="font-size:11px;font-weight:600;margin-bottom:4px">✅ Wins this week</div>${tasksDone.slice(0,5).map(t=>`<div style="font-size:11px;color:var(--t2);padding:2px 0">• ${esc(t.title)}</div>`).join('')}${tasksDone.length>5?`<div style="font-size:11px;color:var(--t3)">+${tasksDone.length-5} more</div>`:''}</div>`:''}
+  ${_decisionReviewHtml(_decisionsFor(weekDates[0],weekDates[6]))}
   ${overdueTasks.length?`<div style="margin-bottom:10px"><div style="font-size:11px;font-weight:600;margin-bottom:4px;color:var(--warn)">⚠️ Overdue tasks (${overdueTasks.length})</div>${overdueTasks.slice(0,3).map(t=>`<div style="font-size:11px;color:var(--t2);padding:2px 0">• ${esc(t.title)} (due ${fmtDate(t.due)})</div>`).join('')}</div>`:''}
   ${activeGoals.length?`<div style="margin-bottom:10px"><div style="font-size:11px;font-weight:600;margin-bottom:4px">🎯 Active Goals</div>${activeGoals.slice(0,4).map(g=>`<div style="display:flex;justify-content:space-between;font-size:11px;padding:2px 0"><span>${esc(g.title)}</span><span style="color:var(--ach);font-weight:600">${g.pct||0}%</span></div>`).join('')}</div>`:''}
   <div style="display:flex;gap:8px;margin-top:10px">

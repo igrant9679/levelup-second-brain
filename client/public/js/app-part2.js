@@ -419,7 +419,7 @@ function renderSettingsHTML(){
   <!-- Weekly Review (server-side) -->
   <div id="weekly-review-panel" style="margin-bottom:16px;padding:12px;background:var(--s2);border-radius:8px;border:1px solid var(--brd)">
     <div style="font-size:12px;font-weight:600;margin-bottom:4px">📊 Weekly Review Email</div>
-    <p style="font-size:11px;color:var(--t3);margin-bottom:8px">Late-week recap email: what shipped this past week, what's overdue / carrying over, what's coming next week — across ${_luCF()} + ${_luLSI()} + Personal. Includes an AI-generated reflection (if an AI key is configured).</p>
+    <p style="font-size:11px;color:var(--t3);margin-bottom:8px">Late-week recap email: what shipped this past week, what you decided and why (your Decision notes), what's overdue / carrying over, what's coming next week — across ${_luCF()} + ${_luLSI()} + Personal. Includes an AI-generated reflection (if an AI key is configured).</p>
     <div id="weekly-review-body" style="font-size:11px;color:var(--t2)"><span class="lu-skel" role="status" aria-label="Loading"><i></i><i></i><i></i></span></div>
   </div>
 

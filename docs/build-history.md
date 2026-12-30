@@ -22,6 +22,15 @@ Facts here were true when written; check the code before relying on one.
 
 **LIVE 2026-10-31:** -253..-255 + migration **0061** (`user_app_data.prefs` text → mediumtext; prefs outgrew 64 KB and every prefs save failed with "Sync to server failed … update user_app_data set prefs") pushed e5d370d, CI green, live -255. Next migration **0062**.
 
+**-358 (2026-12-29) — Decision notes in the weekly review.** No migration; APP_BUILD `2026-12-29-358`; next build **-359**, next migration **0076**.
+- Why: a request on the website's queue ("the same question gets re-decided twice and the reason is lost by Friday"). A Decision note kept its choice and reason in `note.decision`, but nothing ever showed them again, not even the note's own page.
+- **Shown in:** the 📅 Review on Goals, the coach's weekly review, the coach session, and the weekly email. Each lists what was decided that week and why, then "How did these decisions turn out?": earlier ones whose *look back on* day has come with no outcome written. Nothing appears when there are none. No reason filled in = the question, else the start of the note's text, else it says none is written down.
+- **The rules live twice** and must stay equal: `_core/decisionNotes.ts` (email) and `_decisionInfo` / `_decisionsFor` in `app-3-notes.js`; `decisionNotes.test.ts` runs both over the same notes.
+- **The note's page** has the decision's fields (`_noteDecisionHtml`, saved one at a time by `setNoteDecision`). A note turned into a Decision later gets `decidedAt` and counts from that day (not when Claude's connector changes the type: it counts from the day it was made).
+- The AI is given the decisions and told not to repeat them or suggest deciding one again; the list itself never depends on the AI. The assistant: `list` notes with filter `decisions`, `update_note` with `why` / `outcome`.
+- Only a person's own notes, never shared ones. Not included: decisions in a project's log (`pm_records`) and idea verdicts (`D.decisions`, which is never saved).
+- Tests: `decisionNotes.test.ts` (12, the last three a whole email pass), one in `tenancy.isolation` (real MySQL). Not verified: the email in a real inbox, a real AI answer.
+
 **-357 (2026-12-29) — After a membership ends.** Migration **0075** (`website_memberships.endedAt`); APP_BUILD `2026-12-29-357`; next build **-358**, next migration **0076**. Pushed 2026-12-29 (3b2ef87).
 - Why: the published meyousocial.com Terms, section 17: 30 days read-only after a membership ends, then the workspace's data and every stored key are deleted and the deletion is confirmed by email.
 - **When it ended:** `cancelled` and `expired` set `endedAt`; `past_due` and `paused` never do; `active` clears it. Repeating a status doesn't move it; cancelled then expired counts from the expiry. The migration fills nothing in: an ended row without a date is never due, and the notices job gives it today's date, so the 30 days of memberships that had already ended start at release. The website also sends `expired` when a member takes LevelUp off their tools.

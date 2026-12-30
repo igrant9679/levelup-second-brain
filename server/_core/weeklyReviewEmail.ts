@@ -3,6 +3,7 @@
  *
  * Friday afternoon (or whenever the user picks) summary email:
  *   - What shipped this week (Done with completedAt in the last 7 days)
+ *   - What was decided, and why (Decision notes, -358: decisionNotes.ts)
  *   - What's still open and overdue (carryover risk)
  *   - What's coming next week (due in next 7 days)
  *   - Per-source split (Personal / CF / LSI)
@@ -34,6 +35,7 @@ import { prefsRows, fullRow } from "./prefsScan";
 import { job, isShuttingDown } from "./lifecycle";
 import { CF_LABELS, labelsFor, type SourceLabels } from "./labels";
 import { appOrigin } from "./appOrigin";
+import { readDecisions, decisionsHtml, type DecisionWeek } from "./decisionNotes";
 
 interface WeeklyPref {
   enabled?: boolean;
@@ -109,6 +111,7 @@ interface BuiltRows {
   overdue: WeeklyRow[];        // Open and past due
   nextWeek: WeeklyRow[];       // Open, due in next 7 days
   totalOpen: number;
+  decisions: DecisionWeek;     // Decision notes: made this week, and to look back on
   // PM augmentations (May 25 follow-up):
   programs: ProgramRow[];      // Per-program rollup for portfolio recap
   briefingHeadline: string | null; // Latest AI Portfolio Briefing headline (if any)
@@ -262,7 +265,12 @@ async function buildRowsForUser(
   const briefingHeadline = latest?.briefing?.headline ? String(latest.briefing.headline).slice(0, 400) : null;
   const briefingDateISO = latest?.dateISO || null;
 
-  return { shipped, overdue, nextWeek, totalOpen, programs: programRows, briefingHeadline, briefingDateISO };
+  // The email still goes out when the notes can't be read.
+  let decisions: DecisionWeek = { made: [], due: [] };
+  try { decisions = await readDecisions(db, userId, weekStartStr, todayStr, tz); }
+  catch (err) { console.warn('[weekly-review] decisions skipped:', (err as Error).message); }
+
+  return { shipped, overdue, nextWeek, totalOpen, decisions, programs: programRows, briefingHeadline, briefingDateISO };
 }
 
 /**
@@ -282,10 +290,11 @@ async function generateAIBlock(rows: BuiltRows, L: SourceLabels = CF_LABELS): Pr
       shipped: rows.shipped.slice(0, 20).map(r => ({ s: r.source, t: r.title, c: r.completedAt })),
       overdue: rows.overdue.slice(0, 20).map(r => ({ s: r.source, t: r.title, due: r.due })),
       nextWeek: rows.nextWeek.slice(0, 20).map(r => ({ s: r.source, t: r.title, due: r.due, pri: r.priority })),
+      decisions: rows.decisions.made.slice(0, 10).map(d => ({ t: d.title, decided: d.choice, why: d.why })),
     };
     const sys = `You are a productivity coach writing a brief weekly reflection for ${L.audience}.
 
-Read the week's shipped / overdue / next-week task lists and return STRICTLY a JSON object (no markdown, no prose) with two keys:
+Read the week's shipped / overdue / next-week task lists and the decisions made (listed to the reader separately: do not suggest deciding one of them again, and never make up a reason), and return STRICTLY a JSON object (no markdown, no prose) with two keys:
 1. "reflection": 3-4 sentences (under 80 words) that acknowledge the most meaningful wins, flag the single biggest carryover risk, and name the one highest-leverage thing to start next week.
 2. "picks": an array of exactly 3 objects, each {"title":"<exact task title from input>","source":"<personal|CF|LSI>","reason":"<one short sentence why this matters next week>"}. Choose from the overdue + nextWeek arrays. Pick high-leverage items, not busy work. Use exact titles as they appear in the input.`;
     // workspace provider + key, counted against the daily AI allowance (Audit 3)
@@ -372,6 +381,7 @@ function renderWeeklyHtml(name: string, rows: BuiltRows, ai: AIBlock, financeHtm
   ${picksHtml}
   <h2 style="font-size:15px;color:#10b981;border-bottom:2px solid #10b981;padding-bottom:4px;margin:20px 0 6px">✅ Shipped this week <span style="color:#9ca3af;font-weight:400;font-size:12px">(${rows.shipped.length})</span></h2>
   ${rowsHtml(rows.shipped, "Nothing marked done this week — make sure you're stamping completedAt as you ship.", L)}
+  ${decisionsHtml(rows.decisions)}
   <h2 style="font-size:15px;color:#dc2626;border-bottom:2px solid #dc2626;padding-bottom:4px;margin:20px 0 6px">⚠ Overdue / carryover <span style="color:#9ca3af;font-weight:400;font-size:12px">(${rows.overdue.length})</span></h2>
   ${rowsHtml(rows.overdue, 'Nothing overdue. Clean slate.', L)}
   <h2 style="font-size:15px;color:#1f6feb;border-bottom:2px solid #1f6feb;padding-bottom:4px;margin:20px 0 6px">📅 Next 7 days <span style="color:#9ca3af;font-weight:400;font-size:12px">(${rows.nextWeek.length})</span></h2>
@@ -429,7 +439,7 @@ export async function processWeeklyReview(opts?: { userId?: number; force?: bool
       // Send the review even on a quiet week — knowing "nothing happened" is
       // also a signal. Only skip if the user has literally no open tasks AND
       // shipped nothing AND has nothing upcoming.
-      const totallyEmpty = !built.shipped.length && !built.overdue.length && !built.nextWeek.length && built.totalOpen === 0;
+      const totallyEmpty = !built.shipped.length && !built.overdue.length && !built.nextWeek.length && built.totalOpen === 0 && !built.decisions.made.length && !built.decisions.due.length;
       if (totallyEmpty) {
         skipped++; // the claim stays: nothing to say this week
         continue;
@@ -444,7 +454,7 @@ export async function processWeeklyReview(opts?: { userId?: number; force?: bool
         to: recipient,
         subject: `📊 Weekly review — ${built.shipped.length} shipped, ${built.overdue.length} overdue, ${built.nextWeek.length} ahead`,
         html,
-        text: `Weekly review: ${built.shipped.length} shipped, ${built.overdue.length} overdue, ${built.nextWeek.length} in next 7 days. Open https://levelupnow.tools/`,
+        text: `Weekly review: ${built.shipped.length} shipped, ${built.overdue.length} overdue, ${built.nextWeek.length} in next 7 days${built.decisions.made.length ? `, ${built.decisions.made.length} decided` : ''}. Open https://levelupnow.tools/`,
         senderUserId: null,
         recipientUserId: row.userId,
       });

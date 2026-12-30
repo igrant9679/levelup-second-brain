@@ -711,6 +711,68 @@ function _noteTypeOptions(cur){
   const list=_NOTE_TYPES.slice();if(cur&&!list.includes(cur))list.push(cur);
   return list.map(t=>`<option value="${esc(t)}" ${t===cur?'selected':''}>${esc(t)}</option>`).join('');
 }
+// ── Decision notes in the weekly review (build -358) ─────────────────────
+// What was decided and why (n.decision: the New Note form, this page or Claude
+// fill it in), for both weekly reviews, the coach and the note's own page. The
+// review email has the same rules in server/_core/decisionNotes.ts;
+// decisionNotes.test.ts runs both over the same notes.
+function _noteIsDecision(n){return !!n&&!n.archived&&_noteTypeCanon(n.noteType)==='Decision';}
+function _decisionInfo(n){
+  const one=v=>String(v==null?'':v).replace(/\s+/g,' ').trim();
+  const cut=(v,max)=>v.length>max?v.slice(0,max-1).trimEnd()+'…':v;
+  const d=n&&n.decision&&typeof n.decision==='object'?n.decision:{};
+  // No reason filled in: the start of the note itself.
+  const text=one(String(n.body||n.bodyHtml||'').replace(/<[^>]+>/g,' ').replace(/&nbsp;/g,' ').replace(/[#*_>`]+|\[\[|\]\]/g,' '));
+  const review=one(d.reviewDate);
+  return {id:n.id,title:cut(one(n.title)||'Untitled',160),day:_dayOf(n.decidedAt||n.createdAt||''),
+    choice:cut(one(d.choice),240),why:cut(one(d.rationale)||one(d.context)||text,400),
+    reviewDate:/^\d{4}-\d{2}-\d{2}$/.test(review)?review:'',outcome:one(d.actualOutcome)};
+}
+// Decisions made between two local days (both included), newest first, and the
+// ones whose day to look back has come with nothing written about how it went.
+function _decisionsFor(from,to){
+  const all=(D.notes||[]).filter(_noteIsDecision).map(_decisionInfo);
+  return {made:all.filter(x=>x.day>=from&&x.day<=to).sort((a,b)=>b.day.localeCompare(a.day)),
+    due:all.filter(x=>x.reviewDate&&x.reviewDate<=to&&!x.outcome).sort((a,b)=>a.reviewDate.localeCompare(b.reviewDate))};
+}
+function _decisionOpen(id){closeModal();nav('notes');setTimeout(()=>showNoteInEditor(id),200);}
+// The block both weekly reviews show; '' when there is nothing to say.
+function _decisionReviewHtml(r){
+  const row=x=>'<button type="button" class="lu-dec-row" title="Open this note"'+_act('_decisionOpen',[x.id])+'><b>'+esc(x.title)+'</b>'
+    +(x.choice?'<span><i>Decided:</i> '+esc(x.choice)+'</span>':'')+'<span><i>Why:</i> '+(x.why?esc(x.why):'no reason written down yet')+'</span>'
+    +(x.reviewDate?'<span><i>Look back on '+esc(fmtDate(x.reviewDate))+'</i></span>':'')+'</button>';
+  const part=(h,list)=>list.length?'<div class="lu-dec-part"><div class="lu-dec-h">'+h+' ('+list.length+')</div>'+list.slice(0,5).map(row).join('')+(list.length>5?'<div class="lu-dec-more">+'+(list.length-5)+' more in Notes</div>':'')+'</div>':'';
+  return part('⚖️ Decided this week',r.made)+part('🔎 How did these decisions turn out?',r.due);
+}
+// The same, as plain lines for the AI.
+function _decisionLines(list){return list.slice(0,10).map(x=>'- '+x.title+(x.choice?' | decided: '+x.choice:'')+' | why: '+(x.why||'(not written down)')).join('\n');}
+const _DECISION_FIELDS=[['choice','Decided','What did you choose?'],['rationale','Why','Why this choice?'],['context','The question','What were you deciding?'],['expectedOutcome','Expected','What should come of it?'],['reviewDate','Look back on',''],['actualOutcome','How it turned out','Fill in when you look back']];
+function _noteDecisionHtml(n){
+  if(_noteTypeCanon(n.noteType)!=='Decision')return '';
+  const d=n.decision&&typeof n.decision==='object'?n.decision:{};
+  const alts=(Array.isArray(d.alternatives)?d.alternatives:[]).filter(a=>a&&(a.label||a.pros||a.cons));
+  return '<div class="note-dec" role="group" aria-label="Decision">'+_DECISION_FIELDS.map(f=>{
+    const at=' id="nd-'+f[0]+'" data-id="'+esc(String(n.id))+'" data-f="'+f[0]+'" onchange="setNoteDecision(this.dataset.id,this.dataset.f,this.value)"';
+    return '<label for="nd-'+f[0]+'">'+f[1]+'</label>'+(f[0]==='reviewDate'?'<input type="date"'+at+' value="'+esc(d.reviewDate||'')+'">':'<textarea rows="1"'+at+' placeholder="'+esc(f[2])+'">'+esc(d[f[0]]||'')+'</textarea>');
+  }).join('')+(alts.length?'<span class="k">Also considered</span><ul>'+alts.map(a=>'<li>'+esc(a.label||'Option')+(a.pros?' · for: '+esc(a.pros):'')+(a.cons?' · against: '+esc(a.cons):'')+'</li>').join('')+'</ul>':'')+'</div>';
+}
+function setNoteDecision(id,field,value){
+  const n=(D.notes||[]).find(x=>String(x.id)===String(id));
+  if(!n||!_DECISION_FIELDS.some(f=>f[0]===field))return;
+  n.decision=Object.assign({},n.decision&&typeof n.decision==='object'?n.decision:{});
+  n.decision[field]=String(value==null?'':value).trim();
+  n.updated=new Date().toISOString();save('notes');
+  if(!_noteAutosaveTimer)_noteSaveStatus('saved');
+}
+(function(){if(document.getElementById('lu-decisions'))return;const s=document.createElement('style');s.id='lu-decisions';
+  s.textContent='.note-dec{display:grid;grid-template-columns:auto minmax(0,1fr);gap:6px 14px;align-items:start;margin:14px 0;padding:12px 14px;background:var(--s2);border:1px solid var(--bd1);border-radius:8px;font-size:13px}'
+    +'.note-dec label,.note-dec .k{color:var(--t2);font-size:12px;padding-top:6px;white-space:nowrap}'
+    +'.note-dec textarea,.note-dec input{width:100%;box-sizing:border-box;min-height:30px;padding:5px 8px;font:inherit;line-height:1.45;color:var(--t1);background:var(--bg);border:1px solid var(--bd2);border-radius:6px;resize:vertical;field-sizing:content}.note-dec input{width:auto;max-width:100%}'
+    +'.note-dec ul{margin:5px 0 0;padding-left:18px;color:var(--t2)}'
+    +'.lu-dec-part{margin-bottom:10px}.lu-dec-h{font-size:11px;font-weight:600;margin-bottom:4px}.lu-dec-more{font-size:11px;color:var(--t2)}'
+    +'.lu-dec-row{display:flex;flex-direction:column;gap:2px;width:100%;text-align:left;white-space:normal;overflow-wrap:anywhere;font:inherit;font-size:12px;line-height:1.45;color:var(--t1);background:var(--s2);border:1px solid var(--bd1);border-radius:6px;padding:7px 10px;margin-bottom:5px;cursor:pointer}.lu-dec-row:hover{border-color:var(--ac)}.lu-dec-row i{color:var(--t2);font-style:normal}'
+    +'@media(max-width:520px){.note-dec{grid-template-columns:minmax(0,1fr);gap:2px}.note-dec label,.note-dec .k{padding-top:4px}}';
+  document.head.appendChild(s);})();
 // ── Voice dictation for Notes (Web Speech API) ────────────────────────────
 // The 🎤 Voice quick-capture button opens a New Note and live-dictates speech
 // into the free-form RTE body (#fa-note-rte → saved as n.bodyHtml). Uses the
@@ -853,7 +915,9 @@ function setNoteStatus(id,status){
 }
 function setNoteType(id,t){
   const n=D.notes.find(x=>x.id===id);if(!n)return;
-  n.noteType=_noteTypeCanon(t);n.updated=new Date().toISOString();save('notes');
+  n.noteType=_noteTypeCanon(t);n.updated=new Date().toISOString();
+  if(n.noteType==='Decision'&&!n.decidedAt)n.decidedAt=n.updated; // an older note becomes a decision today (-358)
+  save('notes');
   // Type drives the Meeting Notes / Journal folders  refresh the list so the note moves immediately.
   if(typeof applyNotesFilters==='function')applyNotesFilters();
   _noteRefreshOpen(id);
@@ -3960,6 +4024,7 @@ function renderNoteEditor(n){
     <div class="k">📅 Dates</div>
     <div class="v" style="color:var(--t3);font-size:12px">Updated ${fmtNoteDate(n.updated)}${created?` · created ${created}`:''}${n.createdBy?` · ${esc(n.createdBy)}`:''} · ${wc} word${wc===1?'':'s'} · ${mins} min</div>
   </div>
+  ${_noteDecisionHtml(n)}
   ${_noteOutlineHtml(n)}
   ${_noteOriginalHtml(n)}
   <div${hideBody?' style="display:none"':''}>${luRTE_render({id:'nie-body',placeholder:'Start writing… type / for headings, lists and more, [[ to link a note',value:_noteDecorateHtml(_noteHtml(n)),height:'260px',bodyClass:'note-body',showCharCount:false})}</div>
