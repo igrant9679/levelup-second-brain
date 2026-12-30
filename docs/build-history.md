@@ -22,6 +22,15 @@ Facts here were true when written; check the code before relying on one.
 
 **LIVE 2026-10-31:** -253..-255 + migration **0061** (`user_app_data.prefs` text → mediumtext; prefs outgrew 64 KB and every prefs save failed with "Sync to server failed … update user_app_data set prefs") pushed e5d370d, CI green, live -255. Next migration **0062**.
 
+**-359 (2026-12-29) — The "deleted" email for a workspace that was closed.** No migration; APP_BUILD `2026-12-29-359`; next build **-360**, next migration **0076**.
+- Why: -357 emailed the owner only when the operator deleted the workspace. One that was closed goes 30 days later through the daily timer (`purgeDeletedWorkspaces`), without a word, though the published terms promise an email.
+- **Who gets it:** a workspace that came with a website membership whose status is `cancelled` or `expired` when the timer deletes it (closed first and ended later counts). Renewed, unpaid or paused, or no website membership: deleted as before, no email.
+- **How** (`purgeClosedMember` in `_core/membershipEnd.ts`): under `lu_membership_<workspace>`, the lock the website's updates and the operator's delete take, with the workspace and the membership read again inside it, so two deletes never both email and a reopened workspace stays. Sent after the delete; an email that fails is logged and undoes nothing (it isn't tried again; the delivery log has it).
+- **A file that can't be deleted** stops that one before its data: it stays closed, the error is logged, and the next daily run tries again. Before, the rows went anyway, and with them the only record of where the file was. Only for an ended membership.
+- The words say "It was closed on <day>", not "you closed it": the operator's Close button does the same thing.
+- Known: a renewal doesn't reopen a closed workspace, which still goes 30 days after it was closed. A file that can never be deleted (legacy `forge`) keeps its workspace until somebody looks at it.
+- Tests: `membershipEnd.flow.test.ts` (24, real MySQL). Not verified: production, real mail, real file storage.
+
 **-358 (2026-12-29) — Decision notes in the weekly review.** No migration; APP_BUILD `2026-12-29-358`; next build **-359**, next migration **0076**.
 - Why: a request on the website's queue ("the same question gets re-decided twice and the reason is lost by Friday"). A Decision note kept its choice and reason in `note.decision`, but nothing ever showed them again, not even the note's own page.
 - **Shown in:** the 📅 Review on Goals, the coach's weekly review, the coach session, and the weekly email. Each lists what was decided that week and why, then "How did these decisions turn out?": earlier ones whose *look back on* day has come with no outcome written. Nothing appears when there are none. No reason filled in = the question, else the start of the note's text, else it says none is written down.
@@ -39,7 +48,7 @@ Facts here were true when written; check the code before relying on one.
 - **A renewal and a delete never overlap:** `updateMembership` and the delete share the lock `lu_membership_<workspace>`; without a lock the delete doesn't run (`withNamedLock(…, { required: true })`), and a renewal that can't get it answers 409, which the website tries again.
 - **Order:** closed for everyone, then the files in LevelUp's storage, then the data. A file that can't be deleted stops it with the data untouched and the workspace as it was (files already deleted are gone; the message says how many). Files in a customer's own bucket or Drive stay. A stop in the middle of the data leaves the workspace closed and on the list: `purgeWorkspace` now removes the membership and the workspace row last, so a second try finishes.
 - Also fixed, for every purge: `ai_help_messages` has only its conversation's id, so what people had asked the Help assistant stayed behind.
-- Known: a workspace its owner closed is still removed by the daily timer 30 days later, without the "deleted" email and going on when a file can't be deleted. Legacy `forge` files can't be deleted, so one would stop the operator's delete. The export leaves out meetings, copied email and direct and group messages; the new texts say so.
+- Known: a workspace its owner closed is still removed by the daily timer 30 days later, without the "deleted" email and going on when a file can't be deleted (both changed in -359). Legacy `forge` files can't be deleted, so one would stop the operator's delete. The export leaves out meetings, copied email and direct and group messages; the new texts say so.
 - Tests: `membershipEnd.flow.test.ts` (14, real MySQL). Not verified: production, real mail, a real ended membership, real file storage.
 
 **-356 (2026-12-29) — Questions across your meetings.** No migration; APP_BUILD `2026-12-29-356`; next build **-357**, next migration **0075**. Pushed 2026-12-29 (c08904c).

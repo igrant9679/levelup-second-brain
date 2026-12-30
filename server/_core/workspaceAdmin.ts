@@ -167,6 +167,11 @@ export async function purgeDeletedWorkspaces(now = new Date()): Promise<number> 
       if (!(await cancelSubscriptionNow(Number(w.id)))) { console.error(`[workspace] not purging ${w.id}: its subscription is still live`); continue; }
     } catch (e) { console.error(`[workspace] not purging ${w.id}:`, e); continue; }
     try {
+      // -359: one that came with a website membership goes under that membership's lock, and its owner is
+      // told when the membership had ended (membershipEnd.ts). "none" = no membership: the ordinary purge below.
+      const member = await (await import("./membershipEnd")).purgeClosedMember(Number(w.id), cutoff, now);
+      if (member === "deleted") done++;
+      if (member !== "none") continue;
       try { const { purgeWorkspaceFiles } = await import("./workspaceFiles"); await purgeWorkspaceFiles(Number(w.id)); } catch (e) { console.error(`[workspace] file purge failed for ${w.id}:`, e); }
       await purgeWorkspace(Number(w.id)); done++;
     } catch (e) { console.error(`[workspace] purge failed for ${w.id}:`, e); }

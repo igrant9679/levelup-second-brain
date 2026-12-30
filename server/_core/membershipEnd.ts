@@ -9,9 +9,12 @@
  *                                membership-delete-soon  WARN_DAYS before it is listed
  *
  *   deleteEndedWorkspace()     the operator deletes ONE due workspace, by typing its name
+ *   purgeClosedMember()        the daily timer's delete of a workspace that was CLOSED 30 days ago
+ *                              and came with a website membership; emails its owner if that had ended (-359)
  *
- * NOTHING IS DELETED BY ITSELF: no timer calls deleteEndedWorkspace. A due workspace
- * waits, still readable, until a person acts. Only `cancelled` and `expired` count (`past_due`
+ * AN ENDED MEMBERSHIP DELETES NOTHING BY ITSELF: no timer calls deleteEndedWorkspace. A due
+ * workspace waits, still readable, until a person acts. (One that was also closed, by its owner or
+ * the operator, goes 30 days after it was closed, like every closed workspace.) Only `cancelled` and `expired` count (`past_due`
  * and `paused` never start the days), and an ended membership with no known end
  * date is never due (websiteMembership.ts).
  */
@@ -24,6 +27,7 @@ import { withNamedLock } from "./dbLock";
 import { claimSend, releaseSend, settleClaims } from "./sendLedger";
 import { ENDED_STATUSES, invalidateMembership, isEndedStatus, membershipByExternal, membershipLock, membershipSite, planLabel, READ_ONLY_DAYS, readOnlyFrom, stampMissingEndDates, type MembershipRow } from "./websiteMembership";
 import { getWorkspace, invalidateWorkspace } from "./workspace";
+import { GRACE_DAYS } from "./workspaceAdmin";
 
 /** How long before an ended workspace is listed for deletion its owner is warned. */
 export const WARN_DAYS = 7;
@@ -152,14 +156,31 @@ export async function sweepMembershipNotices(now = new Date()): Promise<number> 
   return sent;
 }
 
-export function deletedMail(o: { workspace: string; at: Date; signInGone: boolean | null; site: { url: string; name: string } }): NoticeMail {
+/** `closedAt` = it went because it was closed that day (by its owner, or by the operator: the words fit both), not because its read-only days were over. */
+export function deletedMail(o: { workspace: string; at: Date; closedAt?: Date | null; signInGone: boolean | null; site: { url: string; name: string } }): NoticeMail {
+  const name = `<b>${esc(o.workspace)}</b>`, day = esc(longDay(o.at));
+  const why = o.closedAt
+    ? `${name} was deleted from LevelUp on ${day}. It was closed on ${esc(longDay(o.closedAt))}, a closed workspace is deleted once ${GRACE_DAYS} days have passed, and its membership had ended.`
+    : `${name} was deleted from LevelUp on ${day}, after its membership ended and its ${READ_ONLY_DAYS} read-only days were over.`;
   return {
     subject: `${o.workspace} has been deleted`,
-    html: `<p><b>${esc(o.workspace)}</b> was deleted from LevelUp on ${esc(longDay(o.at))}, after its membership ended and its ${READ_ONLY_DAYS} read-only days were over. Everything in it, its files in LevelUp’s storage and the keys stored in it are gone.</p>`
+    html: `<p>${why} Everything in it, its files in LevelUp’s storage and the keys stored in it are gone.</p>`
       + `<p>Encrypted backups can still hold a copy until they are deleted in turn, a year at most.</p>`
       + `<p>${o.signInGone == null ? "" : o.signInGone ? "Your LevelUp sign-in belonged to this workspace only, so it was deleted too. " : "Your LevelUp sign-in still works for your other workspaces. "}You can join again at any time on <a href="${esc(o.site.url)}">${esc(o.site.name)}</a>; you would start with a new, empty workspace.</p>`
       + `<p>You get this because you owned this workspace.</p>`,
   };
+}
+
+/** Send the "deleted" email, once the workspace is gone. Never throws: true = it went out. */
+async function emailDeleted(to: string, o: { workspace: string; at: Date; closedAt?: Date | null; site: { url: string; name: string } }): Promise<boolean> {
+  try {
+    let signInGone: boolean | null = null; // not known = not said
+    try { signInGone = !(await (await import("../db")).emailHasAccount(to)); } catch { /* left out of the email */ }
+    const mail = deletedMail({ ...o, signInGone });
+    const { sendEmail } = await import("./sendEmail");
+    // (no workspaceId: it is gone, and the delivery log must not keep a row under it)
+    return await sendEmail({ to, subject: mail.subject, html: mail.html, kind: "account", workspaceId: null, senderUserId: null });
+  } catch (e) { console.error("[membership] the deletion email did not go:", (e as any)?.message || e); return false; }
 }
 
 // ── the operator's delete ───────────────────────────────────────────────────
@@ -228,17 +249,62 @@ async function deleteLocked(id: number, confirmName: string, now: Date): Promise
 
   // the terms promise this email; it says nothing of what was in the workspace
   let emailedTo: string | null = null;
-  if (ownerEmail) {
-    let signInGone: boolean | null = null; // not known = not said
-    try { signInGone = !(await (await import("../db")).emailHasAccount(ownerEmail)); } catch { /* left out of the email */ }
-    const mail = deletedMail({ workspace: ws.name, at: now, signInGone, site });
-    try {
-      const { sendEmail } = await import("./sendEmail");
-      // (no workspaceId: it is gone, and the delivery log must not keep a row under it)
-      if (await sendEmail({ to: ownerEmail, subject: mail.subject, html: mail.html, kind: "account", workspaceId: null, senderUserId: null })) emailedTo = ownerEmail;
-    } catch (e) { console.error("[membership] the deletion email did not go:", (e as any)?.message || e); }
-  }
+  if (ownerEmail && (await emailDeleted(ownerEmail, { workspace: ws.name, at: now, site }))) emailedTo = ownerEmail;
   return { name: ws.name, plan: m.plan, status: m.status, endedAt: ro.endedAt.toISOString(), files, rows, emailedTo, ownerEmail };
+}
+
+// ── the timer's delete of a closed workspace (-359) ─────────────────────────
+/** The workspace's membership, straight from the database. Throws when it can't be read (membershipOfWorkspace answers "none", which would delete without a word). */
+async function membershipNow(id: number): Promise<MembershipRow | null> {
+  const db: any = await getDb();
+  if (!db) throw new Error("Database unavailable");
+  // tenancy: platform — the one closed workspace the timer is about to delete
+  const [r]: any[] = await db.select({ source: websiteMemberships.source, externalId: websiteMemberships.externalId }).from(websiteMemberships).where(eq(websiteMemberships.workspaceId, id)).limit(1);
+  return r ? membershipByExternal(String(r.source), String(r.externalId)) : null;
+}
+
+/**
+ * Delete one workspace that was closed before `cutoff`, for the daily timer (purgeDeletedWorkspaces,
+ * which has already checked Stripe). "none" = it has no website membership: the caller's ordinary purge.
+ *
+ * Under the lock the website's updates and the operator's delete take, with everything read again
+ * inside it, so two deletes never both email. When the membership has ENDED the terms promise its owner
+ * that files, data and keys are gone, and an email that says so: a file that can't be deleted then stops
+ * it before the data (the rows say where the files are), it stays closed, and the next daily run goes
+ * on from there. With a membership that hasn't ended it goes as it always did, without an email.
+ */
+export async function purgeClosedMember(id: number, cutoff: Date, now = new Date()): Promise<"none" | "deleted" | "kept"> {
+  if (id === 1) return "kept";
+  if (!(await membershipNow(id))) return "none";
+  const r = await withNamedLock(membershipLock(id), 5, () => purgeClosedLocked(id, cutoff, now), { required: true });
+  if (r.acquired === false) { console.error(`[membership] closed workspace ${id} is busy; the next daily run tries again`); return "kept"; }
+  return r.value as "deleted" | "kept";
+}
+
+async function purgeClosedLocked(id: number, cutoff: Date, now: Date): Promise<"deleted" | "kept"> {
+  invalidateWorkspace(id); invalidateMembership(id);
+  const ws = await getWorkspace(id), m = await membershipNow(id);
+  // gone (the operator, or another run, was first), or reopened in the meantime
+  const closedAt = ws?.deletedAt ? new Date(ws.deletedAt) : null;
+  if (!ws || !m || ws.status !== "deleted" || !closedAt || closedAt.getTime() >= cutoff.getTime()) return "kept";
+  const ended = isEndedStatus(m.status);
+  // read before they are gone
+  const ownerEmail = ended ? (await ownerContact(id))?.email || m.email || null : null;
+  const site = await membershipSite();
+
+  const { purgeWorkspaceFiles } = await import("./workspaceFiles");
+  try { await purgeWorkspaceFiles(id, { strict: ended }); }
+  catch (e: any) {
+    console.error(`[membership] closed workspace ${id}: file purge failed${ended ? ", so its data was not touched; the next daily run tries again" : ""}:`, e?.message || e);
+    if (ended) return "kept";
+  }
+  try { await (await import("./workspaceAdmin")).purgeWorkspace(id); }
+  finally { invalidateMembership(id); }
+
+  if (!ended) return "deleted";
+  if (!ownerEmail) console.error(`[membership] closed workspace ${id} was deleted; no address to tell its owner`);
+  else if (!(await emailDeleted(ownerEmail, { workspace: ws.name, at: now, closedAt, site }))) console.error(`[membership] closed workspace ${id} was deleted, but the email to its owner did not go (see the email delivery log)`);
+  return "deleted";
 }
 
 /** Start the pass: soon after the server is up, then every 6 hours. */

@@ -616,7 +616,7 @@ export class FilePurgeError extends Error {
 
 /**
  * Before a workspace is purged: delete its stored objects. Best effort, unless `strict` (the
- * operator's delete, -357): then the first one that can't be deleted stops it, because the rows
+ * operator's delete, -357; the timer's, when a website membership had ended, -359): then the first one that can't be deleted stops it, because the rows
  * that say where the files are go next and nobody could find them again.
  */
 export async function purgeWorkspaceFiles(wsId: number, o: { strict?: boolean } = {}): Promise<number> {

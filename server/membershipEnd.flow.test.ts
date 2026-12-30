@@ -9,6 +9,8 @@
  *   the operator's delete: only a due workspace, by its exact name; files, data, keys and help chats
  *     go, other workspaces don't; a file that can't go puts it back; a renewal and a delete never
  *     overlap; the owner is emailed; a member who comes back starts empty
+ *   the timer's delete of a closed workspace (-359): its owner is emailed once when the membership had
+ *     ended, and only after the delete; a file that can't go stops that one until the next run
  */
 import { describe, it, expect, beforeAll, afterAll, beforeEach, vi } from "vitest";
 import path from "path";
@@ -27,8 +29,8 @@ const DB_NAME = "levelup_memend_" + crypto.randomBytes(4).toString("hex");
 const DAY = 86400e3;
 
 const mail: Array<{ to: string; subject: string; html: string; workspaceId: any; kind: any }> = [];
-let mailWorks = true;
-vi.mock("./_core/sendEmail", () => ({ sendEmail: async (p: any) => { if (!mailWorks) return false; mail.push(p); return true; } }));
+let mailWorks: boolean | "throws" = true;
+vi.mock("./_core/sendEmail", () => ({ sendEmail: async (p: any) => { if (mailWorks === "throws") throw new Error("mail server is down"); if (!mailWorks) return false; mail.push(p); return true; } }));
 // LevelUp's own storage, as a list: what a purge asked it to delete, and what it refuses to
 const storageGone: string[] = [];
 let storageRefuses: string | null = null;
@@ -368,5 +370,168 @@ describe("after a website membership ends (real MySQL)", () => {
     await M.updateMembership("meyousocial", b.ext, { status: "active" }); // (the caches are not reset here on purpose)
     await expect(op.workspace.opDeleteEnded({ workspaceId: b.ws, confirmName: b.name })).rejects.toThrow(/hasn't ended/);
     expect((await wsRow(b.ws)).status).toBe("active");
+  });
+
+  // ── the timer's delete of a closed workspace (-359) ───────────────────────
+  const timer = async (now?: Date) => (await import("./_core/workspaceAdmin")).purgeDeletedWorkspaces(now);
+  const closedAgo = async (ws: number, days: number) => { const at = new Date(Date.now() - days * DAY); at.setMilliseconds(0); await conn.query("UPDATE workspaces SET status = 'deleted', deletedAt = ? WHERE id = ?", [at, ws]); fresh(); return at; };
+  /** Closed 31 days ago; its membership ended `ended` days ago. */
+  const closedMember = async (ended = 40) => { const a = await filled(); await set(a.ext, "expired"); await endedAgo(a.ws, ended); return { ...a, closedAt: await closedAgo(a.ws, 31) }; };
+  const errors = () => { const seen: string[] = []; const spy = vi.spyOn(console, "error").mockImplementation((...x: any[]) => { seen.push(x.map(String).join(" ")); }); return { seen, done: () => spy.mockRestore() }; };
+
+  it("timer: a closed workspace whose membership ended is deleted after 30 days, and its owner gets one true email", async () => {
+    const a = await closedMember(), other = await filled();
+    const before = await rowsOfWorkspace(other.ws, [other.ownerId]);
+    await closedAgo(a.ws, 29.9); await timer();
+    expect((await wsRow(a.ws)).status).toBe("deleted"); expect(mail).toEqual([]);
+    const closedAt = await closedAgo(a.ws, 30.1);
+    expect(await timer()).toBe(1);
+    expect(await rowsOfWorkspace(a.ws, [a.ownerId])).toEqual({});
+    expect(await wsRow(a.ws)).toBeUndefined();
+    expect(storageGone).toEqual([`ws${a.ws}/f0`, `ws${a.ws}/f1`]);
+    expect(await rowsOfWorkspace(other.ws, [other.ownerId])).toEqual(before);
+    expect(mail).toHaveLength(1);
+    expect(mail[0]).toMatchObject({ to: a.email, kind: "account", workspaceId: null, subject: `${a.name} has been deleted` });
+    expect(mail[0].html).toBe(`<p><b>${a.name}</b> was deleted from LevelUp on ${E.longDay(new Date())}. It was closed on ${E.longDay(closedAt)}, a closed workspace is deleted once 30 days have passed, and its membership had ended. Everything in it, its files in LevelUp’s storage and the keys stored in it are gone.</p>`
+      + "<p>Encrypted backups can still hold a copy until they are deleted in turn, a year at most.</p>"
+      + "<p>Your LevelUp sign-in belonged to this workspace only, so it was deleted too. You can join again at any time on <a href=\"https://www.meyousocial.com/membership/\">meyousocial.com</a>; you would start with a new, empty workspace.</p>"
+      + "<p>You get this because you owned this workspace.</p>");
+    expect(await timer()).toBe(0); expect(mail).toHaveLength(1);
+  });
+
+  it("timer: closed first and ended later counts too, also without a known end date; a kept sign-in is said", async () => {
+    const a = await closedMember(0), b = await closedMember(), c = await member();
+    await conn.query("UPDATE website_memberships SET status = 'cancelled', endedAt = NULL WHERE workspaceId = ?", [b.ws]);
+    await conn.query("INSERT INTO users (openId, name, email, loginMethod, role, workspaceId, accountId) VALUES (?, 'Also here', ?, 'email', 'user', ?, ?)", [`member:${b.ownerId}:${c.ws}`, b.email, c.ws, b.ownerId]);
+    fresh();
+    await timer();
+    expect(mail.map((m) => m.to).sort()).toEqual([a.email, b.email].sort());
+    expect(mail.find((m) => m.to === b.email)!.html).toContain("still works for your other workspaces");
+    expect(await wsRow(a.ws)).toBeUndefined(); expect(await wsRow(b.ws)).toBeUndefined();
+  });
+
+  it("timer: renewed, unpaid or paused, or never a website membership: deleted as before, no email, and a file that can't go doesn't stop it", async () => {
+    for (const s of ["active", "past_due", "paused", null]) {
+      const a = await closedMember();
+      if (s) await set(a.ext, s); else { await conn.query("DELETE FROM website_memberships WHERE workspaceId = ?", [a.ws]); fresh(); }
+      storageRefuses = `ws${a.ws}/f0`; storageGone.length = 0;
+      const e = errors(); try { await timer(); } finally { e.done(); }
+      expect(await wsRow(a.ws), String(s)).toBeUndefined();
+      expect(storageGone).toEqual([`ws${a.ws}/f1`]);
+    }
+    expect(mail).toEqual([]);
+  });
+
+  it("timer: a renewal or a reopening that lands just before the delete is what counts", async () => {
+    const { withNamedLock } = await import("./_core/dbLock");
+    const a = await closedMember(), b = await closedMember();
+    for (const [x, sqlNow] of [[a, "UPDATE website_memberships SET status = 'active', endedAt = NULL WHERE workspaceId = ?"], [b, "UPDATE workspaces SET status = 'active', deletedAt = NULL WHERE id = ?"]] as const) {
+      const cutoff = new Date(Date.now() - 30 * DAY);
+      let run!: Promise<string>;
+      await withNamedLock(M.membershipLock(x.ws), 5, async () => {
+        run = E.purgeClosedMember(x.ws, cutoff);
+        await new Promise((r) => setTimeout(r, 500)); // it has read the membership once and waits for the lock
+        await conn.query(sqlNow, [x.ws]);
+      });
+      expect(await run).toBe(x === a ? "deleted" : "kept");
+    }
+    expect(await wsRow(a.ws)).toBeUndefined();
+    expect((await wsRow(b.ws)).status).toBe("active");
+    expect((await q("SELECT id FROM tasks WHERE userId = ?", [b.ownerId])).length).toBe(1);
+    expect(mail).toEqual([]);
+  });
+
+  it("timer: the owner's own address first, else the membership's; with neither it is deleted and logged", async () => {
+    const a = await closedMember(), b = await closedMember();
+    await conn.query("UPDATE users SET email = NULL WHERE id IN (?)", [[a.ownerId, b.ownerId]]);
+    await conn.query("UPDATE website_memberships SET email = '' WHERE workspaceId = ?", [b.ws]); fresh();
+    const e = errors(); try { await timer(); } finally { e.done(); }
+    expect(await wsRow(a.ws)).toBeUndefined(); expect(await wsRow(b.ws)).toBeUndefined();
+    expect(mail.map((m) => m.to)).toEqual([a.email]);
+    expect(e.seen.filter((x) => x.includes("no address"))).toEqual([expect.stringContaining(`workspace ${b.ws} `)]);
+  });
+
+  it("timer: a file that can't be deleted stops it before the data, without an email; the next run finishes it", async () => {
+    const a = await closedMember(), next = await closedMember();
+    const before = await rowsOfWorkspace(a.ws, [a.ownerId]);
+    storageRefuses = `ws${a.ws}/f1`;
+    const e = errors(); try { await timer(); } finally { e.done(); }
+    expect(await rowsOfWorkspace(a.ws, [a.ownerId])).toEqual(before);
+    expect(await wsRow(a.ws)).toMatchObject({ status: "deleted", deletedAt: a.closedAt });
+    expect(e.seen.join("\n")).toContain(`closed workspace ${a.ws}: file purge failed, so its data was not touched`);
+    expect(mail.map((m) => m.to)).toEqual([next.email]); // the others still go
+    storageRefuses = null; await timer();
+    expect(await wsRow(a.ws)).toBeUndefined();
+    expect(mail.map((m) => m.to)).toEqual([next.email, a.email]);
+  });
+
+  it("timer: a delete that stops half-way sends nothing; the next run finishes it and sends one email", async () => {
+    const a = await closedMember();
+    await conn.query("CREATE TRIGGER stop_ws BEFORE DELETE ON website_memberships FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'no'");
+    const e = errors(); try { expect(await timer()).toBe(0); } finally { e.done(); await conn.query("DROP TRIGGER stop_ws"); }
+    expect((await wsRow(a.ws)).status).toBe("deleted"); expect(mail).toEqual([]);
+    expect(await timer()).toBe(1);
+    expect(await wsRow(a.ws)).toBeUndefined();
+    expect(mail.map((m) => m.to)).toEqual([a.email]);
+  });
+
+  it("timer: an email that fails is logged and undoes nothing", async () => {
+    for (const how of [false, "throws"] as const) {
+      const a = await closedMember(); mailWorks = how;
+      const e = errors(); let gone = 0; try { gone = await timer(); } finally { e.done(); }
+      expect(gone).toBe(1); expect(await wsRow(a.ws)).toBeUndefined();
+      expect(e.seen.join("\n")).toContain(`closed workspace ${a.ws} was deleted, but the email to its owner did not go`);
+      expect(e.seen.join("\n")).not.toContain(a.email);
+    }
+    expect(mail).toEqual([]);
+  });
+
+  it("timer: two runs at once, or the operator at the same time, send one email", async () => {
+    const a = await closedMember();
+    let release!: () => void; storageWaits = new Promise((r) => { release = r; });
+    const both = Promise.all([timer(), timer()]);
+    await new Promise((r) => setTimeout(r, 600)); expect(mail).toEqual([]);
+    release(); await both;
+    expect(await wsRow(a.ws)).toBeUndefined(); expect(mail.map((m) => m.to)).toEqual([a.email]);
+    // the operator first, the timer waiting for it; then the other way round
+    for (const operatorFirst of [true, false]) {
+      mail.length = 0;
+      const b = await closedMember(), op = await operator();
+      storageWaits = new Promise((r) => { release = r; });
+      const byHand = () => op.workspace.opDeleteEnded({ workspaceId: b.ws, confirmName: b.name }).then(() => "deleted", (x: any) => x.message);
+      const first = operatorFirst ? byHand() : timer();
+      await new Promise((r) => setTimeout(r, 400));
+      const second = operatorFirst ? timer() : byHand();
+      await new Promise((r) => setTimeout(r, 400));
+      release(); const [r1, r2] = await Promise.all([first, second]);
+      expect(operatorFirst ? r1 : r2).toEqual(operatorFirst ? "deleted" : expect.stringMatching(/isn't there any more/));
+      expect(await wsRow(b.ws)).toBeUndefined();
+      expect(mail.map((m) => m.to)).toEqual([b.email]);
+    }
+  });
+
+  it("timer: a live Stripe subscription still makes it wait, no lock means no delete, and workspace 1 never goes", async () => {
+    const a = await closedMember();
+    await conn.query("INSERT INTO workspace_billing (workspaceId, plan, status, stripeSubscriptionId) VALUES (?, 'solo', 'active', 'sub_sample')", [a.ws]);
+    const { _setLockProviderForTests } = await import("./_core/dbLock");
+    const one = await wsRow(1);
+    await conn.query("INSERT INTO website_memberships (externalId, workspaceId, loginId, plan, status, email, endedAt) VALUES ('odd', 1, 1, 'member', 'expired', 'op@platform.test', '2026-01-01')");
+    await conn.query("UPDATE workspaces SET status = 'deleted', deletedAt = '2026-01-01' WHERE id = 1"); fresh();
+    const e = errors();
+    try {
+      await timer(); expect((await wsRow(a.ws)).status).toBe("deleted");
+      await conn.query("DELETE FROM workspace_billing WHERE workspaceId = ?", [a.ws]);
+      _setLockProviderForTests(async () => null);
+      await timer(); expect((await wsRow(a.ws)).status).toBe("deleted");
+      _setLockProviderForTests(null);
+      expect(await E.purgeClosedMember(1, new Date())).toBe("kept");
+      expect(storageGone).toEqual([]); expect(mail).toEqual([]);
+      await timer(); expect(await wsRow(a.ws)).toBeUndefined();
+      expect(await wsRow(1)).toBeTruthy(); expect(mail.map((m) => m.to)).toEqual([a.email]);
+    } finally {
+      e.done(); _setLockProviderForTests(null);
+      await conn.query("DELETE FROM website_memberships WHERE externalId = 'odd'");
+      await conn.query("UPDATE workspaces SET status = ?, deletedAt = ? WHERE id = 1", [one.status, one.deletedAt]); fresh();
+    }
   });
 });

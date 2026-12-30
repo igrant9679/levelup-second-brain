@@ -32,7 +32,7 @@ membership. A `claim` field in a signup body is ignored.
 |---|---|
 | `active` | fully usable |
 | `past_due`, `paused` | **paused**: its members are refused; its owner can still open and read everything (no changes) and export it; background jobs (digests, check-ins, syncs, AI) skip it; invitations can't be accepted; public file links stop. Nothing is deleted, however long it lasts. `active` again restores it at once. |
-| `cancelled`, `expired` | **ended**: paused in the same way, and **read-only for 30 days** from the day LevelUp is told (the published terms). `active` within that time, or later while the workspace still exists, restores it at once and clears the end date. After 30 days it is listed for LevelUp's operator as due for deletion. Nothing is deleted by itself: a person deletes it. Once deleted, every call about that membership answers 404; signing the member up again makes a new, empty workspace. |
+| `cancelled`, `expired` | **ended**: paused in the same way, and **read-only for 30 days** from the day LevelUp is told (the published terms). `active` within that time, or later while the workspace still exists, restores it at once and clears the end date. After 30 days it is listed for LevelUp's operator as due for deletion. Nothing is deleted by itself: a person deletes it (a workspace that was also closed goes by itself 30 days after it was closed). Once deleted, every call about that membership answers 404; signing the member up again makes a new, empty workspace. |
 
 **Send `cancelled` or `expired` only when the paid time is over**, because the 30 days start then. If `cancelled` is
 sent early and `expired` follows, the 30 days are counted again from the `expired` call. Repeating a status never moves
@@ -40,7 +40,8 @@ the date. (MeYouSocial Accounts sends `expired` when access has really ended, an
 member's tools: that starts the 30 days too.)
 
 **Emails to the workspace's owner** (LevelUp sends them; the website needn't): when the membership ends (read-only until
-which day), 7 days before the workspace is listed for deletion, and when it has been deleted.
+which day), 7 days before the workspace is listed for deletion, and when it has been deleted. Once a
+workspace has been closed, only the last one is sent.
 
 - **Billing.** A workspace made this way is billed by meyousocial.com. It has no LevelUp billing row, needs no LevelUp
   plan, and LevelUp never charges it (Checkout, trials and the operator's billing controls refuse it). Its owner sees
